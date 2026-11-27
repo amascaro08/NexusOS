@@ -94,14 +94,14 @@ impl PlatformMonitor {
                     };
                     let error = match command {
                         None | Some(PlatformCommand::Refresh) => None,
-                        Some(PlatformCommand::SetVolume(v)) => {
-                            (!audio::set_volume(mixer, v)).then(|| "Volume control unavailable".to_owned())
-                        }
-                        Some(PlatformCommand::SetMuted(m)) => {
-                            (!audio::set_muted(mixer, m)).then(|| "Volume control unavailable".to_owned())
-                        }
+                        Some(PlatformCommand::SetVolume(v)) => (!audio::set_volume(mixer, v))
+                            .then(|| "Volume control unavailable".to_owned()),
+                        Some(PlatformCommand::SetMuted(m)) => (!audio::set_muted(mixer, m))
+                            .then(|| "Volume control unavailable".to_owned()),
                         Some(PlatformCommand::SetBrightness(f)) => {
-                            display::set_brightness(&root, f).err().map(|e| e.to_string())
+                            display::set_brightness(&root, f)
+                                .err()
+                                .map(|e| e.to_string())
                         }
                         Some(PlatformCommand::SetProfile(p)) => guard.apply(&p).err(),
                         Some(PlatformCommand::RestoreProfile) => {

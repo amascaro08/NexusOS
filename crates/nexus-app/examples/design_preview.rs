@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::{TextureHandle, TextureOptions, vec2};
-use parking_lot::RwLock;
 use nexus_app::artwork::{ArtworkKind, ArtworkState};
 use nexus_app::library::{
     SHELF_FEATURE_PREFIX, SHELF_MRU, SHELF_MRU_TITLE, SHELF_RECENTLY_ADDED,
@@ -33,6 +32,7 @@ use nexus_app::user_data::{UserData, UserDataStore};
 use nexus_proto::library_filter::LibraryFilter;
 use nexus_proto::models::{LibraryAttribute, LibraryCard};
 use nexus_proto::streaming_types::StreamLifecycleState;
+use parking_lot::RwLock;
 
 /// Loads artwork from `file://` paths synchronously.
 struct DiskArt {

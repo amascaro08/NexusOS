@@ -4,6 +4,7 @@ pub mod hud;
 pub mod icons;
 pub mod kit;
 pub mod library_view;
+pub mod nexus;
 pub mod pad_nav;
 pub mod settings_sheet;
 pub mod signin;

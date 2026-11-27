@@ -1,0 +1,1207 @@
+//! The dashboard screens. Each lays out into the content area below the top bar and
+//! pushes [`DashAction`]s.
+
+use egui::{Align2, Color32, CornerRadius, Rect, Ui, Vec2, pos2, vec2};
+use nexus_proto::models::LibraryCard;
+
+use super::style::{self, TEXT, TEXT_DIM};
+use super::tiles::{empty_card, game_tile, rail, shortcut_tile};
+use super::{DashAction, DashCtx, Dashboard, Tab};
+use crate::library::{SHELF_MRU, SHELF_RECENTLY_ADDED};
+use crate::profiles::StreamProfile;
+use crate::ui::icons::Icon;
+use crate::user_data::jump_back_in;
+use nexus_platform::status::PlatformCommand;
+
+const TILE: f32 = 150.0;
+const BIG_TILE: f32 = 230.0;
+
+/// Common page scaffolding: left padding and a vertical scroll area.
+fn page(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(style::id(id))
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(style::PAD);
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width() - style::PAD + 20.0);
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    add(ui);
+                    ui.add_space(80.0);
+                });
+            });
+        });
+}
+
+/// A rail of game tiles. A opens details (or plays, when `play_on_a`).
+fn game_rail(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    id: &str,
+    cards: &[&LibraryCard],
+    first_big: bool,
+    play_on_a: bool,
+    actions: &mut Vec<DashAction>,
+) {
+    let height = if first_big {
+        BIG_TILE + 40.0
+    } else {
+        TILE + 40.0
+    };
+    rail(ui, id, height, |ui| {
+        for (i, card) in cards.iter().enumerate() {
+            let size = if first_big && i == 0 { BIG_TILE } else { TILE };
+            let (out, response) = game_tile(
+                ui,
+                card,
+                size,
+                cx.artwork,
+                cx.user.is_favorite(&card.title_id),
+            );
+            if out.focused {
+                dash.note_selected(card);
+                if ui.input(|i| i.key_pressed(egui::Key::X)) || x_pressed(ui) {
+                    actions.push(DashAction::ToggleFavorite(card.title_id.clone()));
+                }
+            }
+            if out.activated {
+                if play_on_a {
+                    actions.push(DashAction::Play((*card).clone()));
+                } else {
+                    dash.open_details(&card.title_id);
+                }
+            }
+            let _ = response;
+        }
+    });
+}
+
+/// The controller X button arrives as a synthetic key from the shell (F13).
+fn x_pressed(ui: &Ui) -> bool {
+    ui.input(|i| i.key_pressed(egui::Key::F13))
+}
+
+fn status_line(ui: &mut Ui, text: &str, color: Color32) {
+    ui.label(egui::RichText::new(text).color(color).size(15.0));
+}
+
+// ----------------------------------------------------------------------------- home
+
+pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    let lib = cx.library;
+    page(ui, "home", |ui| {
+        ui.add_space(8.0);
+        if cx.stream_minimised {
+            let r = super::style::button(
+                ui,
+                &format!(
+                    "Return to {}",
+                    if cx.stream.title_name.is_empty() {
+                        "game"
+                    } else {
+                        &cx.stream.title_name
+                    }
+                ),
+                Some(Icon::Play),
+                true,
+                52.0,
+            );
+            if r.clicked() {
+                actions.push(DashAction::ResumeStream);
+            }
+            ui.add_space(6.0);
+        }
+        style::heading(ui, "Jump back in");
+        let recent = jump_back_in(cx.user, lib.shelf_items(SHELF_MRU), &lib.all_items, 8);
+        if recent.is_empty() {
+            if lib.is_loading {
+                empty_card(ui, vec2(BIG_TILE * 2.0, 110.0), "Loading your games…");
+            } else if !lib.last_error.is_empty() {
+                empty_card(
+                    ui,
+                    vec2(BIG_TILE * 2.0, 110.0),
+                    "Couldn't load the cloud catalogue. Check your connection; NexusOS will retry.",
+                );
+            } else {
+                empty_card(
+                    ui,
+                    vec2(BIG_TILE * 2.0, 110.0),
+                    "Games you play appear here. Browse Cloud Gaming to get started.",
+                );
+            }
+        } else {
+            game_rail(ui, dash, cx, "home-jump", &recent, true, true, actions);
+        }
+
+        ui.add_space(6.0);
+        rail(ui, "home-shortcuts", 132.0, |ui| {
+            let size = vec2(230.0, 120.0);
+            let consoles = cx
+                .consoles
+                .consoles
+                .iter()
+                .filter(|c| c.remote_play)
+                .count();
+            let shortcuts = [
+                (
+                    Icon::Gamepad,
+                    "My Xbox",
+                    match consoles {
+                        0 => "Remote Play".to_owned(),
+                        1 => "1 console".to_owned(),
+                        n => format!("{n} consoles"),
+                    },
+                    Tab::MyXbox,
+                ),
+                (
+                    Icon::Cloud,
+                    "Cloud Gaming",
+                    if lib.all_items.is_empty() {
+                        "Browse games".to_owned()
+                    } else {
+                        format!("{} games", lib.all_items.len())
+                    },
+                    Tab::Cloud,
+                ),
+                (
+                    Icon::Library,
+                    "My Library",
+                    format!("{} favourites", cx.user.favorites.len()),
+                    Tab::Library,
+                ),
+                (
+                    Icon::Settings,
+                    "Settings",
+                    "Streaming, controller, lights".to_owned(),
+                    Tab::Settings,
+                ),
+            ];
+            for (icon, title, sub, tab) in shortcuts {
+                if shortcut_tile(ui, size, icon, title, &sub, style::GREEN).clicked() {
+                    dash.set_tab(ui.ctx(), tab);
+                }
+            }
+        });
+
+        let favs: Vec<&LibraryCard> = lib
+            .all_items
+            .iter()
+            .filter(|c| cx.user.is_favorite(&c.title_id))
+            .collect();
+        if !favs.is_empty() {
+            style::heading(ui, "Favourites");
+            game_rail(ui, dash, cx, "home-favs", &favs, false, false, actions);
+        }
+        let added: Vec<&LibraryCard> = lib
+            .shelf_items(SHELF_RECENTLY_ADDED)
+            .iter()
+            .take(20)
+            .collect();
+        if !added.is_empty() {
+            style::heading(ui, "Recently added to Cloud Gaming");
+            game_rail(ui, dash, cx, "home-added", &added, false, false, actions);
+        }
+    });
+    hints(
+        ui,
+        &[
+            ("A", "Select"),
+            ("X", "Favourite"),
+            ("Y", "Search"),
+            ("≡", "Settings"),
+        ],
+    );
+}
+
+fn hints(ui: &Ui, items: &[(&str, &str)]) {
+    let r = ui.max_rect();
+    style::hints(ui, pos2(r.right() - style::PAD, r.bottom() - 14.0), items);
+}
+
+// ----------------------------------------------------------------------------- cloud
+
+fn categories(all: &[LibraryCard]) -> Vec<(String, usize)> {
+    let mut map: std::collections::BTreeMap<String, usize> = Default::default();
+    for c in all {
+        for cat in &c.categories {
+            *map.entry(cat.clone()).or_default() += 1;
+        }
+    }
+    let mut v: Vec<(String, usize)> = map.into_iter().filter(|(_, n)| *n >= 3).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    v
+}
+
+pub fn cloud(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    let lib = cx.library;
+    page(ui, "cloud", |ui| {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if style::button(ui, "Search", Some(Icon::Search), false, 44.0).clicked() {
+                dash.on_nav(ui.ctx(), super::DashNav::Search);
+            }
+            if style::button(ui, "Refresh", Some(Icon::Refresh), false, 44.0).clicked() {
+                actions.push(DashAction::RefreshLibrary);
+            }
+            if lib.is_loading {
+                ui.label(egui::RichText::new("Updating catalogue…").color(TEXT_DIM));
+            }
+        });
+        if lib.authentication_required {
+            status_line(
+                ui,
+                "Sign in again to load the cloud catalogue.",
+                style::WARN,
+            );
+        } else if !lib.last_error.is_empty() && lib.all_items.is_empty() {
+            status_line(
+                ui,
+                "The cloud catalogue is unavailable right now.",
+                style::WARN,
+            );
+        }
+
+        // Featured: the service's "recently added" list, large.
+        let featured: Vec<&LibraryCard> = lib
+            .shelf_items(SHELF_RECENTLY_ADDED)
+            .iter()
+            .take(12)
+            .collect();
+        if !featured.is_empty() {
+            style::heading(ui, "Featured");
+            game_rail(
+                ui,
+                dash,
+                cx,
+                "cloud-featured",
+                &featured,
+                true,
+                false,
+                actions,
+            );
+        }
+        let recent: Vec<&LibraryCard> = cx
+            .user
+            .history
+            .iter()
+            .filter_map(|r| lib.item_by_id(&r.title_id))
+            .take(20)
+            .collect();
+        if !recent.is_empty() {
+            style::heading(ui, "Recently played");
+            game_rail(ui, dash, cx, "cloud-recent", &recent, false, false, actions);
+        }
+        let favs: Vec<&LibraryCard> = lib
+            .all_items
+            .iter()
+            .filter(|c| cx.user.is_favorite(&c.title_id))
+            .collect();
+        if !favs.is_empty() {
+            style::heading(ui, "Favourites");
+            game_rail(ui, dash, cx, "cloud-favs", &favs, false, false, actions);
+        }
+        for shelf in &lib.shelves {
+            if shelf.id == SHELF_RECENTLY_ADDED || shelf.id == SHELF_MRU {
+                continue;
+            }
+            let cards: Vec<&LibraryCard> = shelf.items.iter().collect();
+            if cards.is_empty() {
+                continue;
+            }
+            style::heading(ui, &shelf.title);
+            game_rail(
+                ui,
+                dash,
+                cx,
+                &format!("cloud-shelf-{}", shelf.id),
+                &cards,
+                false,
+                false,
+                actions,
+            );
+        }
+
+        // Categories.
+        let cats = categories(&lib.all_items);
+        if !cats.is_empty() {
+            style::heading(ui, "Categories");
+            rail(ui, "cloud-cats", 56.0, |ui| {
+                let all_sel = dash.category.is_none();
+                if chip(ui, "All games", all_sel).clicked() {
+                    dash.category = None;
+                }
+                for (cat, n) in &cats {
+                    let sel = dash.category.as_deref() == Some(cat.as_str());
+                    if chip(ui, &format!("{cat} ({n})"), sel).clicked() {
+                        dash.category = Some(cat.clone());
+                    }
+                }
+            });
+        }
+        let grid: Vec<&LibraryCard> = lib
+            .all_items
+            .iter()
+            .filter(|c| {
+                dash.category
+                    .as_ref()
+                    .is_none_or(|cat| c.categories.contains(cat))
+            })
+            .collect();
+        style::heading(
+            ui,
+            &format!(
+                "{} · {} games",
+                dash.category.as_deref().unwrap_or("All cloud games"),
+                grid.len()
+            ),
+        );
+        grid_of(ui, dash, cx, &grid, actions);
+    });
+    hints(
+        ui,
+        &[
+            ("A", "Details"),
+            ("X", "Favourite"),
+            ("Y", "Search"),
+            ("LB/RB", "Tabs"),
+        ],
+    );
+}
+
+fn chip(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), style::font(15.0), TEXT);
+    let (rect, response) = style::target(ui, vec2(galley.size().x + 32.0, 40.0), text);
+    let hot = response.has_focus() || response.hovered();
+    let fill = if selected {
+        style::GREEN
+    } else if hot {
+        style::TILE_HIGH
+    } else {
+        Color32::from_rgba_premultiplied(0x1e, 0x22, 0x21, 0xd0)
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(20), fill);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, TEXT);
+    style::focus_outline(ui, &response, rect, 20);
+    response
+}
+
+fn grid_of(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    cards: &[&LibraryCard],
+    actions: &mut Vec<DashAction>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(18.0, 14.0);
+        for card in cards {
+            let (out, _) = game_tile(
+                ui,
+                card,
+                TILE,
+                cx.artwork,
+                cx.user.is_favorite(&card.title_id),
+            );
+            if out.focused {
+                dash.note_selected(card);
+                if ui.input(|i| i.key_pressed(egui::Key::X)) || x_pressed(ui) {
+                    actions.push(DashAction::ToggleFavorite(card.title_id.clone()));
+                }
+            }
+            if out.activated {
+                dash.open_details(&card.title_id);
+            }
+        }
+    });
+}
+
+// ----------------------------------------------------------------------------- library
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryFilterKind {
+    All,
+    Favourites,
+    Recent,
+}
+
+pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    let lib = cx.library;
+    page(ui, "library", |ui| {
+        ui.add_space(8.0);
+        // Providers: today only Xbox Cloud Gaming has a real catalogue. The library model
+        // (`crate::providers`) is provider-agnostic so others can be added later.
+        for provider in crate::providers::providers() {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} · {}",
+                    provider.name(),
+                    provider.summary(lib, cx.user)
+                ))
+                .color(TEXT_DIM)
+                .size(15.0),
+            );
+        }
+        ui.horizontal(|ui| {
+            for (kind, label) in [
+                (LibraryFilterKind::All, "Full library"),
+                (LibraryFilterKind::Favourites, "Favourites"),
+                (LibraryFilterKind::Recent, "Recently played"),
+            ] {
+                if chip(ui, label, dash.library_filter == kind).clicked() {
+                    dash.library_filter = kind;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let cards: Vec<&LibraryCard> = match dash.library_filter {
+            LibraryFilterKind::All => lib.all_items.iter().collect(),
+            LibraryFilterKind::Favourites => lib
+                .all_items
+                .iter()
+                .filter(|c| cx.user.is_favorite(&c.title_id))
+                .collect(),
+            LibraryFilterKind::Recent => cx
+                .user
+                .history
+                .iter()
+                .filter_map(|r| lib.item_by_id(&r.title_id))
+                .collect(),
+        };
+        if cards.is_empty() {
+            empty_card(
+                ui,
+                vec2(520.0, 100.0),
+                match dash.library_filter {
+                    LibraryFilterKind::Favourites => {
+                        "Press X on any game to add it to your favourites."
+                    }
+                    LibraryFilterKind::Recent => "Nothing played yet on this device.",
+                    LibraryFilterKind::All if lib.is_loading => "Loading the cloud catalogue…",
+                    LibraryFilterKind::All => "No games available for this account and region.",
+                },
+            );
+        } else {
+            grid_of(ui, dash, cx, &cards, actions);
+        }
+    });
+    hints(ui, &[("A", "Details"), ("X", "Favourite"), ("Y", "Search")]);
+}
+
+// ----------------------------------------------------------------------------- details
+
+fn format_duration(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    if h > 0 {
+        format!("{h} h {m} min")
+    } else {
+        format!("{m} min")
+    }
+}
+
+pub fn details(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    card: &LibraryCard,
+    actions: &mut Vec<DashAction>,
+) {
+    let area = ui.max_rect();
+    let left = area.left() + style::PAD;
+    let width = (area.width() * 0.5).max(520.0);
+    let mut y = area.top() + 30.0;
+    // Box art.
+    let art = Rect::from_min_size(pos2(left, y), Vec2::splat(180.0));
+    crate::ui::widgets::remote_image(
+        ui,
+        cx.artwork,
+        &crate::ui::kit::box_art_urls(card),
+        crate::artwork::ArtworkKind::Tile,
+        art,
+        f32::from(style::RADIUS),
+    );
+    let tx = art.right() + 28.0;
+    let title = crate::ui::widgets::paint_wrapped(
+        ui,
+        pos2(tx, y),
+        &card.name,
+        style::bold(34.0),
+        TEXT,
+        width - 200.0,
+        2,
+    );
+    y = title.bottom() + 8.0;
+    let mut meta = Vec::new();
+    if !card.publisher_name.is_empty() {
+        meta.push(card.publisher_name.clone());
+    }
+    if let Some(cat) = card.categories.first() {
+        meta.push(cat.clone());
+    }
+    if card.max_players > 1 {
+        meta.push(format!("Up to {} players", card.max_players));
+    }
+    if !meta.is_empty() {
+        ui.painter().text(
+            pos2(tx, y + 10.0),
+            Align2::LEFT_CENTER,
+            meta.join("  ·  "),
+            style::font(15.0),
+            TEXT_DIM,
+        );
+        y += 28.0;
+    }
+    // Play methods: only those genuinely available.
+    ui.painter().text(
+        pos2(tx, y + 12.0),
+        Align2::LEFT_CENTER,
+        "☁  Available with Xbox Cloud Gaming",
+        style::font(14.0),
+        style::GREEN_BRIGHT,
+    );
+    y = art.bottom().max(y + 30.0) + 26.0;
+
+    // Buttons.
+    let buttons = Rect::from_min_size(pos2(left, y), vec2(width, 56.0));
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(buttons)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    row.spacing_mut().item_spacing.x = 14.0;
+    let play = style::button(
+        &mut row,
+        "Play with Cloud Gaming",
+        Some(Icon::Play),
+        true,
+        52.0,
+    );
+    if dash.pending_focus {
+        ui.memory_mut(|m| m.request_focus(play.id));
+        dash.pending_focus = false;
+    }
+    if play.clicked() {
+        actions.push(DashAction::Play(card.clone()));
+    }
+    let fav = cx.user.is_favorite(&card.title_id);
+    if style::button(
+        &mut row,
+        if fav {
+            "Remove favourite"
+        } else {
+            "Add to favourites"
+        },
+        Some(if fav { Icon::HeartFilled } else { Icon::Heart }),
+        false,
+        52.0,
+    )
+    .clicked()
+    {
+        actions.push(DashAction::ToggleFavorite(card.title_id.clone()));
+    }
+    if style::button(&mut row, "Back", Some(Icon::ChevronLeft), false, 52.0).clicked() {
+        dash.details = None;
+        dash.pending_focus = true;
+    }
+    y = buttons.bottom() + 24.0;
+
+    if let Some(record) = cx.user.record(&card.title_id) {
+        let when = chrono::DateTime::from_timestamp(record.last_played as i64, 0)
+            .map(|d| {
+                d.with_timezone(&chrono::Local)
+                    .format("%e %b %Y")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let text = format!(
+            "Last played {when}  ·  {} session{}  ·  {} on this device",
+            record.sessions,
+            if record.sessions == 1 { "" } else { "s" },
+            format_duration(record.seconds_played)
+        );
+        ui.painter().text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            text,
+            style::font(14.0),
+            TEXT_DIM,
+        );
+        y += 30.0;
+    }
+    let description = if card.description.is_empty() {
+        &card.short_description
+    } else {
+        &card.description
+    };
+    if !description.is_empty() {
+        crate::ui::widgets::paint_wrapped(
+            ui,
+            pos2(left, y),
+            description,
+            style::font(16.0),
+            Color32::from_rgb(0xd6, 0xd9, 0xd8),
+            width,
+            8,
+        );
+    }
+    hints(ui, &[("A", "Select"), ("B", "Back")]);
+}
+
+// ----------------------------------------------------------------------------- my xbox
+
+pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    let snap = cx.consoles;
+    page(ui, "myxbox", |ui| {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if style::button(ui, "Refresh", Some(Icon::Refresh), false, 44.0).clicked() {
+                actions.push(DashAction::RefreshConsoles);
+            }
+            if snap.loading {
+                ui.label(egui::RichText::new("Looking for consoles…").color(TEXT_DIM));
+            }
+        });
+        if !snap.error.is_empty() {
+            status_line(ui, &snap.error, style::WARN);
+        }
+        if !snap.status.is_empty() {
+            status_line(ui, &snap.status, TEXT_DIM);
+        }
+        style::heading(ui, "Your consoles");
+        if snap.consoles.is_empty() && snap.loaded_once {
+            empty_card(
+                ui,
+                vec2(620.0, 120.0),
+                "No consoles are linked for Remote Play. On your Xbox, open Settings › Devices & connections › Remote features and turn on Enable remote features, then press Refresh.",
+            );
+        }
+        rail(ui, "consoles", 250.0, |ui| {
+            for console in &snap.consoles {
+                console_card(ui, dash, cx, console, actions);
+            }
+        });
+        if !cx.user.consoles.is_empty() {
+            style::heading(ui, "Previously used");
+            for record in &cx.user.consoles {
+                let when = chrono::DateTime::from_timestamp(record.last_used as i64, 0)
+                    .map(|d| {
+                        d.with_timezone(&chrono::Local)
+                            .format("%e %b %Y %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{}  ·  last connected {}  ·  {} session{}",
+                        record.name,
+                        when,
+                        record.sessions,
+                        if record.sessions == 1 { "" } else { "s" }
+                    ))
+                    .color(TEXT_DIM)
+                    .size(15.0),
+                );
+            }
+        }
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(
+                "Remote Play streams your own console's screen. Launch games from the console's own dashboard once connected.",
+            )
+            .color(style::TEXT_FAINT)
+            .size(13.0),
+        );
+    });
+    hints(ui, &[("A", "Connect"), ("LB/RB", "Tabs")]);
+}
+
+fn console_card(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    c: &crate::consoles::ConsoleEntry,
+    actions: &mut Vec<DashAction>,
+) {
+    let size = vec2(360.0, 220.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::same(style::RADIUS),
+        Color32::from_rgba_premultiplied(0x1a, 0x1e, 0x1d, 0xec),
+    );
+    let p = rect.min + vec2(20.0, 20.0);
+    ui.painter().text(
+        p,
+        Align2::LEFT_TOP,
+        c.type_label(),
+        style::font(14.0),
+        TEXT_DIM,
+    );
+    crate::ui::widgets::paint_elided(
+        ui,
+        p + vec2(0.0, 22.0),
+        &c.name,
+        style::bold(24.0),
+        TEXT,
+        size.x - 40.0,
+    );
+    let color = match c.power_state.as_str() {
+        "On" => style::GREEN_BRIGHT,
+        "ConnectedStandby" => style::WARN,
+        "Off" => style::DANGER,
+        _ => TEXT_DIM,
+    };
+    style::dot(ui, p + vec2(5.0, 68.0), color);
+    ui.painter().text(
+        p + vec2(16.0, 68.0),
+        Align2::LEFT_CENTER,
+        c.status_label(),
+        style::font(15.0),
+        TEXT,
+    );
+    let mut note = String::new();
+    if !c.remote_play {
+        note = "Remote features are off on this console".into();
+    } else if c.wireless_warning {
+        note = "Console is on Wi-Fi — wired gives a better stream".into();
+    } else if c.out_of_home_warning {
+        note = "Away from home: quality depends on both networks".into();
+    }
+    if !note.is_empty() {
+        ui.painter().text(
+            p + vec2(0.0, 94.0),
+            Align2::LEFT_CENTER,
+            note,
+            style::font(13.0),
+            style::WARN,
+        );
+    }
+    let buttons = Rect::from_min_size(
+        pos2(rect.left() + 20.0, rect.bottom() - 70.0),
+        vec2(size.x - 40.0, 52.0),
+    );
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(buttons)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let waking = cx.consoles.waking.as_deref() == Some(c.server_id.as_str())
+        || dash.pending_connect.as_deref() == Some(c.server_id.as_str());
+    if c.remote_play {
+        if c.is_on() || !c.can_wake {
+            if style::button(&mut row, "Connect", Some(Icon::Play), true, 48.0).clicked() {
+                actions.push(DashAction::ConnectConsole {
+                    server_id: c.server_id.clone(),
+                    name: c.name.clone(),
+                });
+            }
+        } else if waking {
+            style::button(&mut row, "Waking…", Some(Icon::Clock), false, 48.0);
+        } else if style::button(&mut row, "Wake & connect", Some(Icon::Sparkle), true, 48.0)
+            .clicked()
+        {
+            actions.push(DashAction::WakeAndConnect(c.server_id.clone()));
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------- settings
+
+pub fn settings(
+    ui: &mut Ui,
+    _dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    actions: &mut Vec<DashAction>,
+) {
+    let mut s = cx.settings.clone();
+    let mut changed = false;
+    page(ui, "settings", |ui| {
+        ui.set_max_width(900.0);
+        ui.add_space(8.0);
+
+        section(ui, "Account");
+        let who = cx
+            .consoles
+            .profile
+            .as_ref()
+            .map(|p| format!("Signed in as {}", p.gamertag))
+            .unwrap_or_else(|| "Signed in with your Microsoft account".into());
+        info(ui, &who);
+        if row_button(ui, "Sign out", Icon::SignOut).clicked() {
+            actions.push(DashAction::SignOut);
+        }
+
+        section(ui, "Streaming");
+        info(
+            ui,
+            "Profiles request a quality from the Xbox service; the service decides what it actually sends.",
+        );
+        for p in StreamProfile::ALL {
+            let selected = StreamProfile::from_id(&s.stream_profile) == p;
+            if option_row(ui, p.label(), p.description(), selected).clicked() && !selected {
+                p.apply(&mut s);
+                changed = true;
+            }
+        }
+        if toggle_row(ui, "Show streaming diagnostics", s.hud_enabled).clicked() {
+            s.hud_enabled = !s.hud_enabled;
+            changed = true;
+        }
+        if toggle_row(ui, "Hardware video decoding (VA-API)", s.hardware_decode).clicked() {
+            s.hardware_decode = !s.hardware_decode;
+            s.stream_profile = "custom".into();
+            changed = true;
+        }
+        if row_button(
+            ui,
+            "Advanced streaming & controller settings",
+            Icon::Settings,
+        )
+        .clicked()
+        {
+            actions.push(DashAction::OpenAdvancedSettings);
+        }
+
+        section(ui, "Controller");
+        let intercept = s.guide_button != "console";
+        if option_row(
+            ui,
+            "Xbox button opens the NexusOS guide",
+            "Use \"Press Xbox button on console\" in the guide to reach the console's own guide.",
+            intercept,
+        )
+        .clicked()
+        {
+            s.guide_button = "guide".into();
+            changed = true;
+        }
+        if option_row(
+            ui,
+            "Xbox button goes to the console",
+            "Open the NexusOS guide with View + Menu instead.",
+            !intercept,
+        )
+        .clicked()
+        {
+            s.guide_button = "console".into();
+            s.guide_chord = true;
+            changed = true;
+        }
+        if toggle_row(ui, "View + Menu opens the NexusOS guide", s.guide_chord).clicked() {
+            s.guide_chord = !s.guide_chord;
+            if !s.guide_chord && s.guide_button == "console" {
+                // Keep at least one way into the guide.
+                s.guide_button = "guide".into();
+            }
+            changed = true;
+        }
+        info(
+            ui,
+            "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
+        );
+
+        section(ui, "Lighting");
+        info(ui, &format!("Controller RGB: {}", cx.rgb_backend));
+        for (id, label, desc) in [
+            ("off", "Off", "Leave the lights as the system has them."),
+            ("static", "Static colour", "A fixed colour of your choice."),
+            (
+                "game",
+                "Match the selected game",
+                "Colour taken from the game's artwork.",
+            ),
+            (
+                "screen",
+                "Match the screen",
+                "Follows the colours of the live stream.",
+            ),
+        ] {
+            if option_row(ui, label, desc, s.rgb_mode == id).clicked() {
+                s.rgb_mode = id.into();
+                changed = true;
+            }
+        }
+        if s.rgb_mode == "static" {
+            ui.horizontal(|ui| {
+                for (hex, name) in [
+                    ("#107c10", "Green"),
+                    ("#ffffff", "White"),
+                    ("#2d7ff9", "Blue"),
+                    ("#e81123", "Red"),
+                    ("#8e44ff", "Purple"),
+                    ("#ff8c00", "Orange"),
+                ] {
+                    if swatch(ui, hex, name, s.rgb_color.eq_ignore_ascii_case(hex)).clicked() {
+                        s.rgb_color = hex.into();
+                        changed = true;
+                    }
+                }
+            });
+        }
+
+        section(ui, "System");
+        if let Some(platform) = cx.platform {
+            if let Some(profiles) = &platform.profiles {
+                info(
+                    ui,
+                    &format!(
+                        "Current power profile: {}",
+                        nexus_platform::perf::profile_label(&profiles.active)
+                    ),
+                );
+                let mut options = vec![(String::new(), "Don't change while streaming".to_owned())];
+                options.extend(profiles.available.iter().map(|p| {
+                    (
+                        p.clone(),
+                        format!(
+                            "While streaming: {}",
+                            nexus_platform::perf::profile_label(p)
+                        ),
+                    )
+                }));
+                for (id, label) in options {
+                    if option_row(ui, &label, "", s.stream_power_profile == id).clicked() {
+                        s.stream_power_profile = id;
+                        changed = true;
+                    }
+                }
+            } else {
+                info(
+                    ui,
+                    "Power profiles: not available (power-profiles-daemon not found).",
+                );
+            }
+            if let Some(b) = &platform.backlight {
+                info(
+                    ui,
+                    &format!(
+                        "Brightness {:.0}% — adjust in the guide during play.",
+                        b.fraction() * 100.0
+                    ),
+                );
+            }
+        }
+        if toggle_row(ui, "Navigation sounds", s.ui_sounds).clicked() {
+            s.ui_sounds = !s.ui_sounds;
+            changed = true;
+        }
+        if toggle_row(ui, "Start in fullscreen", s.fullscreen).clicked() {
+            s.fullscreen = !s.fullscreen;
+            changed = true;
+        }
+
+        section(ui, "About & diagnostics");
+        info(ui, &format!("NexusOS {}", cx.app_version));
+        if let Some(p) = cx.platform {
+            let sys = &p.system;
+            info(
+                ui,
+                &format!(
+                    "{} · {} {} · session: {:?} · input: {:?}",
+                    sys.device.label(),
+                    sys.os_name,
+                    sys.os_version,
+                    sys.session,
+                    sys.input_manager
+                ),
+            );
+        }
+        if let Some(path) = cx.log_path {
+            info(ui, &format!("Log: {}", path.display()));
+        }
+        if row_button(ui, "Export diagnostic report", Icon::External).clicked() {
+            actions.push(DashAction::ExportDiagnostics);
+        }
+        info(
+            ui,
+            "Reports never include tokens, account identifiers or console IDs.",
+        );
+        if row_button(ui, "Exit NexusOS", Icon::Close).clicked() {
+            actions.push(DashAction::Exit);
+        }
+        info(
+            ui,
+            "NexusOS is an independent project. It is not affiliated with or endorsed by Microsoft, Xbox, ASUS or Bazzite.",
+        );
+    });
+    if changed {
+        actions.push(DashAction::ApplySettings(s));
+    }
+    let _ = PlatformCommand::Refresh;
+    hints(ui, &[("A", "Select"), ("B", "Back"), ("LB/RB", "Tabs")]);
+}
+
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(14.0);
+    ui.label(egui::RichText::new(title).color(TEXT).size(21.0).strong());
+}
+
+fn info(ui: &mut Ui, text: &str) {
+    ui.label(egui::RichText::new(text).color(TEXT_DIM).size(14.0));
+}
+
+fn row_frame(ui: &mut Ui, label: &str, height: f32) -> (Rect, egui::Response, bool) {
+    let w = ui.available_width().min(860.0);
+    let (rect, response) = style::target(ui, vec2(w, height), label);
+    let hot = response.has_focus() || response.hovered();
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::same(style::RADIUS),
+        if hot {
+            style::TILE_HIGH
+        } else {
+            Color32::from_rgba_premultiplied(0x1a, 0x1e, 0x1d, 0xd8)
+        },
+    );
+    style::focus_outline(ui, &response, rect, style::RADIUS);
+    (rect, response, hot)
+}
+
+fn row_button(ui: &mut Ui, label: &str, icon: Icon) -> egui::Response {
+    let (rect, response, _) = row_frame(ui, label, 50.0);
+    crate::ui::icons::paint(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), Vec2::splat(22.0)),
+        icon,
+        TEXT,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 52.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        TEXT,
+    );
+    response
+}
+
+fn toggle_row(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
+    let (rect, response, _) = row_frame(ui, label, 50.0);
+    ui.painter().text(
+        pos2(rect.left() + 18.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        TEXT,
+    );
+    let sw = Rect::from_center_size(pos2(rect.right() - 40.0, rect.center().y), vec2(44.0, 24.0));
+    ui.painter().rect_filled(
+        sw,
+        CornerRadius::same(12),
+        if on { style::GREEN } else { style::TILE_HIGH },
+    );
+    let knob_x = if on {
+        sw.right() - 12.0
+    } else {
+        sw.left() + 12.0
+    };
+    ui.painter()
+        .circle_filled(pos2(knob_x, sw.center().y), 9.0, TEXT);
+    response
+}
+
+fn option_row(ui: &mut Ui, label: &str, desc: &str, selected: bool) -> egui::Response {
+    let h = if desc.is_empty() { 50.0 } else { 64.0 };
+    let (rect, response, _) = row_frame(ui, label, h);
+    let c = pos2(rect.left() + 26.0, rect.center().y);
+    ui.painter().circle_stroke(
+        c,
+        10.0,
+        egui::Stroke::new(
+            2.0,
+            if selected {
+                style::GREEN_BRIGHT
+            } else {
+                TEXT_DIM
+            },
+        ),
+    );
+    if selected {
+        ui.painter().circle_filled(c, 5.5, style::GREEN_BRIGHT);
+    }
+    let ty = if desc.is_empty() {
+        rect.center().y
+    } else {
+        rect.top() + 22.0
+    };
+    ui.painter().text(
+        pos2(rect.left() + 50.0, ty),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        TEXT,
+    );
+    if !desc.is_empty() {
+        ui.painter().text(
+            pos2(rect.left() + 50.0, rect.top() + 44.0),
+            Align2::LEFT_CENTER,
+            desc,
+            style::font(13.0),
+            TEXT_DIM,
+        );
+    }
+    response
+}
+
+fn swatch(ui: &mut Ui, hex: &str, name: &str, selected: bool) -> egui::Response {
+    let (rect, response) = style::target(ui, Vec2::splat(48.0), name);
+    let color = parse_hex(hex).unwrap_or(style::GREEN);
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(24), color);
+    if selected {
+        ui.painter()
+            .circle_stroke(rect.center(), 27.0, egui::Stroke::new(2.0, TEXT));
+    }
+    style::focus_outline(ui, &response, rect, 24);
+    response
+}
+
+pub fn parse_hex(hex: &str) -> Option<Color32> {
+    let h = hex.trim_start_matches('#');
+    if h.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_parsing() {
+        assert_eq!(
+            parse_hex("#107c10"),
+            Some(Color32::from_rgb(0x10, 0x7c, 0x10))
+        );
+        assert_eq!(parse_hex("zzz"), None);
+    }
+
+    #[test]
+    fn categories_need_three_games() {
+        let mk = |cats: &[&str]| LibraryCard {
+            categories: cats.iter().map(|s| s.to_string()).collect(),
+            ..LibraryCard::default()
+        };
+        let all = vec![
+            mk(&["Shooter"]),
+            mk(&["Shooter", "Racing"]),
+            mk(&["Shooter"]),
+            mk(&["Racing"]),
+        ];
+        let cats = categories(&all);
+        assert_eq!(cats, vec![("Shooter".to_string(), 3)]);
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(format_duration(59), "0 min");
+        assert_eq!(format_duration(3720), "1 h 2 min");
+    }
+}

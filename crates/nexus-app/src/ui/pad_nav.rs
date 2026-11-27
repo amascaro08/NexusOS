@@ -35,6 +35,22 @@ pub enum NavAction {
     Back,
     /// Menu: toggle the settings sheet.
     Menu,
+    /// NexusOS: X — context action (favourite).
+    X,
+    /// NexusOS: Y — search.
+    Y,
+    /// NexusOS: LB — previous tab.
+    PrevTab,
+    /// NexusOS: RB — next tab.
+    NextTab,
+    /// NexusOS: View.
+    View,
+    /// NexusOS: guide request (Command Center, View+Menu, or a paddle).
+    Guide,
+    /// NexusOS: quick access (Armoury Crate's Guide+A chord, or a paddle).
+    QuickAccess,
+    /// NexusOS: a paddle asked to toggle diagnostics.
+    Diagnostics,
 }
 
 /// The direction the D-pad or the left stick points at, if any. The D-pad wins; on the
@@ -74,15 +90,28 @@ fn direction(state: &RawGamepadState) -> Option<Direction> {
 /// Whether `state` holds anything navigation reacts to.
 pub fn is_engaged(state: &RawGamepadState) -> bool {
     direction(state).is_some()
-        || [GamepadButtons::A, GamepadButtons::B, GamepadButtons::MENU]
-            .into_iter()
-            .any(|bit| state.buttons.contains(bit))
+        || [
+            GamepadButtons::A,
+            GamepadButtons::B,
+            GamepadButtons::MENU,
+            GamepadButtons::X,
+            GamepadButtons::Y,
+            GamepadButtons::LEFT_SHOULDER,
+            GamepadButtons::RIGHT_SHOULDER,
+            GamepadButtons::VIEW,
+            GamepadButtons::NEXUS,
+        ]
+        .into_iter()
+        .any(|bit| state.buttons.contains(bit))
+        || !state.paddles.is_empty()
 }
 
 /// Turns controller samples into navigation steps: buttons on their press edge,
 /// directions on the edge and then repeating while held.
 #[derive(Debug, Default)]
 pub struct PadNav {
+    /// NexusOS: Command Center / Armoury Crate / paddle handling.
+    system: nexus_input::system_buttons::SystemButtons,
     buttons: GamepadButtons,
     held: Option<Direction>,
     next_repeat: f64,
@@ -98,10 +127,19 @@ impl PadNav {
 
     /// Drops held state; input is ignored until the controller is at rest once.
     pub fn suspend(&mut self) {
+        let config = self.system.config();
         *self = Self {
             wait_for_rest: true,
+            system: nexus_input::system_buttons::SystemButtons::new(config),
             ..Self::default()
         };
+    }
+
+    /// NexusOS: how the guide, quick access and paddles behave in the dashboard.
+    pub fn set_system_config(&mut self, config: nexus_input::system_buttons::SystemButtonConfig) {
+        if self.system.config() != config {
+            self.system.set_config(config);
+        }
     }
 
     /// When the held direction repeats next (for scheduling a repaint).
@@ -118,10 +156,28 @@ impl PadNav {
             self.wait_for_rest = false;
         }
         let mut actions = Vec::new();
+        let (events, forwarded) = self.system.process(state.buttons, state.paddles);
+        for event in events {
+            use nexus_input::system_buttons::SystemEvent;
+            actions.push(match event {
+                SystemEvent::Guide => NavAction::Guide,
+                SystemEvent::QuickAccess => NavAction::QuickAccess,
+                SystemEvent::ToggleDiagnostics => NavAction::Diagnostics,
+            });
+        }
+        let state = &RawGamepadState {
+            buttons: forwarded,
+            ..*state
+        };
         for (bit, action) in [
             (GamepadButtons::A, NavAction::Accept),
             (GamepadButtons::B, NavAction::Back),
             (GamepadButtons::MENU, NavAction::Menu),
+            (GamepadButtons::X, NavAction::X),
+            (GamepadButtons::Y, NavAction::Y),
+            (GamepadButtons::LEFT_SHOULDER, NavAction::PrevTab),
+            (GamepadButtons::RIGHT_SHOULDER, NavAction::NextTab),
+            (GamepadButtons::VIEW, NavAction::View),
         ] {
             if state.buttons.contains(bit) && !self.buttons.contains(bit) {
                 actions.push(action);

@@ -16,13 +16,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use parking_lot::Mutex;
-use tracing::info;
 use nexus_proto::input::gamepad::{
     ChordDefinition, ChordRecognizer, GamepadHandler, RawGamepadState, ShortcutAction,
 };
 use nexus_proto::input::models::{ControllerSettings, GamepadButtons, Vec2};
 use nexus_proto::input::queue::InputQueue;
+use parking_lot::Mutex;
+use tracing::info;
 
 /// The `QTimer` interval of the Qt source (`Qt::PreciseTimer`, 8 ms = 125 Hz).
 pub const POLL_INTERVAL_MS: u64 = 8;
@@ -51,6 +51,9 @@ pub struct TickReport {
     pub connection_changed: bool,
     /// Chord shortcuts that fired on this sample (empty without chord definitions).
     pub shortcuts: Vec<ShortcutAction>,
+    /// NexusOS: system-button events on this sample (guide, quick access, …). The
+    /// buttons that produced them were not forwarded.
+    pub system_events: Vec<crate::system_buttons::SystemEvent>,
 }
 
 /// Maps the `setKey` names to protocol buttons. Port of the anonymous `buttonMap()`.
@@ -109,6 +112,7 @@ pub struct GamepadInputSource {
     pressed: HashSet<&'static str>,
     active: bool,
     connected: bool,
+    system: crate::system_buttons::SystemButtons,
 }
 
 impl std::fmt::Debug for GamepadInputSource {
@@ -141,7 +145,19 @@ impl GamepadInputSource {
             pressed: HashSet::new(),
             active: false,
             connected: false,
+            system: crate::system_buttons::SystemButtons::new(
+                crate::system_buttons::SystemButtonConfig::passthrough(),
+            ),
         }
+    }
+
+    /// NexusOS: configures the guide, quick access and paddle handling.
+    pub fn set_system_buttons(&mut self, config: crate::system_buttons::SystemButtonConfig) {
+        self.system.set_config(config);
+    }
+
+    pub fn system_buttons(&self) -> crate::system_buttons::SystemButtonConfig {
+        self.system.config()
     }
 
     /// `setInputQueue`: the queue frames are enqueued into; `None` detaches.
@@ -382,9 +398,19 @@ impl GamepadInputSource {
         }
 
         let mut state = RawGamepadState::default();
+        // NexusOS system buttons run even while unfocused so the guide can be toggled
+        // closed with the same button.
+        let (physical_buttons, physical_paddles) = if physical.connected {
+            (physical.state.buttons, physical.state.paddles)
+        } else {
+            (GamepadButtons::NONE, Default::default())
+        };
+        let (system_events, forwarded) = self.system.process(physical_buttons, physical_paddles);
+        report.system_events = system_events;
         if self.focused {
             if physical.connected {
                 state = physical.state;
+                state.buttons = forwarded;
             }
             state.buttons |= self.state.buttons;
             if self.state.left_thumb != Vec2::ZERO {
@@ -431,9 +457,9 @@ fn canonical_button_name(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use nexus_proto::input::models::GamepadInputFrame;
     use nexus_proto::input::packet::{HEADER_SIZE, gamepad_packet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// `TestGamepadInputSource::payload`: the gamepad block of a one-frame packet.
     fn payload(frame: &GamepadInputFrame) -> Vec<u8> {

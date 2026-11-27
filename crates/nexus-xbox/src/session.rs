@@ -15,10 +15,10 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use nexus_proto::models::{IceCandidatePayload, StreamSessionStartResponse};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
-use nexus_proto::models::{IceCandidatePayload, StreamSessionStartResponse};
 
 use crate::client::{PollPolicy, XCloudApiClient};
 use crate::{Error, Result};

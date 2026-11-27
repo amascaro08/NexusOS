@@ -30,16 +30,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
-use parking_lot::Mutex;
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::layer::SubscriberExt as _;
-use tracing_subscriber::util::SubscriberInitExt as _;
 use nexus_app::app::{
     APP_ID, App, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, SmokeRunner, WINDOW_TITLE,
 };
 use nexus_app::services::APP_VERSION;
 use nexus_app::settings::{self, SettingsStore, present_mode_from_name};
 use nexus_app::theme;
+use parking_lot::Mutex;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 const LOG: &str = "App";
 /// `Logging::openLogFile`'s default file name.
@@ -59,7 +59,7 @@ fn default_env_filter() -> EnvFilter {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "nexusos", version = APP_VERSION, about = "NexusOS: Xbox Cloud Gaming for the desktop")]
+#[command(name = "nexusos", version = APP_VERSION, about = "NexusOS: an Xbox-style gaming shell for Linux handhelds")]
 struct Cli {
     /// Open a window, instantiate every screen for a few frames on detached snapshots,
     /// print `smoke: N failure(s)` and exit with 0 (none) or 1.
@@ -68,6 +68,12 @@ struct Cli {
     /// Surface present mode. Defaults to the persisted setting (`immediate`).
     #[arg(long, value_enum)]
     present: Option<PresentArg>,
+    /// Start in a window even when the fullscreen setting is on.
+    #[arg(long)]
+    windowed: bool,
+    /// Write a sanitised diagnostic report of the system (no sign-in) and exit.
+    #[arg(long)]
+    diagnose: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -115,18 +121,23 @@ fn main() -> ExitCode {
         }
     };
 
+    if cli.diagnose {
+        return diagnose(log_path.as_deref());
+    }
+
     let store = SettingsStore::open();
     let present_mode = cli.present.map(wgpu::PresentMode::from).unwrap_or_else(|| {
         present_mode_from_name(&store.settings().present_mode)
             .unwrap_or(wgpu::PresentMode::Immediate)
     });
     tracing::info!(target: LOG, "present mode {present_mode:?}");
-    let options = native_options(present_mode);
+    let fullscreen = !cli.windowed && store.settings().fullscreen;
+    let options = native_options(present_mode, fullscreen);
 
     let code = if cli.smoke {
         run_smoke(options)
     } else {
-        run_app(options, runtime.handle().clone(), store)
+        run_app(options, runtime.handle().clone(), store, log_path.clone())
     };
 
     // Tasks that outlive the window (keepalive, orchestrator timers) must not keep the
@@ -172,7 +183,15 @@ fn open_log_file() -> Option<(File, PathBuf)> {
         return None;
     }
     let path = dir.join(LOG_FILE_NAME);
-    match File::create(&path) {
+    // Keep three older logs of up to 8 MiB each (nexusos.log.1 … .3).
+    if let Err(error) = nexus_diagnostics::rotate(&path, 3, 8 * 1024 * 1024) {
+        eprintln!("warning: cannot rotate log {}: {error}", path.display());
+    }
+    let opened = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path);
+    match opened {
         Ok(file) => Some((file, path)),
         Err(error) => {
             eprintln!("warning: cannot open log file {}: {error}", path.display());
@@ -218,7 +237,7 @@ fn adapter_rank(info: &wgpu::AdapterInfo, low_power: bool) -> (u8, bool) {
 
 /// `ApplicationWindow { width: 1360; height: 900; minimumWidth: 900; minimumHeight: 560 }`
 /// with the wgpu renderer and the chosen present mode.
-fn native_options(present_mode: wgpu::PresentMode) -> eframe::NativeOptions {
+fn native_options(present_mode: wgpu::PresentMode, fullscreen: bool) -> eframe::NativeOptions {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.device_descriptor = Arc::new(device_descriptor);
     // Video super resolution shares its output with wgpu's D3D12 device, so a VSR build
@@ -250,7 +269,8 @@ fn native_options(present_mode: wgpu::PresentMode) -> eframe::NativeOptions {
             )
             .with_app_id(APP_ID)
             .with_inner_size(DEFAULT_WINDOW_SIZE)
-            .with_min_inner_size(MIN_WINDOW_SIZE),
+            .with_min_inner_size(MIN_WINDOW_SIZE)
+            .with_fullscreen(fullscreen),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: egui_wgpu::WgpuConfiguration {
             surface: egui_wgpu::SurfaceConfig {
@@ -269,12 +289,14 @@ fn run_app(
     options: eframe::NativeOptions,
     runtime: tokio::runtime::Handle,
     store: SettingsStore,
+    log_path: Option<PathBuf>,
 ) -> ExitCode {
     let result = eframe::run_native(
         WINDOW_TITLE,
         options,
         Box::new(move |cc| {
-            let app = App::launch(cc, runtime, store)?;
+            let mut app = App::launch(cc, runtime, store)?;
+            app.set_log_path(log_path);
             Ok(Box::new(app) as Box<dyn eframe::App>)
         }),
     );
@@ -446,7 +468,7 @@ mod tests {
 
     #[test]
     fn native_options_follow_main_qml() {
-        let options = native_options(wgpu::PresentMode::Fifo);
+        let options = native_options(wgpu::PresentMode::Fifo, false);
         assert_eq!(options.viewport.inner_size, Some(egui::vec2(1360.0, 900.0)));
         assert_eq!(
             options.viewport.min_inner_size,
@@ -459,4 +481,35 @@ mod tests {
         );
         assert!(matches!(options.renderer, eframe::Renderer::Wgpu));
     }
+}
+
+/// `--diagnose`: platform detection and capabilities without opening a window.
+fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
+    let root = nexus_platform::SysRoot::default();
+    let system = nexus_platform::detect::detect(&root);
+    let mut report = nexus_diagnostics::Report::new();
+    report.section("Version", format!("NexusOS {APP_VERSION}"));
+    report.section("System", format!("{system:#?}"));
+    report.section(
+        "Hardware",
+        format!(
+            "battery: {:?}\nnetwork: {:?}\nbacklight: {:?}\nmixer: {:?}\npower profiles: {:?}",
+            nexus_platform::power::read_battery(&root),
+            nexus_platform::network::read_network(&root),
+            nexus_platform::display::read_backlight(&root),
+            nexus_platform::audio::detect_backend(),
+            nexus_platform::perf::read_profiles(),
+        ),
+    );
+    let rgb = nexus_platform::rgb::RgbController::start(&root);
+    report.section("RGB", rgb.backend().label());
+    drop(rgb);
+    if let Some(log) = log {
+        report.section(
+            "Log (previous run, last 200 lines)",
+            nexus_diagnostics::tail(log, 200),
+        );
+    }
+    println!("{}", report.render());
+    ExitCode::SUCCESS
 }

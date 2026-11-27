@@ -1,0 +1,416 @@
+//! The NexusOS guide: a side panel opened over a running stream with the Xbox button
+//! (or View+Menu). While it is open no controller input reaches the console.
+
+use egui::{Align2, Color32, CornerRadius, Rect, Ui, pos2, vec2};
+
+use super::style::{self, TEXT, TEXT_DIM};
+use crate::state::{AppSettings, StreamSnapshot};
+use crate::ui::icons::Icon;
+use nexus_platform::status::StatusSnapshot;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GuideAction {
+    Resume,
+    Home,
+    Disconnect,
+    SendXboxButton,
+    ToggleDiagnostics,
+    SetVolume(f32),
+    SetBrightness(f32),
+    SetPowerProfile(String),
+    CycleStreamProfile,
+    OpenSettings,
+    Exit,
+}
+
+#[derive(Debug, Default)]
+pub struct Guide {
+    opened_frame: Option<u64>,
+    volume: Option<f32>,
+    brightness: Option<f32>,
+    /// Open on the quick settings (Armoury Crate) instead of the first item.
+    quick: bool,
+}
+
+impl Guide {
+    pub fn on_open(&mut self) {
+        self.opened_frame = None;
+        self.volume = None;
+        self.brightness = None;
+    }
+
+    /// The next open focuses the quick settings (volume, brightness, performance).
+    pub fn focus_quick_settings(&mut self) {
+        self.quick = true;
+        self.opened_frame = None;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        stream: Option<&StreamSnapshot>,
+        platform: Option<&StatusSnapshot>,
+        settings: &AppSettings,
+        gamertag: &str,
+        clock: &str,
+    ) -> Option<GuideAction> {
+        let mut action = None;
+        let area = ui.max_rect();
+        ui.painter()
+            .rect_filled(area, 0.0, Color32::from_black_alpha(120));
+        let panel = Rect::from_min_size(area.min, vec2(460.0, area.height()));
+        ui.painter()
+            .rect_filled(panel, 0.0, Color32::from_rgb(0x14, 0x17, 0x16));
+        ui.painter().rect_filled(
+            Rect::from_min_size(panel.min, vec2(panel.width(), 4.0)),
+            0.0,
+            style::GREEN,
+        );
+
+        // Header.
+        let mut y = panel.top() + 28.0;
+        style::avatar_placeholder(ui, pos2(panel.left() + 44.0, y + 18.0), 20.0, gamertag);
+        ui.painter().text(
+            pos2(panel.left() + 76.0, y + 8.0),
+            Align2::LEFT_CENTER,
+            if gamertag.is_empty() {
+                "NexusOS"
+            } else {
+                gamertag
+            },
+            style::semibold(18.0),
+            TEXT,
+        );
+        let mut status = clock.to_owned();
+        if let Some(p) = platform {
+            if let Some(b) = &p.battery {
+                status.push_str(&format!(
+                    "   ·   Battery {}%{}",
+                    b.percent,
+                    if b.charging() { " (charging)" } else { "" }
+                ));
+            }
+            if let Some(n) = &p.network {
+                status.push_str(&format!(
+                    "   ·   {}",
+                    if !n.connected {
+                        "Offline".to_owned()
+                    } else if let Some(s) = n.signal_percent {
+                        format!("Wi-Fi {s}%")
+                    } else {
+                        "Connected".to_owned()
+                    }
+                ));
+            }
+        }
+        ui.painter().text(
+            pos2(panel.left() + 76.0, y + 30.0),
+            Align2::LEFT_CENTER,
+            status,
+            style::font(13.0),
+            TEXT_DIM,
+        );
+        y += 70.0;
+        let caption = match stream {
+            Some(stream) => format!(
+                "{} · {}",
+                if stream.is_home {
+                    "Remote Play"
+                } else {
+                    "Cloud Gaming"
+                },
+                if stream.title_name.is_empty() {
+                    "Streaming"
+                } else {
+                    &stream.title_name
+                }
+            ),
+            None => "NexusOS guide".to_owned(),
+        };
+        ui.painter().text(
+            pos2(panel.left() + 24.0, y),
+            Align2::LEFT_CENTER,
+            caption,
+            style::font(14.0),
+            TEXT_DIM,
+        );
+        y += 22.0;
+
+        let content = Rect::from_min_max(
+            pos2(panel.left() + 24.0, y),
+            pos2(panel.right() - 24.0, panel.bottom() - 50.0),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(content)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt(style::id("guide"))
+            .show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let w = content.width() - 8.0;
+                let mut first = None;
+                let mut row = |ui: &mut Ui,
+                               icon: Icon,
+                               label: &str,
+                               a: GuideAction,
+                               action: &mut Option<GuideAction>| {
+                    let r = row_button(ui, w, icon, label);
+                    if first.is_none() {
+                        first = Some(r.id);
+                    }
+                    if r.clicked() {
+                        *action = Some(a);
+                    }
+                };
+                let streaming = stream.is_some();
+                if streaming {
+                    row(
+                        ui,
+                        Icon::Play,
+                        "Return to game",
+                        GuideAction::Resume,
+                        &mut action,
+                    );
+                    row(
+                        ui,
+                        Icon::Home,
+                        "Home (keep streaming)",
+                        GuideAction::Home,
+                        &mut action,
+                    );
+                } else {
+                    row(
+                        ui,
+                        Icon::Close,
+                        "Close guide",
+                        GuideAction::Resume,
+                        &mut action,
+                    );
+                    row(ui, Icon::Home, "Home", GuideAction::Home, &mut action);
+                }
+                if streaming && settings.guide_button != "console" {
+                    row(
+                        ui,
+                        Icon::Gamepad,
+                        "Press Xbox button on console",
+                        GuideAction::SendXboxButton,
+                        &mut action,
+                    );
+                }
+                if streaming {
+                    row(
+                        ui,
+                        Icon::Gauge,
+                        if stream.is_some_and(|s| s.hud_enabled) {
+                            "Hide streaming diagnostics"
+                        } else {
+                            "Show streaming diagnostics"
+                        },
+                        GuideAction::ToggleDiagnostics,
+                        &mut action,
+                    );
+                }
+                let profile = crate::profiles::StreamProfile::from_id(&settings.stream_profile);
+                row(
+                    ui,
+                    Icon::Monitor,
+                    &format!("Stream quality: {} (applies next session)", profile.label()),
+                    GuideAction::CycleStreamProfile,
+                    &mut action,
+                );
+
+                let mut quick_first = None;
+                if let Some(p) = platform {
+                    ui.add_space(6.0);
+                    if let Some(v) = p.volume {
+                        let value = self.volume.get_or_insert(v.level);
+                        let (r, new) = slider(ui, w, "Volume", value);
+                        quick_first.get_or_insert(r);
+                        if let Some(new) = new {
+                            action = Some(GuideAction::SetVolume(new));
+                        }
+                    }
+                    if let Some(b) = &p.backlight {
+                        let value = self.brightness.get_or_insert(b.fraction());
+                        let (r, new) = slider(ui, w, "Brightness", value);
+                        quick_first.get_or_insert(r);
+                        if let Some(new) = new {
+                            action = Some(GuideAction::SetBrightness(new));
+                        }
+                    }
+                    if let Some(profiles) = &p.profiles {
+                        let label = format!(
+                            "Performance: {}",
+                            nexus_platform::perf::profile_label(&profiles.active)
+                        );
+                        let r = row_button(ui, w, Icon::Sparkle, &label);
+                        quick_first.get_or_insert(r.id);
+                        if r.clicked() && !profiles.available.is_empty() {
+                            let i = profiles
+                                .available
+                                .iter()
+                                .position(|x| *x == profiles.active)
+                                .map_or(0, |i| (i + 1) % profiles.available.len());
+                            action =
+                                Some(GuideAction::SetPowerProfile(profiles.available[i].clone()));
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+                if let Some(stream) = stream {
+                    let stats = &stream.stats;
+                    let net = if stats.round_trip_time_ms > 0.0 {
+                        format!(
+                            "{}×{} · {:.1} Mbps · RTT {:.0} ms · {} packets lost",
+                            stats.negotiated_width,
+                            stats.negotiated_height,
+                            f64::from(stats.bitrate_kbps) / 1000.0,
+                            stats.round_trip_time_ms,
+                            stats.packets_lost
+                        )
+                    } else {
+                        "Waiting for network statistics".to_owned()
+                    };
+                    ui.label(egui::RichText::new(net).color(TEXT_DIM).size(13.0));
+                }
+                ui.add_space(6.0);
+                row(
+                    ui,
+                    Icon::Settings,
+                    "Settings",
+                    GuideAction::OpenSettings,
+                    &mut action,
+                );
+                if streaming {
+                    row(
+                        ui,
+                        Icon::Close,
+                        "Disconnect",
+                        GuideAction::Disconnect,
+                        &mut action,
+                    );
+                }
+                row(
+                    ui,
+                    Icon::SignOut,
+                    "Exit NexusOS",
+                    GuideAction::Exit,
+                    &mut action,
+                );
+
+                let frame = ui.ctx().cumulative_frame_nr();
+                if self.opened_frame.is_none() {
+                    self.opened_frame = Some(frame);
+                    let target = if std::mem::take(&mut self.quick) {
+                        quick_first.or(first)
+                    } else {
+                        first
+                    };
+                    if let Some(id) = target {
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
+                }
+            });
+        style::hints(
+            ui,
+            pos2(panel.right() - 20.0, panel.bottom() - 16.0),
+            &[("A", "Select"), ("B", "Back"), ("CC", "Close")],
+        );
+        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) && action.is_none() {
+            action = Some(GuideAction::Resume);
+        }
+        action
+    }
+}
+
+fn row_button(ui: &mut Ui, width: f32, icon: Icon, label: &str) -> egui::Response {
+    let (rect, response) = style::target(ui, vec2(width, 48.0), label);
+    let sel = response.has_focus() || response.hovered();
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("s"), sel, 0.1);
+    let fill = crate::ui::kit::mix(style::TILE, Color32::from_rgb(0xe8, 0xec, 0xea), t);
+    let fg = if t > 0.5 { style::BG } else { TEXT };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(style::RADIUS), fill);
+    crate::ui::icons::paint(
+        ui.painter(),
+        Rect::from_center_size(
+            pos2(rect.left() + 26.0, rect.center().y),
+            egui::Vec2::splat(22.0),
+        ),
+        icon,
+        fg,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 50.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        fg,
+    );
+    style::focus_outline(ui, &response, rect, style::RADIUS);
+    response
+}
+
+/// A labelled 0–1 slider adjustable with Left/Right. Returns its id and the new value
+/// once changed.
+fn slider(ui: &mut Ui, width: f32, label: &str, value: &mut f32) -> (egui::Id, Option<f32>) {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), egui::Sense::click_and_drag());
+    let lbl = label.to_owned();
+    let v = *value;
+    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(v), lbl.clone()));
+    crate::ui::focus_nav::register_adjustable(ui, &response);
+    let mut changed = None;
+    if response.has_focus() {
+        let (l, r) = ui.ctx().input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+            )
+        });
+        if l || r {
+            *value = (*value + if r { 0.1 } else { -0.1 }).clamp(0.0, 1.0);
+            changed = Some(*value);
+        }
+    }
+    let track = Rect::from_min_max(
+        pos2(rect.left() + 130.0, rect.center().y - 3.0),
+        pos2(rect.right() - 50.0, rect.center().y + 3.0),
+    );
+    if let Some(p) = response.interact_pointer_pos()
+        && (response.dragged() || response.clicked())
+    {
+        *value = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        changed = Some(*value);
+    }
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(style::RADIUS), style::TILE);
+    ui.painter().text(
+        pos2(rect.left() + 16.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        TEXT,
+    );
+    ui.painter().rect_filled(track, 3.0, style::TILE_HIGH);
+    let filled = Rect::from_min_max(
+        track.min,
+        pos2(track.left() + track.width() * *value, track.max.y),
+    );
+    ui.painter().rect_filled(filled, 3.0, style::GREEN_BRIGHT);
+    ui.painter()
+        .circle_filled(pos2(filled.right(), track.center().y), 9.0, TEXT);
+    ui.painter().text(
+        pos2(rect.right() - 14.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        format!("{:.0}%", *value * 100.0),
+        style::font(14.0),
+        TEXT_DIM,
+    );
+    style::focus_outline(ui, &response, rect, style::RADIUS);
+    (response.id, changed)
+}

@@ -1,0 +1,279 @@
+//! NexusOS dashboard look: an original, Xbox-console-inspired dark theme with green
+//! accents, large artwork tiles and strong controller focus. Everything is drawn with
+//! egui primitives; no Microsoft assets are used.
+
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, pos2, vec2,
+};
+
+use crate::theme::{self, Weight};
+use crate::ui::focus_nav;
+use crate::ui::icons::{self, Icon};
+use crate::ui::kit::mix;
+
+pub const GREEN: Color32 = Color32::from_rgb(0x10, 0x7c, 0x10);
+pub const GREEN_BRIGHT: Color32 = Color32::from_rgb(0x2e, 0xcc, 0x40);
+pub const GREEN_DARK: Color32 = Color32::from_rgb(0x0b, 0x52, 0x0b);
+pub const BG: Color32 = Color32::from_rgb(0x0a, 0x0c, 0x0b);
+pub const PANEL: Color32 = Color32::from_rgba_premultiplied(0x16, 0x19, 0x18, 0xe6);
+pub const TILE: Color32 = Color32::from_rgb(0x1e, 0x22, 0x21);
+pub const TILE_HIGH: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x2d);
+pub const TEXT: Color32 = Color32::from_rgb(0xf2, 0xf4, 0xf3);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(0xa7, 0xae, 0xab);
+pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x6f, 0x77, 0x74);
+pub const FOCUS: Color32 = Color32::WHITE;
+pub const WARN: Color32 = Color32::from_rgb(0xf2, 0xc0, 0x6b);
+pub const DANGER: Color32 = Color32::from_rgb(0xff, 0x7a, 0x6e);
+
+pub const RADIUS: u8 = 6;
+pub const PAD: f32 = 40.0;
+
+pub fn font(px: f32) -> FontId {
+    theme::font(px)
+}
+pub fn bold(px: f32) -> FontId {
+    theme::font_w(px, Weight::Bold)
+}
+pub fn semibold(px: f32) -> FontId {
+    theme::font_w(px, Weight::Semibold)
+}
+
+/// Accent colour derived from a game's artwork, kept readable on the dark theme.
+pub fn tint_from(rgb: Option<nexus_platform::color::Rgb>) -> Color32 {
+    match rgb {
+        Some(c) => {
+            let (h, s, v) = c.to_hsv();
+            let c =
+                nexus_platform::color::Rgb::from_hsv(h, s.clamp(0.35, 0.9), v.clamp(0.45, 0.85));
+            Color32::from_rgb(c.r, c.g, c.b)
+        }
+        None => GREEN,
+    }
+}
+
+/// The white focus outline used on every focused element, slightly outside `rect`.
+pub fn focus_outline(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
+    if response.has_focus() {
+        let t = ui
+            .ctx()
+            .animate_bool_with_time(response.id.with("pulse"), true, 0.15);
+        ui.painter().rect_stroke(
+            rect.expand(2.0 + t),
+            CornerRadius::same(radius.saturating_add(3)),
+            Stroke::new(3.0, FOCUS),
+            StrokeKind::Outside,
+        );
+        focus_nav::ring_drawn(ui.ctx(), response.id);
+    }
+}
+
+/// Registers a response for controller navigation and returns whether it is focused
+/// (focus or hover both count as "selected" visually).
+pub fn nav(ui: &Ui, response: &Response) -> bool {
+    focus_nav::register(ui, response);
+    response.has_focus() || response.hovered()
+}
+
+/// A click-and-focus target. Returns the response; the caller paints.
+pub fn target(ui: &mut Ui, size: Vec2, label: &str) -> (Rect, Response) {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let label = label.to_owned();
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    focus_nav::register(ui, &response);
+    (rect, response)
+}
+
+/// A pill button (primary = green). Returns the response; activated on click or A.
+pub fn button(ui: &mut Ui, text: &str, icon: Option<Icon>, primary: bool, height: f32) -> Response {
+    let font = semibold(height * 0.38);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
+        .size()
+        .x;
+    let icon_w = if icon.is_some() {
+        height * 0.5 + 10.0
+    } else {
+        0.0
+    };
+    let width = (text_w + icon_w + height * 0.9).max(height * 2.6);
+    let (rect, response) = target(ui, vec2(width, height), text);
+    let selected = response.has_focus() || response.hovered();
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("sel"), selected, 0.12);
+    let (base, hot, fg) = if primary {
+        (GREEN, GREEN_BRIGHT, Color32::WHITE)
+    } else {
+        (
+            Color32::from_rgba_premultiplied(0x2a, 0x2f, 0x2d, 0xe0),
+            Color32::from_rgb(0xe8, 0xec, 0xea),
+            TEXT,
+        )
+    };
+    let fill = mix(base, hot, t);
+    let fg = if !primary && t > 0.5 { BG } else { fg };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(RADIUS), fill);
+    focus_outline(ui, &response, rect, RADIUS);
+    let mut x = rect.center().x - (text_w + icon_w) / 2.0;
+    if let Some(icon) = icon {
+        let s = height * 0.5;
+        icons::paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(x + s / 2.0, rect.center().y), Vec2::splat(s)),
+            icon,
+            fg,
+        );
+        x += icon_w;
+    }
+    ui.painter().text(
+        pos2(x, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        font,
+        fg,
+    );
+    response
+}
+
+/// Paints a full-rect vertical gradient.
+pub fn vgradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
+    crate::ui::widgets::vertical_gradient(ui, rect, top, bottom);
+}
+
+/// Controller glyph (A/B/X/Y/LB/RB/≡/⧉) for hints.
+pub fn glyph(ui: &Ui, center: Pos2, label: &str, size: f32) -> Rect {
+    let color = match label {
+        "A" => Color32::from_rgb(0x5c, 0xc1, 0x4e),
+        "B" => Color32::from_rgb(0xe2, 0x4b, 0x3f),
+        "X" => Color32::from_rgb(0x3b, 0x8e, 0xea),
+        "Y" => Color32::from_rgb(0xf0, 0xc0, 0x2f),
+        _ => TEXT_DIM,
+    };
+    let wide = label.chars().count() > 1;
+    let rect = Rect::from_center_size(center, vec2(if wide { size * 1.6 } else { size }, size));
+    let radius = if wide { 4 } else { (size / 2.0) as u8 };
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(radius),
+        Stroke::new(1.6, color),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        bold(size * 0.5),
+        color,
+    );
+    rect
+}
+
+/// A row of controller hints, right-aligned at `right_bottom`.
+pub fn hints(ui: &Ui, right_bottom: Pos2, items: &[(&str, &str)]) {
+    let mut x = right_bottom.x;
+    let y = right_bottom.y - 14.0;
+    for (button, text) in items.iter().rev() {
+        let galley = ui
+            .painter()
+            .layout_no_wrap((*text).to_owned(), font(14.0), TEXT_DIM);
+        x -= galley.size().x;
+        ui.painter()
+            .galley(pos2(x, y - galley.size().y / 2.0), galley, TEXT_DIM);
+        x -= 8.0;
+        let w = if button.chars().count() > 1 {
+            22.0 * 1.6
+        } else {
+            22.0
+        };
+        glyph(ui, pos2(x - w / 2.0, y), button, 22.0);
+        x -= w + 24.0;
+    }
+}
+
+/// Section heading above a rail.
+pub fn heading(ui: &mut Ui, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    ui.painter().text(
+        pos2(rect.left(), rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        semibold(19.0),
+        TEXT,
+    );
+}
+
+/// Battery icon with fill level.
+pub fn battery_icon(ui: &Ui, rect: Rect, percent: u8, charging: bool) {
+    let body = Rect::from_min_max(rect.min, pos2(rect.max.x - 3.0, rect.max.y));
+    let color = if percent <= 15 && !charging {
+        DANGER
+    } else {
+        TEXT
+    };
+    ui.painter().rect_stroke(
+        body,
+        CornerRadius::same(3),
+        Stroke::new(1.5, color),
+        StrokeKind::Inside,
+    );
+    ui.painter().rect_filled(
+        Rect::from_center_size(
+            pos2(rect.max.x - 1.5, rect.center().y),
+            vec2(3.0, rect.height() * 0.4),
+        ),
+        1.0,
+        color,
+    );
+    let inner = body.shrink(3.0);
+    let fill_w = inner.width() * f32::from(percent.min(100)) / 100.0;
+    ui.painter().rect_filled(
+        Rect::from_min_size(inner.min, vec2(fill_w, inner.height())),
+        1.0,
+        if charging { GREEN_BRIGHT } else { color },
+    );
+}
+
+/// Wi-Fi strength bars (0–4).
+pub fn wifi_icon(ui: &Ui, rect: Rect, bars: u8, connected: bool) {
+    for i in 0..4u8 {
+        let h = rect.height() * (0.3 + 0.7 * f32::from(i) / 3.0);
+        let w = rect.width() / 5.0;
+        let x = rect.left() + f32::from(i) * (w + w / 3.0);
+        let bar = Rect::from_min_max(pos2(x, rect.bottom() - h), pos2(x + w, rect.bottom()));
+        let on = connected && i < bars;
+        ui.painter().rect_filled(
+            bar,
+            1.0,
+            if on {
+                TEXT
+            } else {
+                TEXT_FAINT.gamma_multiply(0.5)
+            },
+        );
+    }
+}
+
+/// Circular avatar with initials (the gamerpic image is painted over it when loaded).
+pub fn avatar_placeholder(ui: &Ui, center: Pos2, radius: f32, name: &str) {
+    ui.painter().circle_filled(center, radius, GREEN_DARK);
+    let initial = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".into());
+    ui.painter()
+        .text(center, Align2::CENTER_CENTER, initial, bold(radius), TEXT);
+}
+
+/// A coloured status dot.
+pub fn dot(ui: &Ui, center: Pos2, color: Color32) {
+    ui.painter().circle_filled(center, 5.0, color);
+}
+
+/// Stable id helper.
+pub fn id(parts: &str) -> Id {
+    Id::unique(("nexus", parts))
+}

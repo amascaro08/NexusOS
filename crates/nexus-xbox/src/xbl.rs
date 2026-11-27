@@ -312,10 +312,7 @@ mod tests {
     #[tokio::test]
     async fn missing_token_is_auth_error() {
         let client = XboxLiveClient::new(Arc::new(FakeTransport::new()));
-        assert!(matches!(
-            client.devices("", "").await,
-            Err(Error::Auth(_))
-        ));
+        assert!(matches!(client.devices("", "").await, Err(Error::Auth(_))));
     }
 
     #[tokio::test]

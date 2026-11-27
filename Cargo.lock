@@ -3172,6 +3172,7 @@ name = "nexus-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "crossbeam-channel",
  "directories",
@@ -3180,9 +3181,11 @@ dependencies = [
  "egui-wgpu",
  "egui_kittest",
  "image",
+ "nexus-diagnostics",
  "nexus-gpu",
  "nexus-input",
  "nexus-media",
+ "nexus-platform",
  "nexus-proto",
  "nexus-stream",
  "nexus-webrtc",
@@ -3200,6 +3203,14 @@ dependencies = [
  "wgpu",
  "windows",
  "winresource",
+]
+
+[[package]]
+name = "nexus-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "tempfile",
 ]
 
 [[package]]

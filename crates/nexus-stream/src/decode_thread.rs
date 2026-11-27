@@ -19,8 +19,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use parking_lot::Mutex;
 use nexus_media::{Error as MediaError, FrameSink, MailboxWriter, VideoDecoder};
+use parking_lot::Mutex;
 
 /// Access units the pump thread may queue ahead of the decoder before dropping.
 pub const QUEUE_DEPTH: usize = 4;
@@ -200,11 +200,7 @@ impl DecodeThread {
     /// Spawns the thread with the VideoToolbox decoder (`NEXUSOS_SOFTWARE_VIDEO` honoured).
     #[cfg(target_os = "macos")]
     pub fn with_videotoolbox(mailbox: MailboxWriter, on_frame: Option<FrameCallback>) -> Self {
-        Self::spawn(
-            mailbox,
-            on_frame,
-            nexus_media::vt::VtDecoder::with_defaults,
-        )
+        Self::spawn(mailbox, on_frame, nexus_media::vt::VtDecoder::with_defaults)
     }
 
     /// Queues one complete Annex-B access unit. Never blocks: a full queue drops the
@@ -363,8 +359,8 @@ fn run<D: VideoDecoder>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicU64 as Delay;
     use nexus_media::{ColorInfo, Frame, FrameMailbox, NativeBuffer};
+    use std::sync::atomic::AtomicU64 as Delay;
 
     /// Records every access unit, optionally sleeps per decode, emits one frame per
     /// access unit and fails on a configurable marker byte.

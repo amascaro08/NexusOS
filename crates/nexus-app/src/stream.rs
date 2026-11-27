@@ -32,10 +32,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
-use parking_lot::{Mutex, RwLock};
-use tokio::runtime::Handle as RuntimeHandle;
-use nexus_xbox::auth::MicrosoftAuthService;
-use nexus_xbox::client::XCloudApiClient;
 use nexus_input::source::{
     GamepadInputSource, POLL_INTERVAL_MS, Sampler, TriggerSide as InputTriggerSide,
 };
@@ -53,6 +49,10 @@ use nexus_stream::pipeline::{AuSink, AudioSink, DecodeStats, NativeMediaPipeline
 use nexus_webrtc::ConfigurableMediaSink;
 use nexus_webrtc::native::WebRtcTransport;
 use nexus_webrtc::{MediaSink, Transport, now_ms};
+use nexus_xbox::auth::MicrosoftAuthService;
+use nexus_xbox::client::XCloudApiClient;
+use parking_lot::{Mutex, RwLock};
+use tokio::runtime::Handle as RuntimeHandle;
 
 use crate::services::resolution_from_profile;
 use crate::state::{
@@ -237,6 +237,8 @@ pub struct StreamHostConfig {
     pub transport: HostTransport,
     pub auth: Option<Arc<MicrosoftAuthService>>,
     pub api: Option<Arc<XCloudApiClient>>,
+    /// NexusOS: the xHome (Remote Play) API client.
+    pub home_api: Option<Arc<XCloudApiClient>>,
     /// The shared persisted settings (`Settings*`): read at start-up and on
     /// `ApplySettings`, written through by `SetHudEnabled` like the C++ `setHudEnabled`
     /// wrote `hud/enabled`. Same `Arc` as `Controllers::settings`.
@@ -282,6 +284,21 @@ pub fn controller_settings(settings: &AppSettings) -> ControllerSettings {
     }
 }
 
+/// NexusOS: guide / quick access / paddle handling during a stream (ROG Ally
+/// Command Center, Armoury Crate, M1/M2; see `nexus_input::system_buttons`).
+pub fn system_button_config(
+    settings: &AppSettings,
+) -> nexus_input::system_buttons::SystemButtonConfig {
+    use nexus_input::system_buttons::{PaddleAction, SystemButtonConfig};
+    SystemButtonConfig {
+        intercept_guide: settings.guide_button != "console",
+        view_menu_chord: settings.guide_chord,
+        left_paddle: PaddleAction::from_id(&settings.paddle_left),
+        right_paddle: PaddleAction::from_id(&settings.paddle_right),
+        ..SystemButtonConfig::passthrough()
+    }
+}
+
 fn input_trigger_side(side: TriggerSide) -> InputTriggerSide {
     match side {
         TriggerSide::Left => InputTriggerSide::Left,
@@ -291,6 +308,65 @@ fn input_trigger_side(side: TriggerSide) -> InputTriggerSide {
 
 // ----------------------------------------------------------------------------- frames
 
+/// NexusOS: the dominant colour of the live video, sampled for ambient RGB lighting.
+/// Sampling is off unless the RGB mode asks for it.
+#[derive(Default)]
+pub struct AmbientSampler {
+    pub enabled: AtomicBool,
+    color: parking_lot::Mutex<Option<nexus_platform::color::Rgb>>,
+    last: parking_lot::Mutex<Option<Instant>>,
+}
+
+/// How often a frame is sampled for the ambient colour.
+const AMBIENT_INTERVAL: Duration = Duration::from_millis(200);
+
+impl AmbientSampler {
+    /// The latest sampled colour (`None` before the first sample or for grey scenes).
+    pub fn color(&self) -> Option<nexus_platform::color::Rgb> {
+        *self.color.lock()
+    }
+
+    fn sample(&self, frame: &Frame) {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let now = Instant::now();
+        {
+            let mut last = self.last.lock();
+            if last.is_some_and(|t| now.duration_since(t) < AMBIENT_INTERVAL) {
+                return;
+            }
+            *last = Some(now);
+        }
+        #[allow(irrefutable_let_patterns)]
+        if let nexus_media::NativeBuffer::Nv12Cpu {
+            y,
+            uv,
+            y_stride,
+            uv_stride,
+        } = &frame.buf
+        {
+            let (tw, th) = (48, 27);
+            let thumb = nexus_platform::color::nv12_thumbnail(
+                y,
+                uv,
+                *y_stride,
+                *uv_stride,
+                frame.width as usize,
+                frame.height as usize,
+                tw,
+                th,
+            );
+            *self.color.lock() = nexus_platform::color::dominant_color(&thumb, tw, th, 1);
+        }
+    }
+
+    fn reset(&self) {
+        *self.color.lock() = None;
+        *self.last.lock() = None;
+    }
+}
+
 /// What the decode thread's output callback records about frames, read by the host.
 #[derive(Default)]
 struct FrameMeta {
@@ -298,6 +374,8 @@ struct FrameMeta {
     serial: AtomicU64,
     /// `gpuVideo`: the latest frame is IOSurface-backed.
     gpu: AtomicBool,
+    /// NexusOS: ambient colour sampling.
+    ambient: Arc<AmbientSampler>,
 }
 
 impl FrameMeta {
@@ -305,6 +383,7 @@ impl FrameMeta {
     fn note(&self, frame: &Frame) {
         let gpu = is_gpu_frame(frame);
         self.gpu.store(gpu, Ordering::Relaxed);
+        self.ambient.sample(frame);
         if self.serial.load(Ordering::Relaxed) == 0 {
             tracing::info!(
                 target: LOG,
@@ -319,6 +398,7 @@ impl FrameMeta {
     fn reset(&self) {
         self.serial.store(0, Ordering::Relaxed);
         self.gpu.store(false, Ordering::Relaxed);
+        self.ambient.reset();
     }
 }
 
@@ -480,6 +560,7 @@ enum InputMsg {
     ReleaseAll,
     Focus(bool),
     Settings(ControllerSettings),
+    Guide(nexus_input::system_buttons::SystemButtonConfig),
     Vibration(VibrationReport),
     #[cfg(test)]
     Probe(Sender<InputProbe>),
@@ -589,6 +670,7 @@ impl InputWorker {
             InputMsg::Trigger { side, value } => self.source.set_trigger(side, value),
             InputMsg::ReleaseAll => self.source.release_all(),
             InputMsg::Focus(focused) => self.source.set_input_focused(focused),
+            InputMsg::Guide(config) => self.source.set_system_buttons(config),
             InputMsg::Settings(settings) => {
                 self.source.set_settings(settings);
                 self.vibration_intensity = settings.vibration_intensity;
@@ -617,6 +699,20 @@ impl InputWorker {
     fn tick(&mut self) {
         self.source.set_active(self.active.load(Ordering::Relaxed));
         let report = self.source.tick(now_ms());
+        if !report.system_events.is_empty() {
+            {
+                use nexus_input::system_buttons::SystemEvent;
+                let mut snapshot = self.snapshot.write();
+                for event in &report.system_events {
+                    match event {
+                        SystemEvent::Guide => snapshot.guide_requests += 1,
+                        SystemEvent::QuickAccess => snapshot.quick_requests += 1,
+                        SystemEvent::ToggleDiagnostics => snapshot.diagnostics_requests += 1,
+                    }
+                }
+            }
+            (self.repaint)();
+        }
         if report.connection_changed {
             {
                 let mut snapshot = self.snapshot.write();
@@ -680,6 +776,7 @@ impl HostCore {
             transport,
             auth,
             api,
+            home_api,
             settings: shared_settings,
             repaint,
             decoder,
@@ -697,6 +794,7 @@ impl HostCore {
             stream_settings(&settings),
         )
         .context("creating the stream controller")?;
+        controller.set_home_api(home_api);
 
         // Frames: the mailbox lives as long as the app; the reader is the view's source.
         let (writer, reader) = FrameMailbox::open();
@@ -749,6 +847,7 @@ impl HostCore {
             Arc::clone(&snapshot),
             Arc::clone(&repaint),
         )?;
+        input.send(InputMsg::Guide(system_button_config(&settings)));
 
         {
             let mut snapshot = snapshot.write();
@@ -804,8 +903,16 @@ impl HostCore {
                 title_name,
                 hero_image,
             } => {
+                self.snapshot.write().is_home = false;
                 self.controller
                     .start_cloud_stream(&title_id, &title_name, &hero_image);
+            }
+            StreamCommand::StartHomeStream {
+                server_id,
+                console_name,
+            } => {
+                self.snapshot.write().is_home = true;
+                self.controller.start_home_stream(&server_id, &console_name);
             }
             StreamCommand::StopStreaming => self.controller.stop_streaming(),
             StreamCommand::SetHudEnabled(enabled) => self.set_hud_enabled(enabled),
@@ -887,6 +994,8 @@ impl HostCore {
         self.controller.apply_settings();
         self.input
             .send(InputMsg::Settings(controller_settings(settings)));
+        self.input
+            .send(InputMsg::Guide(system_button_config(settings)));
     }
 
     /// `setOutput(height, scaled)` plus the renderer's upscaler label and per-frame timings.
@@ -1067,6 +1176,7 @@ impl HostCore {
 pub struct StreamHost {
     handle: StreamHandle,
     video: VideoSource,
+    ambient: Arc<AmbientSampler>,
     stop: Sender<()>,
     thread: Option<JoinHandle<HostCore>>,
 }
@@ -1087,6 +1197,7 @@ impl StreamHost {
             let _guard = runtime.enter();
             HostCore::build(config, snapshot, commands)?
         };
+        let ambient = Arc::clone(&core.frames.ambient);
         let (stop, stop_rx) = crossbeam_channel::bounded(1);
         let thread = std::thread::Builder::new()
             .name("nexus-stream-host".to_owned())
@@ -1095,6 +1206,7 @@ impl StreamHost {
         Ok(Self {
             handle,
             video,
+            ambient,
             stop,
             thread: Some(thread),
         })
@@ -1103,6 +1215,11 @@ impl StreamHost {
     /// The UI side: snapshot reads and the command inbox.
     pub fn handle(&self) -> StreamHandle {
         self.handle.clone()
+    }
+
+    /// NexusOS: the live-video colour sampler for ambient RGB.
+    pub fn ambient(&self) -> Arc<AmbientSampler> {
+        Arc::clone(&self.ambient)
     }
 
     /// Where the stream view takes decoded frames from.
@@ -1276,6 +1393,7 @@ mod tests {
             transport: HostTransport::Generic(Arc::clone(&fake) as Arc<dyn Transport>),
             auth: None,
             api: None,
+            home_api: None,
             settings: Arc::clone(&settings),
             repaint: Arc::new(move || {
                 repaint_counter.fetch_add(1, Ordering::Relaxed);
@@ -1365,10 +1483,10 @@ mod tests {
             .resolution_profile,
             "p1080HQ"
         );
-        // `Settings::resolutionProfile()` defaults to "p1440" (core/Settings.cpp).
+        // NexusOS defaults to 1080p (the Balanced profile).
         assert_eq!(
             stream_settings(&AppSettings::default()).resolution_profile,
-            "p1440"
+            "p1080"
         );
         // `Settings::triggerSensitivity()` defaults to 0.5 (core/Settings.cpp).
         assert_eq!(
@@ -1762,6 +1880,7 @@ mod tests {
             transport: HostTransport::Generic(Arc::clone(&fake) as Arc<dyn Transport>),
             auth: None,
             api: None,
+            home_api: None,
             settings: Arc::new(RwLock::new(AppSettings::default())),
             repaint: crate::state::noop_repaint(),
             decoder: Box::new(move |sink| {

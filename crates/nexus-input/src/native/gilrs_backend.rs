@@ -13,10 +13,10 @@
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
 use gilrs::{Axis, Button, EventType, Gamepad, GamepadId, Gilrs, GilrsBuilder};
-use tracing::{info, warn};
-use nexus_proto::input::gamepad::RawGamepadState;
+use nexus_proto::input::gamepad::{Paddles, RawGamepadState};
 use nexus_proto::input::models::{GamepadButtons, Vec2};
 use nexus_proto::input::packet::VibrationReport;
+use tracing::{info, warn};
 
 use super::{Backend, Error, FALLBACK_CONTROLLER_NAME, Result};
 use crate::source::NativeGamepadSample;
@@ -105,7 +105,34 @@ pub fn map_gamepad(pad: &Gamepad<'_>) -> RawGamepadState {
     state.right_trigger = right;
     state.left_trigger_pressed = left_pressed;
     state.right_trigger_pressed = right_pressed;
+    state.paddles = paddles_from_codes(
+        pad.state()
+            .buttons()
+            .filter(|(_, data)| data.is_pressed())
+            .map(|(code, _)| code.into_u32()),
+    );
     state
+}
+
+/// evdev `EV_KEY` codes of the rear paddles, as InputPlumber's and hhd's Xbox Elite
+/// emulation emit them (gilrs has no named paddle buttons). `(EV_KEY << 16) | code`.
+const EV_KEY: u32 = 1;
+pub const PADDLE_CODES: [(u32, Paddles); 4] = [
+    ((EV_KEY << 16) | 0x2c6, Paddles::LEFT_1), // BTN_TRIGGER_HAPPY7 — Ally M1
+    ((EV_KEY << 16) | 0x2c4, Paddles::RIGHT_1), // BTN_TRIGGER_HAPPY5 — Ally M2
+    ((EV_KEY << 16) | 0x2c7, Paddles::LEFT_2), // BTN_TRIGGER_HAPPY8
+    ((EV_KEY << 16) | 0x2c5, Paddles::RIGHT_2), // BTN_TRIGGER_HAPPY6
+];
+
+/// Paddle bits from the raw codes of the pressed buttons.
+pub fn paddles_from_codes(codes: impl Iterator<Item = u32>) -> Paddles {
+    let mut paddles = Paddles::NONE;
+    for code in codes {
+        if let Some((_, bit)) = PADDLE_CODES.iter().find(|(c, _)| *c == code) {
+            paddles.insert(*bit);
+        }
+    }
+    paddles
 }
 
 /// `controller.vendorName ?: @"Game controller"`.
@@ -302,6 +329,16 @@ impl Backend for GilrsBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ally_paddle_codes() {
+        let p = paddles_from_codes([0x1_02c6, 0x1_0130].into_iter());
+        assert!(p.contains(Paddles::LEFT_1));
+        assert!(!p.contains(Paddles::RIGHT_1));
+        let p = paddles_from_codes([0x1_02c4].into_iter());
+        assert_eq!(p, Paddles::RIGHT_1);
+        assert!(paddles_from_codes(std::iter::empty()).is_empty());
+    }
 
     #[test]
     fn hat_axes_map_to_dpad_bits() {

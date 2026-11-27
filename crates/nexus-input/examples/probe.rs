@@ -147,8 +147,8 @@ fn main() {
 fn main() {
     use std::time::{Duration, Instant};
 
-    use objc2_foundation::{NSDate, NSRunLoop};
     use nexus_input::native::SharedGamepad;
+    use objc2_foundation::{NSDate, NSRunLoop};
 
     let seconds: u64 = std::env::args()
         .nth(1)

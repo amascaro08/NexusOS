@@ -66,6 +66,7 @@ mod imp {
     use std::ffi::c_void;
     use std::mem::ManuallyDrop;
 
+    use nexus_media::{ColorInfo, Frame, YCbCrMatrix};
     use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE, LUID, RECT};
     use windows::Win32::Graphics::Direct3D::{
         D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
@@ -75,7 +76,6 @@ mod imp {
     use windows::Win32::Graphics::Dxgi::Common::*;
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
     use windows::core::{GUID, HRESULT, Interface, PCWSTR};
-    use nexus_media::{ColorInfo, Frame, YCbCrMatrix};
 
     use super::{VENDOR_INTEL, VENDOR_NVIDIA, VsrError};
 

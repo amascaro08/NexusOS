@@ -41,8 +41,8 @@ use crate::state::AppSettings;
 const LOG: &str = "Settings";
 
 /// `ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)`.
-pub const QUALIFIER: &str = "de";
-pub const ORGANIZATION: &str = "shyim";
+pub const QUALIFIER: &str = "io.github";
+pub const ORGANIZATION: &str = "amascaro08";
 pub const APPLICATION: &str = "nexusos";
 /// File name under the config directory.
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
@@ -103,6 +103,7 @@ struct SettingsFile {
     input: InputGroup,
     render: RenderGroup,
     library: LibraryGroup,
+    nexus: NexusGroup,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -160,6 +161,22 @@ struct RenderGroup {
     hardware_decode: Option<bool>,
 }
 
+/// NexusOS-specific settings.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct NexusGroup {
+    stream_profile: Option<String>,
+    guide_button: Option<String>,
+    guide_chord: Option<bool>,
+    paddle_left: Option<String>,
+    paddle_right: Option<String>,
+    rgb_mode: Option<String>,
+    rgb_color: Option<String>,
+    stream_power_profile: Option<String>,
+    ui_sounds: Option<bool>,
+    fullscreen: Option<bool>,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct LibraryGroup {
@@ -197,6 +214,18 @@ impl SettingsFile {
             },
             library: LibraryGroup {
                 licensed_only: Some(s.licensed_only),
+            },
+            nexus: NexusGroup {
+                stream_profile: Some(s.stream_profile.clone()),
+                guide_button: Some(s.guide_button.clone()),
+                guide_chord: Some(s.guide_chord),
+                paddle_left: Some(s.paddle_left.clone()),
+                paddle_right: Some(s.paddle_right.clone()),
+                rgb_mode: Some(s.rgb_mode.clone()),
+                rgb_color: Some(s.rgb_color.clone()),
+                stream_power_profile: Some(s.stream_power_profile.clone()),
+                ui_sounds: Some(s.ui_sounds),
+                fullscreen: Some(s.fullscreen),
             },
         }
     }
@@ -242,6 +271,25 @@ impl SettingsFile {
             upscaler: normalize_upscaler(self.render.upscaler.as_deref().unwrap_or(&d.upscaler)),
             hardware_decode: self.render.hardware_decode.unwrap_or(d.hardware_decode),
             licensed_only: self.library.licensed_only.unwrap_or(d.licensed_only),
+            stream_profile: self.nexus.stream_profile.unwrap_or(d.stream_profile),
+            guide_button: match self.nexus.guide_button.as_deref() {
+                Some("console") => "console".into(),
+                _ => d.guide_button,
+            },
+            guide_chord: self.nexus.guide_chord.unwrap_or(d.guide_chord),
+            paddle_left: self.nexus.paddle_left.unwrap_or(d.paddle_left),
+            paddle_right: self.nexus.paddle_right.unwrap_or(d.paddle_right),
+            rgb_mode: match self.nexus.rgb_mode.as_deref() {
+                Some(m @ ("off" | "static" | "game" | "screen")) => m.to_owned(),
+                _ => d.rgb_mode,
+            },
+            rgb_color: self.nexus.rgb_color.unwrap_or(d.rgb_color),
+            stream_power_profile: self
+                .nexus
+                .stream_power_profile
+                .unwrap_or(d.stream_power_profile),
+            ui_sounds: self.nexus.ui_sounds.unwrap_or(d.ui_sounds),
+            fullscreen: self.nexus.fullscreen.unwrap_or(d.fullscreen),
         }
     }
 }
@@ -527,6 +575,16 @@ mod tests {
             upscaler: "metalfx".into(),
             hardware_decode: true,
             licensed_only: true,
+            stream_profile: "custom".into(),
+            guide_button: "console".into(),
+            guide_chord: false,
+            paddle_left: "a".into(),
+            paddle_right: "diagnostics".into(),
+            rgb_mode: "screen".into(),
+            rgb_color: "#ffffff".into(),
+            stream_power_profile: "performance".into(),
+            ui_sounds: false,
+            fullscreen: false,
         };
         let parsed = from_json(&to_json(&settings)).expect("valid json");
         assert_eq!(parsed, settings);
@@ -538,7 +596,7 @@ mod tests {
             let json = format!(r#"{{"render":{{"upscaleHeight":{height}}}}}"#);
             assert_eq!(from_json(&json).unwrap().upscale_height, height);
         }
-        assert_eq!(from_json("{}").unwrap().upscale_height, 2160);
+        assert_eq!(from_json("{}").unwrap().upscale_height, 1080);
         assert_eq!(
             from_json(r#"{"render":{"upscaleHeight":99999}}"#)
                 .unwrap()
@@ -571,7 +629,9 @@ mod tests {
             serde_json::from_str(&to_json(&AppSettings::default())).expect("valid json");
         // core/Settings.cpp keys, group → object.
         assert_eq!(json["hud"]["enabled"], false);
-        assert_eq!(json["stream"]["resolutionProfile"], "1440p");
+        assert_eq!(json["stream"]["resolutionProfile"], "1080p");
+        assert_eq!(json["nexus"]["streamProfile"], "balanced");
+        assert_eq!(json["nexus"]["paddleLeft"], "guide");
         assert_eq!(json["stream"]["frameRate"], 60);
         assert_eq!(json["stream"]["locale"], "en-US");
         assert_eq!(json["stream"]["preferredRegion"], "");
@@ -593,7 +653,7 @@ mod tests {
         let d = AppSettings::default();
         assert_eq!(parsed.preferred_frame_rate, 30);
         assert!(parsed.invert_y);
-        assert_eq!(parsed.resolution_profile, "1440p");
+        assert_eq!(parsed.resolution_profile, "1080p");
         assert_eq!(parsed.trigger_sensitivity, d.trigger_sensitivity);
         assert_eq!(parsed.deadzone, d.deadzone);
         assert_eq!(parsed.present_mode, d.present_mode);

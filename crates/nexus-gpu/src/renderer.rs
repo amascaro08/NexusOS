@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tracing::{info, warn};
 use nexus_media::{ColorInfo, Frame};
+use tracing::{info, warn};
 
 use crate::import::{FrameImporter, ImportedFrame, LOG_TARGET};
 use crate::metalfx::{self, SpatialScaler};
@@ -1475,10 +1475,10 @@ pub fn convert_coefficients(color: &ColorInfo) -> [f32; 8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nexus_media::{NativeBuffer, YCbCrMatrix};
     use std::future::Future;
     use std::sync::mpsc;
     use std::task::{Context, Poll, Waker};
-    use nexus_media::{NativeBuffer, YCbCrMatrix};
 
     fn block_on<F: Future>(fut: F) -> F::Output {
         let mut cx = Context::from_waker(Waker::noop());

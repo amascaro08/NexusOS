@@ -50,11 +50,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crossbeam_channel::{Receiver, Sender};
-use parking_lot::{Mutex, RwLock};
-use tokio::sync::mpsc;
 use nexus_xbox::auth::{
     DEFAULT_POLL_MAX_WAIT_SECS, DeviceCodeInfo, MicrosoftAuthService, StreamTokens,
 };
+use parking_lot::{Mutex, RwLock};
+use tokio::sync::mpsc;
 
 use nexus_xbox::Error as ApiError;
 
@@ -578,10 +578,10 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
-    use tokio::runtime::Handle as RuntimeHandle;
+    use nexus_webrtc::null::NullTransport;
     use nexus_xbox::token_store::{MemoryTokenStore, TokenStore};
     use nexus_xbox::transport::FakeTransport;
-    use nexus_webrtc::null::NullTransport;
+    use tokio::runtime::Handle as RuntimeHandle;
 
     use super::*;
 

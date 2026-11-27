@@ -36,6 +36,8 @@ nexus-stream = { workspace = true }
 nexus-media = { workspace = true }
 nexus-gpu = { workspace = true }
 nexus-input = { workspace = true }
+nexus-platform = { workspace = true }
+nexus-diagnostics = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
@@ -51,6 +53,7 @@ crossbeam-channel = { workspace = true }
 directories = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+chrono = { workspace = true }
 image = { workspace = true }
 reqwest = { workspace = true }
 clap = { workspace = true }

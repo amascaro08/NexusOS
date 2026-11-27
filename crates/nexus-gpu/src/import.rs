@@ -17,9 +17,9 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nexus_media::{Frame, NativeBuffer};
 #[cfg(target_os = "macos")]
 use tracing::{info, warn};
-use nexus_media::{Frame, NativeBuffer};
 
 use crate::{Error, Result};
 

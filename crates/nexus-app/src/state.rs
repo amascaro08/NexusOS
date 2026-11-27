@@ -13,11 +13,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
-use parking_lot::RwLock;
-use serde::{Deserialize, Serialize};
 use nexus_proto::library_filter::LibraryFilter;
 use nexus_proto::models::LibraryCard;
 use nexus_proto::streaming_types::{StreamLifecycleState, StreamingStatsSnapshot};
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
 
 /// Asks the UI to redraw. Controllers call it after every snapshot change.
 /// Backed by `egui::Context::request_repaint` in the app and by a no-op in tests.
@@ -253,6 +253,15 @@ pub struct StreamSnapshot {
     pub controller_connected: bool,
     pub controller_name: String,
     pub input_focused: bool,
+    /// NexusOS: incremented each time the controller asked for the local guide
+    /// (Command Center, View+Menu or a paddle set to "guide").
+    pub guide_requests: u64,
+    /// NexusOS: incremented for quick access (Armoury Crate's Guide+A chord, or a paddle).
+    pub quick_requests: u64,
+    /// NexusOS: incremented when a paddle asked to toggle the diagnostics overlay.
+    pub diagnostics_requests: u64,
+    /// NexusOS: the active stream is Remote Play to a console (not Cloud Gaming).
+    pub is_home: bool,
 }
 
 impl StreamSnapshot {
@@ -283,6 +292,11 @@ pub enum StreamCommand {
         title_id: String,
         title_name: String,
         hero_image: String,
+    },
+    /// NexusOS: Xbox Remote Play to `server_id` (from `/v6/servers/home`).
+    StartHomeStream {
+        server_id: String,
+        console_name: String,
     },
     StopStreaming,
     SetHudEnabled(bool),
@@ -364,6 +378,27 @@ pub struct AppSettings {
     /// New in the Rust port: list only titles the account is entitled to (subscription
     /// or purchase).
     pub licensed_only: bool,
+    // ---- NexusOS additions ----
+    /// `battery`, `balanced`, `quality` or `custom` (see `profiles::StreamProfile`).
+    pub stream_profile: String,
+    /// Xbox button during a stream: `guide` (NexusOS guide) or `console` (forward it).
+    pub guide_button: String,
+    /// View+Menu opens the NexusOS guide during a stream.
+    pub guide_chord: bool,
+    /// ROG Ally M1 (left rear paddle) action id (see `nexus_input::system_buttons`).
+    pub paddle_left: String,
+    /// ROG Ally M2 (right rear paddle) action id.
+    pub paddle_right: String,
+    /// `off`, `static`, `game` (artwork colour) or `screen` (live video colour).
+    pub rgb_mode: String,
+    /// The static RGB colour, `#rrggbb`.
+    pub rgb_color: String,
+    /// Power profile to switch to while streaming (`""` = leave it alone).
+    pub stream_power_profile: String,
+    /// Navigation sounds.
+    pub ui_sounds: bool,
+    /// Start in fullscreen.
+    pub fullscreen: bool,
 }
 
 impl Default for AppSettings {
@@ -371,7 +406,7 @@ impl Default for AppSettings {
         Self {
             hud_enabled: false,
             // `Settings::resolutionProfile()` defaults to "p1440" (core/Settings.cpp:21).
-            resolution_profile: "1440p".into(),
+            resolution_profile: "1080p".into(),
             preferred_frame_rate: 60,
             locale: "en-US".into(),
             preferred_region: String::new(),
@@ -384,11 +419,23 @@ impl Default for AppSettings {
             vibration_intensity: 1.0,
             present_mode: "immediate".into(),
             upscale_enabled: true,
-            upscale_height: 2160,
+            upscale_height: 1080,
             sharpness: 0.25,
             upscaler: "fsr".into(),
-            hardware_decode: false,
+            // VA-API on AMD is the point of a handheld build; the decoder falls back to
+            // software when VA-API cannot open.
+            hardware_decode: true,
             licensed_only: false,
+            stream_profile: "balanced".into(),
+            guide_button: "guide".into(),
+            guide_chord: true,
+            paddle_left: "guide".into(),
+            paddle_right: "none".into(),
+            rgb_mode: "off".into(),
+            rgb_color: "#107c10".into(),
+            stream_power_profile: String::new(),
+            ui_sounds: true,
+            fullscreen: true,
         }
     }
 }

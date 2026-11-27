@@ -21,6 +21,34 @@ pub struct RawGamepadState {
     pub right_trigger: f32,
     pub left_trigger_pressed: bool,
     pub right_trigger_pressed: bool,
+    /// NexusOS: rear paddles ([`Paddles`] bits). The Xbox streaming protocol has no
+    /// paddle inputs, so these are only ever remapped locally, never sent as-is.
+    pub paddles: Paddles,
+}
+
+/// NexusOS: rear paddle bits, as exposed by InputPlumber/hhd's Xbox Elite emulation
+/// (`BTN_TRIGGER_HAPPY5..8`). On the ROG Ally, M1 is `LEFT_1` and M2 is `RIGHT_1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct Paddles(pub u8);
+
+impl Paddles {
+    pub const NONE: Self = Self(0);
+    pub const LEFT_1: Self = Self(1);
+    pub const RIGHT_1: Self = Self(1 << 1);
+    pub const LEFT_2: Self = Self(1 << 2);
+    pub const RIGHT_2: Self = Self(1 << 3);
+
+    pub const fn contains(self, other: Self) -> bool {
+        other.0 != 0 && self.0 & other.0 == other.0
+    }
+
+    pub fn insert(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
 }
 
 /// Stream-level shortcuts synthesised from controller chords.

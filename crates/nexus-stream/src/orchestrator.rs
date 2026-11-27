@@ -36,13 +36,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use parking_lot::Mutex;
-use tokio::runtime::Handle;
-use tokio::sync::{Notify, broadcast, mpsc, watch};
-use tokio::task::JoinHandle;
-use nexus_xbox::auth::MicrosoftAuthService;
-use nexus_xbox::client::XCloudApiClient;
-use nexus_xbox::session::{IntermediateState, SessionState, StreamSession};
 use nexus_proto::channels::chat::ChatChannel;
 use nexus_proto::channels::control::{ChannelAction, ControlChannel};
 use nexus_proto::channels::input::InputChannel;
@@ -64,6 +57,13 @@ use nexus_proto::streaming_types::{
     StreamLifecycleState, StreamingStatsSnapshot, stream_lifecycle_name,
 };
 use nexus_webrtc::{Transport, TransportEvent};
+use nexus_xbox::auth::MicrosoftAuthService;
+use nexus_xbox::client::XCloudApiClient;
+use nexus_xbox::session::{IntermediateState, SessionState, StreamSession};
+use parking_lot::Mutex;
+use tokio::runtime::Handle;
+use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::task::JoinHandle;
 
 use crate::{Error, Result};
 
@@ -1847,10 +1847,10 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use serde_json::Value;
-    use nexus_xbox::transport::{FakeTransport as FakeHttp, Reply};
     use nexus_proto::preferences::StreamResolutionMode;
     use nexus_webrtc::fake::FakeTransport;
+    use nexus_xbox::transport::{FakeTransport as FakeHttp, Reply};
+    use serde_json::Value;
 
     use super::*;
 

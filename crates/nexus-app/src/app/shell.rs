@@ -1,0 +1,736 @@
+//! NexusOS shell behaviour layered on the app: the dashboard, the in-stream guide,
+//! Remote Play, ROG Ally system buttons, ambient RGB, power profiles, sounds and
+//! diagnostics export.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use egui::Ui;
+use nexus_platform::color::Rgb;
+use nexus_platform::rgb::RgbController;
+use nexus_platform::status::{PlatformCommand, PlatformMonitor};
+
+use super::App;
+use crate::consoles::{ConsoleCommand, ConsoleController, ConsoleHandle, ConsoleSnapshot};
+use crate::services::Services;
+use crate::sounds::{Sound, UiSounds};
+use crate::state::{AppSettings, Handle, LibraryCommand, Repaint, SessionCommand, StreamCommand};
+use crate::stream::AmbientSampler;
+use crate::ui::nexus::guide::{Guide, GuideAction};
+use crate::ui::nexus::{DashAction, DashCtx, DashNav, Dashboard, Tab};
+use crate::ui::pad_nav::NavAction;
+use crate::user_data;
+
+const LOG: &str = "Shell";
+
+pub struct NexusShell {
+    pub dashboard: Dashboard,
+    pub consoles: ConsoleHandle,
+    pub platform: Option<PlatformMonitor>,
+    pub rgb: Option<RgbController>,
+    pub ambient: Option<Arc<AmbientSampler>>,
+    pub sounds: UiSounds,
+    pub guide: Guide,
+    pub guide_open: bool,
+    /// The stream keeps running while the dashboard is shown ("Home" in the guide).
+    pub minimised: bool,
+    seen_guide: u64,
+    seen_quick: u64,
+    seen_diag: u64,
+    pub log_path: Option<PathBuf>,
+    was_streaming: bool,
+    last_rgb: Option<Option<Rgb>>,
+    zoom_applied: bool,
+    last_focus: Option<egui::Id>,
+    pending_since: Option<Instant>,
+    exit: bool,
+}
+
+impl NexusShell {
+    pub fn detached() -> Self {
+        Self {
+            dashboard: Dashboard::new(),
+            consoles: Handle::detached(ConsoleSnapshot::default()),
+            platform: None,
+            rgb: None,
+            ambient: None,
+            sounds: UiSounds::new(),
+            guide: Guide::default(),
+            guide_open: false,
+            minimised: false,
+            seen_guide: 0,
+            seen_quick: 0,
+            seen_diag: 0,
+            log_path: None,
+            was_streaming: false,
+            last_rgb: None,
+            zoom_applied: false,
+            last_focus: None,
+            pending_since: None,
+            exit: false,
+        }
+    }
+
+    /// Production wiring: console controller, platform monitor, RGB and the ambient
+    /// sampler.
+    pub fn attach(&mut self, services: &Services, repaint: Repaint, ambient: Arc<AmbientSampler>) {
+        self.consoles = ConsoleController::spawn(
+            Arc::clone(&services.home_api),
+            Arc::clone(&services.xbl),
+            Arc::clone(&services.web_token),
+            Arc::clone(&repaint),
+            services.runtime.clone(),
+        );
+        let root = nexus_platform::SysRoot::default();
+        self.platform = Some(PlatformMonitor::spawn(root.clone(), repaint));
+        self.rgb = Some(RgbController::start(&root));
+        self.ambient = Some(ambient);
+    }
+}
+
+impl App {
+    pub fn set_log_path(&mut self, path: Option<PathBuf>) {
+        self.nexus.log_path = path;
+    }
+
+    /// Whether the user asked to quit (guide or settings "Exit").
+    pub fn exit_requested(&self) -> bool {
+        self.nexus.exit
+    }
+
+    /// Per-frame housekeeping: zoom, sounds, RGB, power profile, wake-and-connect.
+    pub(super) fn nexus_tick(&mut self, ctx: &egui::Context) {
+        let settings = self.controllers.settings.read().clone();
+        self.nexus.sounds.enabled = settings.ui_sounds;
+        self.nexus.sounds.tick();
+        self.pad_nav
+            .set_system_config(crate::stream::system_button_config(&settings));
+        self.apply_zoom(ctx, &settings);
+
+        // Focus-move sound.
+        let focus = ctx.memory(|m| m.focused());
+        if focus != self.nexus.last_focus {
+            if focus.is_some() && self.nexus.last_focus.is_some() {
+                self.nexus.sounds.play(Sound::Move);
+            }
+            self.nexus.last_focus = focus;
+        }
+
+        // Stream start/stop edges: power profile and the guide.
+        let streaming = self.controllers.stream.with(|s| s.active);
+        if streaming != self.nexus.was_streaming {
+            self.nexus.was_streaming = streaming;
+            if let Some(platform) = &self.nexus.platform {
+                if streaming && !settings.stream_power_profile.is_empty() {
+                    platform.send(PlatformCommand::SetProfile(
+                        settings.stream_power_profile.clone(),
+                    ));
+                } else if !streaming {
+                    platform.send(PlatformCommand::RestoreProfile);
+                }
+            }
+            if !streaming {
+                self.nexus.guide_open = false;
+                self.nexus.minimised = false;
+            }
+        }
+
+        self.update_rgb(&settings);
+
+        // Wake & connect: once the console reports On, start Remote Play.
+        if let Some(id) = self.nexus.dashboard.pending_connect.clone() {
+            let snap = self.nexus.consoles.read();
+            let console = snap.consoles.iter().find(|c| c.server_id == id).cloned();
+            match console {
+                Some(c) if c.is_on() => {
+                    self.nexus.dashboard.pending_connect = None;
+                    self.connect_console(&c.server_id, &c.name);
+                }
+                _ => {
+                    let since = *self.nexus.pending_since.get_or_insert_with(Instant::now);
+                    if snap.waking.is_none() && since.elapsed().as_secs() > 45 {
+                        self.nexus.dashboard.pending_connect = None;
+                        self.nexus.pending_since = None;
+                        let now = ctx.input(|i| i.time);
+                        self.nexus.dashboard.show_toast(
+                            "The console didn't wake. Check Sleep power mode and Remote features.",
+                            now,
+                        );
+                    } else {
+                        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+                    }
+                }
+            }
+        } else {
+            self.nexus.pending_since = None;
+        }
+
+        if self.nexus.exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Handheld screens are small and dense: lay the UI out for 720p logical pixels when
+    /// fullscreen (1.5× on the ROG Ally's 1080p panel).
+    fn apply_zoom(&mut self, ctx: &egui::Context, settings: &AppSettings) {
+        if self.nexus.zoom_applied {
+            return;
+        }
+        let (monitor, native) = ctx.input(|i| {
+            (
+                i.viewport().monitor_size,
+                i.viewport().native_pixels_per_point.unwrap_or(1.0),
+            )
+        });
+        let Some(monitor) = monitor else { return };
+        self.nexus.zoom_applied = true;
+        let fullscreen =
+            settings.fullscreen || std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some();
+        if !fullscreen {
+            return;
+        }
+        let physical_h = monitor.y * native;
+        let zoom = (physical_h / 720.0 / native).clamp(1.0, 2.5);
+        if let Ok(v) = std::env::var("NEXUSOS_ZOOM")
+            && let Ok(z) = v.parse::<f32>()
+        {
+            ctx.set_zoom_factor(z.clamp(0.5, 3.0));
+            return;
+        }
+        tracing::info!(target: LOG, "UI zoom {zoom:.2} for a {physical_h:.0}px tall display");
+        ctx.set_zoom_factor(zoom);
+    }
+
+    fn update_rgb(&mut self, settings: &AppSettings) {
+        let Some(rgb) = &self.nexus.rgb else { return };
+        if !rgb.available() {
+            return;
+        }
+        let streaming = self.controllers.stream.with(|s| s.active);
+        if let Some(ambient) = &self.nexus.ambient {
+            ambient.enabled.store(
+                settings.rgb_mode == "screen" && streaming,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+        let library = self.controllers.library.read();
+        let art_color = |title_id: &str| -> Option<Rgb> {
+            let card = library.item_by_id(title_id)?;
+            self.artwork.color(&crate::ui::kit::box_art_urls(card))
+        };
+        let game_color = || -> Option<Rgb> {
+            if streaming {
+                let id = self
+                    .controllers
+                    .stream
+                    .with(|s| (!s.is_home).then(|| s.title_id.clone()));
+                if let Some(id) = id {
+                    return art_color(&id);
+                }
+                return None;
+            }
+            let urls = self.nexus.dashboard.selected_art(&library)?;
+            self.artwork.color(&urls)
+        };
+        let target = match settings.rgb_mode.as_str() {
+            "static" => crate::ui::nexus::screens::parse_hex(&settings.rgb_color)
+                .map(|c| Rgb::new(c.r(), c.g(), c.b())),
+            "game" => Some(game_color().unwrap_or(Rgb::XBOX_GREEN).for_led(0.6)),
+            "screen" => {
+                let live = if streaming {
+                    self.nexus.ambient.as_ref().and_then(|a| a.color())
+                } else {
+                    None
+                };
+                Some(
+                    live.or_else(game_color)
+                        .unwrap_or(Rgb::XBOX_GREEN)
+                        .for_led(0.6),
+                )
+            }
+            _ => None,
+        };
+        if self.nexus.last_rgb != Some(target) {
+            self.nexus.last_rgb = Some(target);
+            rgb.set_target(target);
+        }
+    }
+
+    pub(super) fn connect_console(&mut self, server_id: &str, name: &str) {
+        tracing::info!(target: LOG, "Remote Play requested");
+        self.user_data
+            .handle()
+            .write()
+            .record_console(server_id, name, user_data::now_secs());
+        self.nexus.sounds.play(Sound::Select);
+        self.controllers
+            .stream
+            .send(StreamCommand::StartHomeStream {
+                server_id: server_id.to_owned(),
+                console_name: name.to_owned(),
+            });
+    }
+
+    /// The dashboard (route `Library`) for one frame.
+    pub(super) fn show_dashboard(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let library = self.controllers.library.read();
+        let consoles = self.nexus.consoles.read();
+        let stream = self.controllers.stream.read();
+        let settings = self.controllers.settings.read().clone();
+        let platform = self.nexus.platform.as_ref().map(|p| p.snapshot());
+        let user = self.user_data.handle().read().clone();
+        let rgb_label = self
+            .nexus
+            .rgb
+            .as_ref()
+            .map_or("Unavailable", |r| r.backend().label());
+        let actions = {
+            let cx = DashCtx {
+                library: &library,
+                user: &user,
+                consoles: &consoles,
+                platform: platform.as_ref(),
+                settings: &settings,
+                stream: &stream,
+                artwork: self.artwork.as_ref(),
+                rgb_backend: rgb_label,
+                app_version: &self.controllers.app_version,
+                log_path: self.nexus.log_path.as_deref(),
+                stream_minimised: self.nexus.minimised,
+            };
+            self.nexus.dashboard.show(ui, &cx)
+        };
+        // My Xbox needs data: load it the first time the tab is shown.
+        if self.nexus.dashboard.tab() == Tab::MyXbox && !consoles.loaded_once && !consoles.loading {
+            self.nexus.consoles.send(ConsoleCommand::Refresh);
+        }
+        for action in actions {
+            self.dash_action(&ctx, action);
+        }
+        if self.nexus.guide_open {
+            self.show_guide(ui);
+        }
+    }
+
+    fn dash_action(&mut self, ctx: &egui::Context, action: DashAction) {
+        let now = ctx.input(|i| i.time);
+        match action {
+            DashAction::Play(card) => {
+                if self.controllers.stream.with(|s| s.active) {
+                    self.nexus
+                        .dashboard
+                        .show_toast("Disconnect the current stream first (open the guide).", now);
+                    return;
+                }
+                self.nexus.sounds.play(Sound::Select);
+                self.play(&card);
+            }
+            DashAction::ToggleFavorite(id) => {
+                let now_fav = self.user_data.handle().write().toggle_favorite(&id);
+                self.nexus.dashboard.show_toast(
+                    if now_fav {
+                        "Added to favourites"
+                    } else {
+                        "Removed from favourites"
+                    },
+                    now,
+                );
+            }
+            DashAction::ConnectConsole { server_id, name } => {
+                if self.controllers.stream.with(|s| s.active) {
+                    self.nexus
+                        .dashboard
+                        .show_toast("Disconnect the current stream first (open the guide).", now);
+                    return;
+                }
+                self.connect_console(&server_id, &name);
+            }
+            DashAction::WakeAndConnect(id) => {
+                self.nexus.consoles.send(ConsoleCommand::Wake(id.clone()));
+                self.nexus.dashboard.pending_connect = Some(id);
+                self.nexus.pending_since = Some(Instant::now());
+            }
+            DashAction::RefreshConsoles => self.nexus.consoles.send(ConsoleCommand::Refresh),
+            DashAction::RefreshLibrary => self
+                .controllers
+                .library
+                .send(LibraryCommand::Refresh { force: true }),
+            DashAction::ApplySettings(settings) => self.apply_settings(settings),
+            DashAction::OpenAdvancedSettings => self.settings_open = true,
+            DashAction::Platform(command) => {
+                if let Some(p) = &self.nexus.platform {
+                    p.send(command);
+                }
+            }
+            DashAction::SignOut => {
+                self.controllers.stream.send(StreamCommand::StopStreaming);
+                self.nexus.consoles.send(ConsoleCommand::Forget);
+                self.controllers.session.send(SessionCommand::SignOut);
+            }
+            DashAction::ExportDiagnostics => match self.export_diagnostics() {
+                Ok(path) => self
+                    .nexus
+                    .dashboard
+                    .show_toast(format!("Saved {}", path.display()), now),
+                Err(e) => self
+                    .nexus
+                    .dashboard
+                    .show_toast(format!("Couldn't save the report: {e}"), now),
+            },
+            DashAction::ResumeStream => self.resume_stream(ctx),
+            DashAction::Exit => self.nexus.exit = true,
+        }
+    }
+
+    /// Opens or closes the guide over a stream or the dashboard.
+    pub(super) fn set_guide(&mut self, ctx: &egui::Context, open: bool) {
+        if self.nexus.guide_open == open {
+            return;
+        }
+        self.nexus.guide_open = open;
+        let streaming = self.controllers.stream.with(|s| s.active);
+        if open {
+            self.nexus.guide.on_open();
+            self.nexus.sounds.play(Sound::Open);
+            if streaming && !self.nexus.minimised {
+                self.stream_view.set_overlay(ctx, true);
+            }
+        } else {
+            self.nexus.sounds.play(Sound::Back);
+            if streaming && !self.nexus.minimised {
+                self.stream_view.set_overlay(ctx, false);
+            }
+        }
+        self.pad_nav.suspend();
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+    }
+
+    fn resume_stream(&mut self, ctx: &egui::Context) {
+        self.nexus.minimised = false;
+        self.nexus.guide_open = false;
+        self.stream_view.set_overlay(ctx, false);
+        self.pad_nav.suspend();
+    }
+
+    /// Reacts to guide / quick access / diagnostics requests from the stream's input
+    /// thread (Command Center, Armoury Crate, M1/M2, View+Menu).
+    pub(super) fn poll_stream_requests(&mut self, ctx: &egui::Context) {
+        let (guide, quick, diag, hud) = self.controllers.stream.with(|s| {
+            (
+                s.guide_requests,
+                s.quick_requests,
+                s.diagnostics_requests,
+                s.hud_enabled,
+            )
+        });
+        if diag != self.nexus.seen_diag {
+            self.nexus.seen_diag = diag;
+            self.controllers
+                .stream
+                .send(StreamCommand::SetHudEnabled(!hud));
+        }
+        let mut toggle = false;
+        if guide != self.nexus.seen_guide {
+            self.nexus.seen_guide = guide;
+            toggle = true;
+        }
+        if quick != self.nexus.seen_quick {
+            self.nexus.seen_quick = quick;
+            toggle = true;
+            self.nexus.guide.focus_quick_settings();
+        }
+        if toggle {
+            if self.nexus.minimised {
+                // From the dashboard, the guide button returns to the game.
+                self.resume_stream(ctx);
+            } else {
+                let open = !self.nexus.guide_open;
+                self.set_guide(ctx, open);
+            }
+        }
+    }
+
+    /// The guide over the current screen.
+    pub(super) fn show_guide(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let stream = self.controllers.stream.read();
+        let settings = self.controllers.settings.read().clone();
+        let platform = self.nexus.platform.as_ref().map(|p| p.snapshot());
+        let gamertag = self
+            .nexus
+            .consoles
+            .with(|c| c.profile.as_ref().map(|p| p.gamertag.clone()))
+            .unwrap_or_default();
+        let area = ctx.content_rect();
+        let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(area).layer_id(
+            egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("nexus-guide")),
+        ));
+        let action = self.nexus.guide.show(
+            &mut overlay,
+            stream.active.then_some(&stream),
+            platform.as_ref(),
+            &settings,
+            &gamertag,
+            &crate::ui::nexus::clock_text(),
+        );
+        let Some(action) = action else { return };
+        match action {
+            GuideAction::Resume => {
+                if stream.active {
+                    self.resume_stream(&ctx);
+                } else {
+                    self.set_guide(&ctx, false);
+                }
+            }
+            GuideAction::Home => {
+                self.nexus.guide_open = false;
+                if stream.active {
+                    // Keep the session; stop forwarding input while on the dashboard.
+                    self.nexus.minimised = true;
+                    self.controllers
+                        .stream
+                        .send(StreamCommand::SetInputFocused(false));
+                    self.controllers.stream.send(StreamCommand::ReleaseAll);
+                }
+                self.nexus.dashboard.set_tab(&ctx, Tab::Home);
+                self.pad_nav.suspend();
+            }
+            GuideAction::Disconnect => {
+                self.nexus.guide_open = false;
+                self.nexus.minimised = false;
+                self.controllers.stream.send(StreamCommand::StopStreaming);
+            }
+            GuideAction::SendXboxButton => {
+                // A tap of the console's own Xbox button.
+                self.resume_stream(&ctx);
+                let stream = self.controllers.stream.clone();
+                stream.send(StreamCommand::SetKey {
+                    name: "nexus".into(),
+                    pressed: true,
+                });
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    stream.send(StreamCommand::SetKey {
+                        name: "nexus".into(),
+                        pressed: false,
+                    });
+                });
+            }
+            GuideAction::ToggleDiagnostics => self
+                .controllers
+                .stream
+                .send(StreamCommand::SetHudEnabled(!stream.hud_enabled)),
+            GuideAction::SetVolume(v) => self.platform_send(PlatformCommand::SetVolume(v)),
+            GuideAction::SetBrightness(v) => self.platform_send(PlatformCommand::SetBrightness(v)),
+            GuideAction::SetPowerProfile(p) => self.platform_send(PlatformCommand::SetProfile(p)),
+            GuideAction::CycleStreamProfile => {
+                use crate::profiles::StreamProfile;
+                let mut s = settings.clone();
+                let current = StreamProfile::from_id(&s.stream_profile);
+                let i = StreamProfile::ALL
+                    .iter()
+                    .position(|p| *p == current)
+                    .unwrap_or(0);
+                let next = StreamProfile::ALL[(i + 1) % 3];
+                next.apply(&mut s);
+                self.apply_settings(s);
+            }
+            GuideAction::OpenSettings => {
+                self.nexus.guide_open = false;
+                if stream.active {
+                    self.nexus.minimised = true;
+                    self.controllers
+                        .stream
+                        .send(StreamCommand::SetInputFocused(false));
+                }
+                self.nexus.dashboard.set_tab(&ctx, Tab::Settings);
+                self.pad_nav.suspend();
+            }
+            GuideAction::Exit => self.nexus.exit = true,
+        }
+    }
+
+    fn platform_send(&self, command: PlatformCommand) {
+        if let Some(p) = &self.nexus.platform {
+            p.send(command);
+        }
+    }
+
+    /// Controller navigation outside the stream: NexusOS-specific actions. Returns the
+    /// key to synthesise, if any.
+    pub(super) fn nexus_nav(
+        &mut self,
+        ctx: &egui::Context,
+        action: NavAction,
+    ) -> Option<egui::Key> {
+        let streaming = self.controllers.stream.with(|s| s.active);
+        match action {
+            NavAction::Guide => {
+                if self.nexus.minimised && !self.nexus.guide_open {
+                    self.resume_stream(ctx);
+                } else {
+                    let open = !self.nexus.guide_open;
+                    self.set_guide(ctx, open);
+                }
+                None
+            }
+            NavAction::QuickAccess => {
+                if !self.nexus.guide_open {
+                    self.nexus.guide.focus_quick_settings();
+                    self.set_guide(ctx, true);
+                } else {
+                    self.set_guide(ctx, false);
+                }
+                None
+            }
+            NavAction::Diagnostics => {
+                if streaming {
+                    let hud = self.controllers.stream.with(|s| s.hud_enabled);
+                    self.controllers
+                        .stream
+                        .send(StreamCommand::SetHudEnabled(!hud));
+                }
+                None
+            }
+            _ if self.nexus.guide_open || self.settings_open => None,
+            NavAction::PrevTab => {
+                self.nexus.dashboard.on_nav(ctx, DashNav::PrevTab);
+                self.nexus.sounds.play(Sound::Move);
+                None
+            }
+            NavAction::NextTab => {
+                self.nexus.dashboard.on_nav(ctx, DashNav::NextTab);
+                self.nexus.sounds.play(Sound::Move);
+                None
+            }
+            NavAction::Y => {
+                self.nexus.dashboard.on_nav(ctx, DashNav::Search);
+                self.nexus.sounds.play(Sound::Open);
+                None
+            }
+            NavAction::View => {
+                self.nexus.dashboard.on_nav(ctx, DashNav::View);
+                None
+            }
+            // Screens read X as F13 (their context action, e.g. favourite).
+            NavAction::X => Some(egui::Key::F13),
+            _ => None,
+        }
+    }
+
+    /// The ROG Ally's extra keys when no controller manager remaps them (the kernel
+    /// keyboard device reports them as F-keys): Command Center F16, Armoury Crate F19 /
+    /// Prog1, M1 F14, M2 F15 (hhd firmware remap: F17/F18).
+    pub(super) fn ally_keys(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        use egui::Key;
+        let settings = self.controllers.settings.read().clone();
+        let mut actions = Vec::new();
+        raw_input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let paddle = |id: &str| match id {
+                "guide" => Some(NavAction::Guide),
+                "quick" => Some(NavAction::QuickAccess),
+                "diagnostics" => Some(NavAction::Diagnostics),
+                _ => None,
+            };
+            let action = match key {
+                Key::F16 if settings.guide_button != "console" => Some(NavAction::Guide),
+                Key::F19 if settings.guide_button != "console" => Some(NavAction::QuickAccess),
+                Key::F14 | Key::F17 => paddle(&settings.paddle_left),
+                Key::F15 | Key::F18 => paddle(&settings.paddle_right),
+                _ => return true,
+            };
+            if let Some(a) = action {
+                actions.push(a);
+            }
+            false
+        });
+        let streaming = self.controllers.stream.with(|s| s.active);
+        for action in actions {
+            if streaming && !self.nexus.guide_open && !self.nexus.minimised {
+                match action {
+                    NavAction::Guide | NavAction::QuickAccess => {
+                        if action == NavAction::QuickAccess {
+                            self.nexus.guide.focus_quick_settings();
+                        }
+                        self.set_guide(ctx, true);
+                    }
+                    _ => {
+                        let _ = self.nexus_nav(ctx, action);
+                    }
+                }
+            } else {
+                let _ = self.nexus_nav(ctx, action);
+            }
+        }
+    }
+
+    /// Writes a sanitised diagnostic report to the user's data directory.
+    pub fn export_diagnostics(&self) -> std::io::Result<PathBuf> {
+        let mut report = nexus_diagnostics::Report::new();
+        report.section(
+            "Version",
+            format!("NexusOS {}", self.controllers.app_version),
+        );
+        if let Some(p) = &self.nexus.platform {
+            let s = p.snapshot();
+            report.section("System", format!("{:#?}", s.system));
+            report.section(
+                "Power & network",
+                format!(
+                    "battery: {:?}\nnetwork: {:?}\nprofiles: {:?}\nbacklight: {:?}\nmixer: {:?}",
+                    s.battery, s.network, s.profiles, s.backlight, s.mixer
+                ),
+            );
+        }
+        let settings = self.controllers.settings.read().clone();
+        report.section("Settings", format!("{settings:#?}"));
+        report.section(
+            "RGB",
+            self.nexus
+                .rgb
+                .as_ref()
+                .map_or("not started".into(), |r| r.backend().label().to_owned()),
+        );
+        let stream = self.controllers.stream.read();
+        report.section(
+            "Last stream",
+            format!(
+                "active: {}\nremote play: {}\nlifecycle: {:?}\nerror: {}\nstats: {:#?}\ndecode avg/max ms: {:.1}/{:.1}\nupscaler: {}\ncontroller: {}",
+                stream.active,
+                stream.is_home,
+                stream.lifecycle,
+                stream.error,
+                stream.stats,
+                stream.decode_ms_avg,
+                stream.decode_ms_max,
+                stream.upscaler_label,
+                stream.controller_name
+            ),
+        );
+        if let Some(log) = &self.nexus.log_path {
+            report.section("Log (last 400 lines)", nexus_diagnostics::tail(log, 400));
+        }
+        let dir = directories::UserDirs::new()
+            .map(|u| u.home_dir().to_path_buf())
+            .unwrap_or_else(std::env::temp_dir);
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = report.write_to(&dir, &stamp)?;
+        tracing::info!(target: LOG, "diagnostic report written");
+        Ok(path)
+    }
+}

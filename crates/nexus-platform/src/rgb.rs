@@ -332,7 +332,10 @@ mod tests {
 
     #[test]
     fn intensity_follows_channel_order() {
-        let order: Vec<String> = ["blue", "green", "red"].iter().map(|s| s.to_string()).collect();
+        let order: Vec<String> = ["blue", "green", "red"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(intensity_string(&order, Rgb::new(1, 2, 3)), "3 2 1");
     }
 

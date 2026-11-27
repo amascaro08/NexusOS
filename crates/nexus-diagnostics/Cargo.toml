@@ -1,0 +1,15 @@
+[package]
+name = "nexus-diagnostics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+rust-version.workspace = true
+description = "NexusOS: log rotation, secret redaction and sanitised diagnostic reports"
+
+[dependencies]
+regex = "1"
+
+[dev-dependencies]
+tempfile = "3"

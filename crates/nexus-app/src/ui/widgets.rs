@@ -25,11 +25,18 @@ pub use crate::artwork::{ArtworkKind, ArtworkState};
 /// `crate::artwork::ArtworkCache` implements it below.
 pub trait ArtworkSource {
     fn request(&self, urls: &[String], kind: ArtworkKind, max_px: u32) -> ArtworkState;
+    /// NexusOS: the dominant colour of an already decoded candidate, if known.
+    fn color(&self, _urls: &[String]) -> Option<nexus_platform::color::Rgb> {
+        None
+    }
 }
 
 impl ArtworkSource for crate::artwork::ArtworkCache {
     fn request(&self, urls: &[String], kind: ArtworkKind, max_px: u32) -> ArtworkState {
         crate::artwork::ArtworkCache::request(self, urls, kind, max_px)
+    }
+    fn color(&self, urls: &[String]) -> Option<nexus_platform::color::Rgb> {
+        crate::artwork::ArtworkCache::color(self, urls)
     }
 }
 

@@ -22,16 +22,14 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use serde_json::Value;
 use nexus_proto::models::{
     ConsoleListResponse, IceCandidatePayload, StreamSessionStartResponse, StreamStateResponse,
     WaitTimeResponse, XCloudTitlesResponse, dedupe_ice_candidates,
     is_preferred_outbound_ice_candidate, make_sdp_offer_body, make_start_stream_body,
     normalize_outbound_ice_candidate, sort_ice_candidates,
 };
-use nexus_proto::preferences::{
-    StreamKind, StreamPreferences, make_device_info, stream_kind_name,
-};
+use nexus_proto::preferences::{StreamKind, StreamPreferences, make_device_info, stream_kind_name};
+use serde_json::Value;
 
 use crate::transport::{Headers, HttpRequest, HttpResponse, HttpTransport};
 use crate::{Error, Result};
@@ -716,7 +714,6 @@ mod tests {
     //! `catalogReleasesBatchCallback` lives in `catalog.rs`).
     use std::sync::Arc;
 
-    use serde_json::Value;
     use nexus_proto::models::{
         IceCandidatePayload, dedupe_ice_candidates, is_preferred_outbound_ice_candidate,
         make_sdp_offer_body, normalize_outbound_ice_candidate, sort_ice_candidates,
@@ -724,6 +721,7 @@ mod tests {
     use nexus_proto::preferences::{
         StreamKind, StreamPreferences, StreamResolutionMode, make_device_info,
     };
+    use serde_json::Value;
 
     use super::*;
     use crate::transport::{FakeTransport, Reply};

@@ -40,7 +40,12 @@ fn wireless_quality(root: &SysRoot, iface: &str) -> Option<u8> {
         if name.trim() != iface {
             return None;
         }
-        let link: f32 = rest.split_whitespace().nth(1)?.trim_end_matches('.').parse().ok()?;
+        let link: f32 = rest
+            .split_whitespace()
+            .nth(1)?
+            .trim_end_matches('.')
+            .parse()
+            .ok()?;
         Some(((link / 70.0) * 100.0).clamp(0.0, 100.0) as u8)
     })
 }

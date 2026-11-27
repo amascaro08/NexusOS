@@ -31,11 +31,11 @@ use egui::{
     vec2,
 };
 use egui_wgpu::CallbackTrait;
-use parking_lot::RwLock;
-use tracing::{info, warn};
 use nexus_gpu::{UpscalePolicy, Upscaler, VideoRenderer, VideoTexture};
 use nexus_input::keyboard::{KeyAction, key_action, left_stick_from_keys};
 use nexus_media::{ColorInfo, Frame};
+use parking_lot::RwLock;
+use tracing::{info, warn};
 
 use super::hud::StreamHud;
 use super::icons;
@@ -776,6 +776,8 @@ pub struct StreamView {
     /// `root.inputFocused` as last reported; `None` before the first frame
     /// (`Component.onCompleted` has not run yet).
     input_focused: Option<bool>,
+    /// NexusOS: the guide overlay is open; the view neither forwards keys nor takes focus.
+    overlay: bool,
     /// Identity of the frame last handed to the GPU, so repaints for other reasons do not
     /// re-encode it.
     last_frame: Option<(usize, Instant)>,
@@ -803,6 +805,7 @@ impl StreamView {
             was_connected: false,
             pressed_keys: BTreeSet::new(),
             input_focused: None,
+            overlay: false,
             last_frame: None,
             last_output: None,
             last_report: None,
@@ -865,6 +868,7 @@ impl StreamView {
         self.was_connected = false;
         self.pressed_keys.clear();
         self.input_focused = None;
+        self.overlay = false;
         self.last_frame = None;
         self.last_output = None;
         self.last_report = None;
@@ -878,6 +882,32 @@ impl StreamView {
     /// Draws the view into `ui`'s whole `max_rect`. Call it before anything else that
     /// handles keyboard input in the frame (it removes the controller keys from egui's
     /// input), ideally as the only content while `stream.active`.
+    /// NexusOS: opens or closes the guide overlay. Opening releases every input and stops
+    /// forwarding (nothing leaks to the console); closing re-reports focus next frame.
+    pub fn set_overlay(&mut self, ctx: &egui::Context, open: bool) {
+        if self.overlay == open {
+            return;
+        }
+        self.overlay = open;
+        if open {
+            self.stream.send(StreamCommand::SetInputFocused(false));
+            self.stream.send(StreamCommand::ReleaseAll);
+            self.pressed_keys.clear();
+            ctx.memory_mut(|m| {
+                let id = self.surface_id();
+                if m.has_focus(id) {
+                    m.surrender_focus(id);
+                }
+            });
+        }
+        // Re-evaluated (and re-sent) by `update_focus` on the next frame.
+        self.input_focused = None;
+    }
+
+    pub fn overlay(&self) -> bool {
+        self.overlay
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, artwork: &dyn ArtworkSource) {
         let ctx = ui.ctx().clone();
         let snapshot = self.stream.read();
@@ -886,6 +916,13 @@ impl StreamView {
         let now = ctx.input(|i| i.time);
         let connected = snapshot.connected();
 
+        if self.overlay {
+            ui.painter().rect_filled(area, 0.0, theme::BACKGROUND);
+            self.show_video(ui, area, &settings);
+            self.hud
+                .show_snapshot_for_path(ui, area, &snapshot, self.cpu_fallback);
+            return;
+        }
         self.update_focus(&ctx);
         // Shortcut { sequences: ["Ctrl+Shift+I", "Meta+Shift+I"] }: stream.hudEnabled = !stream.hudEnabled.
         if ctx.input_mut(|i| HUD_SHORTCUTS.iter().any(|s| i.consume_shortcut(s))) {

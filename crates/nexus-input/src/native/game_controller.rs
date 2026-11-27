@@ -16,14 +16,14 @@
 use std::sync::Once;
 use std::time::Instant;
 
+use nexus_proto::input::gamepad::RawGamepadState;
+use nexus_proto::input::models::{GamepadButtons, Vec2};
+use nexus_proto::input::packet::VibrationReport;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_game_controller::{
     GCController, GCControllerButtonInput, GCControllerDirectionPad, GCDevice, GCExtendedGamepad,
 };
 use tracing::warn;
-use nexus_proto::input::gamepad::RawGamepadState;
-use nexus_proto::input::models::{GamepadButtons, Vec2};
-use nexus_proto::input::packet::VibrationReport;
 
 use super::gc_haptics::Motors;
 use super::rumble::{MotorLevels, levels_at};

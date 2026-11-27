@@ -19,6 +19,12 @@ use crate::{
 };
 use bytes::BytesMut;
 use crossbeam_channel::{Receiver, Sender};
+use nexus_proto::models::IceCandidatePayload;
+use nexus_proto::streaming_config::StreamingConfig;
+use nexus_proto::streaming_types::{
+    DataChannelKind, DataChannelRuntimeStats, PeerConnectionState, SessionDescription,
+    StreamingStatsSnapshot, data_channel_kind_name, data_channel_specs,
+};
 use parking_lot::Mutex;
 use rtc::rtcp::{
     self,
@@ -43,12 +49,6 @@ use webrtc::peer_connection::{
     RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription,
 };
 use webrtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
-use nexus_proto::models::IceCandidatePayload;
-use nexus_proto::streaming_config::StreamingConfig;
-use nexus_proto::streaming_types::{
-    DataChannelKind, DataChannelRuntimeStats, PeerConnectionState, SessionDescription,
-    StreamingStatsSnapshot, data_channel_kind_name, data_channel_specs,
-};
 
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(15);
 const SEND_CAPACITY: usize = 64;

@@ -11,10 +11,14 @@
 
 pub mod app;
 pub mod artwork;
+pub mod consoles;
 pub mod library;
+pub mod profiles;
+pub mod providers;
 pub mod services;
 pub mod session;
 pub mod settings;
+pub mod sounds;
 pub mod state;
 pub mod stream;
 pub mod theme;

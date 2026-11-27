@@ -23,13 +23,13 @@ use std::thread;
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
-use parking_lot::{Mutex, RwLock};
-use nexus_xbox::catalog::{CatalogQuery, GamePassCatalogClient};
-use nexus_xbox::client::XCloudApiClient;
 use nexus_proto::library_filter::{LibraryFilter, compare_names};
 use nexus_proto::models::{
     CatalogProduct, CloudLibraryItem, LibraryCard, XCloudTitleDTO, XCloudTitlesResponse,
 };
+use nexus_xbox::catalog::{CatalogQuery, GamePassCatalogClient};
+use nexus_xbox::client::XCloudApiClient;
+use parking_lot::{Mutex, RwLock};
 
 use crate::state::{FeatureGroup, LibraryCommand, LibrarySnapshot, Repaint, Shelf};
 
@@ -648,8 +648,8 @@ fn save_titles_file(path: &Path, file: &TitlesFile) -> std::io::Result<()> {
 
 /// The catalog query for an app locale such as `de-DE`.
 pub fn catalog_query_for(locale: &str) -> CatalogQuery {
-    let code = nexus_proto::locales::find(locale)
-        .map_or(nexus_proto::locales::DEFAULT_LOCALE, |l| l.code);
+    let code =
+        nexus_proto::locales::find(locale).map_or(nexus_proto::locales::DEFAULT_LOCALE, |l| l.code);
     CatalogQuery {
         market: nexus_proto::locales::market_for(code),
         language: code.to_owned(),
@@ -1278,8 +1278,8 @@ mod tests {
 
     use std::time::{Duration, Instant};
 
-    use serde_json::{Value, json};
     use nexus_xbox::transport::FakeTransport;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::state::LibraryHandle;

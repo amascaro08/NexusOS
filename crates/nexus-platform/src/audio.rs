@@ -49,12 +49,15 @@ pub fn parse_pactl_volume(text: &str) -> Option<f32> {
 
 pub fn get_volume(backend: MixerBackend) -> Option<Volume> {
     match backend {
-        MixerBackend::Wpctl => {
-            parse_wpctl(&run_capture("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?)
-        }
+        MixerBackend::Wpctl => parse_wpctl(&run_capture(
+            "wpctl",
+            &["get-volume", "@DEFAULT_AUDIO_SINK@"],
+        )?),
         MixerBackend::Pactl => {
-            let level =
-                parse_pactl_volume(&run_capture("pactl", &["get-sink-volume", "@DEFAULT_SINK@"])?)?;
+            let level = parse_pactl_volume(&run_capture(
+                "pactl",
+                &["get-sink-volume", "@DEFAULT_SINK@"],
+            )?)?;
             let muted = run_capture("pactl", &["get-sink-mute", "@DEFAULT_SINK@"])
                 .is_some_and(|t| t.contains("yes"));
             Some(Volume { level, muted })
@@ -122,7 +125,8 @@ mod tests {
 
     #[test]
     fn parses_pactl_output() {
-        let t = "Volume: front-left: 39321 /  60% / -13.31 dB,   front-right: 39321 /  60% / -13.31 dB";
+        let t =
+            "Volume: front-left: 39321 /  60% / -13.31 dB,   front-right: 39321 /  60% / -13.31 dB";
         assert_eq!(parse_pactl_volume(t), Some(0.6));
     }
 }

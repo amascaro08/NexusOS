@@ -563,6 +563,8 @@ struct Inner {
     tick: AtomicU64,
     decode_tx: Sender<Task>,
     download_permits: Arc<tokio::sync::Semaphore>,
+    /// NexusOS: dominant colour of each decoded image, by URL (dynamic backgrounds/RGB).
+    colors: Mutex<std::collections::HashMap<String, Option<nexus_platform::color::Rgb>>>,
 }
 
 /// `ArtworkProvider` + `RemoteImage.qml` as one object the library views poll each frame.
@@ -607,6 +609,7 @@ impl ArtworkCache {
                 slots: Mutex::new(Slots::default()),
                 tick: AtomicU64::new(0),
                 decode_tx,
+                colors: Mutex::new(std::collections::HashMap::new()),
             }),
         }
     }
@@ -622,6 +625,12 @@ impl ArtworkCache {
     /// expires (module docs). While an earlier candidate is being (re)fetched, a later one
     /// that already decoded keeps showing instead of the placeholder, but later candidates
     /// are never *started* before the earlier one failed, as in `RemoteImage.qml`.
+    /// NexusOS: the dominant colour of the first decoded candidate in `urls`.
+    pub fn color(&self, urls: &[String]) -> Option<nexus_platform::color::Rgb> {
+        let colors = self.inner.colors.lock();
+        urls.iter().find_map(|u| colors.get(u).copied().flatten())
+    }
+
     pub fn request(&self, urls: &[String], kind: ArtworkKind, max_pixel_size: u32) -> ArtworkState {
         let max_pixel_size = self.effective_size(kind, max_pixel_size);
         let tick = self.inner.tick.fetch_add(1, Ordering::Relaxed);
@@ -837,6 +846,16 @@ impl ArtworkCache {
     fn upload(inner: &Arc<Inner>, key: &Key, kind: ArtworkKind, img: DynamicImage) {
         let rgba = img.into_rgba8();
         let size = [rgba.width() as usize, rgba.height() as usize];
+        {
+            let step = (size[0] / 64).max(1);
+            let color =
+                nexus_platform::color::dominant_color(rgba.as_raw(), size[0], size[1], step);
+            let mut colors = inner.colors.lock();
+            if colors.len() > 4096 {
+                colors.clear();
+            }
+            colors.insert(key.url.clone(), color);
+        }
         let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
         let texture = inner.ctx.load_texture(
             format!("artwork/{}/{}", kind.name(), cache_key_for(&key.url)),

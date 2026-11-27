@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use parking_lot::Mutex;
 use nexus_proto::input::gamepad::RawGamepadState;
+use parking_lot::Mutex;
 
 use crate::native::SharedGamepad;
 use crate::source::NativeGamepadSample;

@@ -18,13 +18,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use parking_lot::Mutex;
 use nexus_proto::models::IceCandidatePayload;
 use nexus_proto::streaming_config::StreamingConfig;
 use nexus_proto::streaming_types::{
     DataChannelKind, DataChannelRuntimeStats, PeerConnectionState, SessionDescription,
     StreamingStatsSnapshot,
 };
+use parking_lot::Mutex;
 
 use crate::transport::{MediaSink, RtcpSender, Transport, TransportEvent};
 use crate::{Error, Result};

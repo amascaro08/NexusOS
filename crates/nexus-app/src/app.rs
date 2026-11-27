@@ -35,11 +35,11 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use crossbeam_channel::Receiver;
 use egui::{Key, Ui, pos2, vec2};
-use parking_lot::RwLock;
-use tokio::runtime::Handle as RuntimeHandle;
 use nexus_media::{AudioOutput, FrameMailbox};
 use nexus_proto::models::LibraryCard;
 use nexus_proto::streaming_types::StreamLifecycleState;
+use parking_lot::RwLock;
+use tokio::runtime::Handle as RuntimeHandle;
 
 use crate::artwork::{ArtworkCache, ArtworkConfig, ReqwestFetcher};
 use crate::library::LibraryController;
@@ -55,7 +55,7 @@ use crate::stream::{HostTransport, StreamHost, StreamHostConfig, default_decoder
 use crate::theme;
 use crate::ui::device_code::DeviceCodeView;
 use crate::ui::focus_nav;
-use crate::ui::library_view::{LibraryAction, LibraryView};
+use crate::ui::library_view::LibraryView;
 use crate::ui::pad_nav::{self, NavAction};
 use crate::ui::settings_sheet::SettingsSheet;
 use crate::ui::signin::SignInView;
@@ -64,6 +64,8 @@ use crate::ui::widgets::{ArtworkSource, NoArtwork};
 use crate::user_data::{self, UserData, UserDataHandle, UserDataStore};
 
 const LOG: &str = "App";
+
+mod shell;
 
 /// `ApplicationWindow.title`.
 pub const WINDOW_TITLE: &str = "NexusOS";
@@ -157,6 +159,8 @@ pub struct App {
     user_data: UserDataStore,
     /// The title streaming right now and when its play time was last booked.
     playing: Option<(String, std::time::Instant)>,
+    /// NexusOS: dashboard, guide, Remote Play, platform and RGB state.
+    nexus: shell::NexusShell,
 }
 
 /// How often connected time is booked while a stream runs, so a crash loses little.
@@ -216,6 +220,7 @@ impl App {
                 transport,
                 auth: Some(Arc::clone(&services.auth)),
                 api: Some(Arc::clone(&services.api)),
+                home_api: Some(Arc::clone(&services.home_api)),
                 settings: Arc::clone(&settings),
                 repaint,
                 decoder: default_decoder_factory(settings.read().hardware_decode),
@@ -255,6 +260,14 @@ impl App {
 
         let mut app = Self::assemble(controllers, Box::new(artwork), store, gpu);
         app.set_user_data(UserDataStore::open());
+        app.nexus.attach(
+            &services,
+            Arc::new({
+                let ctx = ctx.clone();
+                move || ctx.request_repaint()
+            }),
+            host.ambient(),
+        );
         app.services = Some(services);
         app.session_events = Some(session_events);
         app.stream_host = Some(host);
@@ -328,6 +341,7 @@ impl App {
             last_route: None,
             user_data: UserDataStore::in_memory(UserData::default()),
             playing: None,
+            nexus: shell::NexusShell::detached(),
         }
     }
 
@@ -435,6 +449,16 @@ impl App {
                 SessionEvent::SignedOut => "signed out",
             }, "session event");
             services.handle_session_event(&event, &self.controllers.library);
+            match event {
+                SessionEvent::Authenticated(_) | SessionEvent::TokensRestored(_) => self
+                    .nexus
+                    .consoles
+                    .send(crate::consoles::ConsoleCommand::Refresh),
+                SessionEvent::SignedOut => self
+                    .nexus
+                    .consoles
+                    .send(crate::consoles::ConsoleCommand::Forget),
+            }
         }
     }
 
@@ -494,13 +518,23 @@ impl App {
         self.sync_settings();
         self.track_play(std::time::Instant::now());
 
+        self.nexus_tick(&ctx);
+        self.poll_stream_requests(&ctx);
+
         // Loader { active: stream.active; sourceComponent: streamSurfaceComponent }.
         let stream_active = self.controllers.stream.with(|s| s.active);
         self.system_gestures
             .update(stream_active, std::time::Instant::now());
-        if stream_active {
+        if stream_active && !self.nexus.minimised {
             self.stream_was_active = true;
             self.stream_view.show(ui, self.artwork.as_ref());
+            if self.nexus.guide_open {
+                self.show_guide(ui);
+            }
+            if self.settings_open {
+                self.settings_window(&ctx);
+            }
+            focus_nav::end_frame(&ctx);
             return;
         }
         if self.stream_was_active {
@@ -536,25 +570,7 @@ impl App {
                 self.controllers.streaming_available,
             ),
             Route::DeviceCode => self.device_code.show(ui, &self.controllers.session),
-            Route::Library => {
-                self.library.set_settings_open(self.settings_open);
-                let action = self.library.show(
-                    ui,
-                    &self.controllers.library,
-                    &self.controllers.session,
-                    self.artwork.as_ref(),
-                );
-                match action {
-                    Some(LibraryAction::Play(card)) => self.play(&card),
-                    Some(LibraryAction::SignIn) => {
-                        self.controllers.session.send(SessionCommand::BeginSignIn)
-                    }
-                    Some(LibraryAction::OpenSettings) => {
-                        self.settings_open = !self.settings_open;
-                    }
-                    None => {}
-                }
-            }
+            Route::Library => self.show_dashboard(ui),
         }
         if std::mem::take(&mut self.pad_menu) && route == Route::Library {
             self.settings_open = !self.settings_open;
@@ -581,8 +597,12 @@ impl App {
     /// uses, instead of egui's own (which gets stuck between rows and lands on buttons
     /// nested in a tile). The handled key presses are removed from `raw_input`.
     pub fn keyboard_navigation(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        // In a stream the arrow keys are the virtual controller's D-pad.
-        if self.controllers.stream.with(|s| s.active) {
+        // In a stream the arrow keys are the virtual controller's D-pad (unless the guide
+        // or the dashboard is shown over it).
+        if self.controllers.stream.with(|s| s.active)
+            && !self.nexus.guide_open
+            && !self.nexus.minimised
+        {
             return;
         }
         let editing = ctx.text_edit_focused();
@@ -622,9 +642,12 @@ impl App {
         raw_input: &mut egui::RawInput,
         sample: &nexus_input::source::NativeGamepadSample,
     ) {
-        // A stream reads the controller itself; an unfocused window must not react.
-        let stream_active = self.controllers.stream.with(|s| s.active);
-        if stream_active || !raw_input.focused || !sample.connected {
+        // A stream reads the controller itself (unless the guide or the dashboard is on
+        // top of it); an unfocused window must not react.
+        let stream_owns_pad = self.controllers.stream.with(|s| s.active)
+            && !self.nexus.guide_open
+            && !self.nexus.minimised;
+        if stream_owns_pad || !raw_input.focused || !sample.connected {
             self.pad_nav.suspend();
             return;
         }
@@ -633,13 +656,27 @@ impl App {
         let testing = self.settings_open && self.settings_sheet.wants_gamepad();
         for action in self.pad_nav.update(&sample.state, now) {
             let key = match action {
-                NavAction::Accept => Key::Enter,
                 NavAction::Back if testing => continue,
                 NavAction::Back => Key::Escape,
                 NavAction::Menu => {
                     self.pad_menu = true;
                     continue;
                 }
+                NavAction::Accept => {
+                    self.nexus.sounds.play(crate::sounds::Sound::Select);
+                    Key::Enter
+                }
+                other @ (NavAction::X
+                | NavAction::Y
+                | NavAction::PrevTab
+                | NavAction::NextTab
+                | NavAction::View
+                | NavAction::Guide
+                | NavAction::QuickAccess
+                | NavAction::Diagnostics) => match self.nexus_nav(ctx, other) {
+                    Some(key) => key,
+                    None => continue,
+                },
                 NavAction::Move(direction) => match focus_nav::move_focus(ctx, direction) {
                     focus_nav::Move::Key(key) => key,
                     focus_nav::Move::Handled => continue,
@@ -713,9 +750,14 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.ally_keys(ctx, raw_input);
         self.keyboard_navigation(ctx, raw_input);
         if let Some(poller) = &self.pad_poller {
-            poller.set_paused(self.controllers.stream.with(|s| s.active));
+            poller.set_paused(
+                self.controllers.stream.with(|s| s.active)
+                    && !self.nexus.guide_open
+                    && !self.nexus.minimised,
+            );
             let sample = poller.sample();
             self.controller_input(ctx, raw_input, &sample);
         }
@@ -1106,19 +1148,18 @@ fn smoke_frame(width: u32, height: u32) -> nexus_media::Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::library_view::SETTINGS_LABEL;
     use crate::ui::signin::sign_in_button_text;
     use crate::ui::stream_view::SURFACE_LABEL;
     use egui::{Key, Modifiers};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use nexus_input::source::NativeGamepadSample;
+    use nexus_webrtc::null::NullTransport;
+    use nexus_xbox::token_store::MemoryTokenStore;
+    use nexus_xbox::transport::FakeTransport;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use nexus_xbox::token_store::MemoryTokenStore;
-    use nexus_xbox::transport::FakeTransport;
-    use nexus_input::source::NativeGamepadSample;
-    use nexus_webrtc::null::NullTransport;
 
     fn harness<'a>(app: &'a mut App) -> Harness<'a> {
         Harness::builder()
@@ -1426,9 +1467,15 @@ mod tests {
         let mut h = harness(&mut app);
         h.run_steps(2);
         h.get_by_label("Home");
-        h.get_by_label(SETTINGS_LABEL).click();
+        // NexusOS: Settings is a dashboard tab; the advanced sheet opens from it.
+        h.get_all_by_label("Settings")
+            .next()
+            .expect("settings tab")
+            .click();
         h.run_steps(2);
-        h.get_by_label(SETTINGS_TITLE);
+        h.get_by_label("Advanced streaming & controller settings")
+            .click();
+        h.run_steps(2);
         drop(h);
         assert!(app.settings_open());
     }

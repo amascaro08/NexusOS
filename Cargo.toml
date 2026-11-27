@@ -10,6 +10,7 @@ members = [
     "crates/nexus-stream",
     "crates/nexus-webrtc",
     "crates/nexus-platform",
+    "crates/nexus-diagnostics",
 ]
 default-members = ["crates/nexus-app"]
 
@@ -32,6 +33,7 @@ nexus-stream = { path = "crates/nexus-stream" }
 nexus-gpu = { path = "crates/nexus-gpu" }
 nexus-input = { path = "crates/nexus-input" }
 nexus-platform = { path = "crates/nexus-platform" }
+nexus-diagnostics = { path = "crates/nexus-diagnostics" }
 
 # core
 serde = { version = "1", features = ["derive"] }

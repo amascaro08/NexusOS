@@ -120,7 +120,10 @@ pub fn dominant_color(rgba: &[u8], width: usize, height: usize, step: usize) -> 
             let r = (i + 1) % HUE_BINS;
             (i, weight[l] * 0.5 + weight[i] + weight[r] * 0.5)
         })
-        .fold((0, f32::MIN), |acc, cur| if cur.1 > acc.1 { cur } else { acc });
+        .fold(
+            (0, f32::MIN),
+            |acc, cur| if cur.1 > acc.1 { cur } else { acc },
+        );
     let w = weight[best];
     if w <= 0.0 {
         return None;
@@ -130,6 +133,43 @@ pub fn dominant_color(rgba: &[u8], width: usize, height: usize, step: usize) -> 
         (sum[best][1] / w).round() as u8,
         (sum[best][2] / w).round() as u8,
     ))
+}
+
+/// Downsamples an NV12 frame to an `out_w × out_h` RGBA thumbnail (nearest sample,
+/// BT.709 limited range — the Xbox stream's colourimetry). Used to sample the colour of
+/// the live video for ambient RGB at a cost of a few hundred pixel reads per call.
+#[allow(clippy::too_many_arguments)]
+pub fn nv12_thumbnail(
+    y: &[u8],
+    uv: &[u8],
+    y_stride: usize,
+    uv_stride: usize,
+    width: usize,
+    height: usize,
+    out_w: usize,
+    out_h: usize,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(out_w * out_h * 4);
+    if width == 0 || height == 0 || out_w == 0 || out_h == 0 {
+        return out;
+    }
+    for oy in 0..out_h {
+        let sy = (oy * height + height / (2 * out_h)) / out_h;
+        for ox in 0..out_w {
+            let sx = (ox * width + width / (2 * out_w)) / out_w;
+            let luma = f32::from(*y.get(sy * y_stride + sx).unwrap_or(&16));
+            let ci = (sy / 2) * uv_stride + (sx / 2) * 2;
+            let cb = f32::from(*uv.get(ci).unwrap_or(&128)) - 128.0;
+            let cr = f32::from(*uv.get(ci + 1).unwrap_or(&128)) - 128.0;
+            let l = 1.164 * (luma - 16.0);
+            let r = l + 1.793 * cr;
+            let g = l - 0.213 * cb - 0.533 * cr;
+            let b = l + 2.112 * cb;
+            let q = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+            out.extend_from_slice(&[q(r), q(g), q(b), 255]);
+        }
+    }
+    out
 }
 
 /// Exponential easing between colours in linear-ish RGB.
@@ -150,7 +190,11 @@ impl Smoother {
 
     pub fn step(&mut self, target: Rgb, dt_secs: f32) -> Rgb {
         let k = 1.0 - (-self.rate * dt_secs.max(0.0)).exp();
-        let t = [f32::from(target.r), f32::from(target.g), f32::from(target.b)];
+        let t = [
+            f32::from(target.r),
+            f32::from(target.g),
+            f32::from(target.b),
+        ];
         for (c, t) in self.current.iter_mut().zip(t) {
             *c += (t - *c) * k;
         }
@@ -224,7 +268,14 @@ mod tests {
 
     #[test]
     fn grey_image_has_no_dominant_colour() {
-        let img = image(|x, y| { let g = ((x + y) % 255) as u8; [g, g, g] }, 64, 64);
+        let img = image(
+            |x, y| {
+                let g = ((x + y) % 255) as u8;
+                [g, g, g]
+            },
+            64,
+            64,
+        );
         assert_eq!(dominant_color(&img, 64, 64, 1), None);
         assert_eq!(dominant_color(&[], 0, 0, 1), None);
     }
@@ -236,6 +287,21 @@ mod tests {
         assert!(s >= 0.79 && v >= 0.84);
         let grey = Rgb::new(90, 90, 90).for_led(0.8);
         assert_eq!(grey.r, grey.g);
+    }
+
+    #[test]
+    fn nv12_red_frame_reads_red() {
+        // BT.709 limited-range pure red: Y=63, Cb=102, Cr=240.
+        let (w, h) = (64, 36);
+        let y = vec![63u8; w * h];
+        let mut uv = Vec::new();
+        for _ in 0..(w * h / 4) {
+            uv.extend_from_slice(&[102, 240]);
+        }
+        let thumb = nv12_thumbnail(&y, &uv, w, w, w, h, 8, 4);
+        assert_eq!(thumb.len(), 8 * 4 * 4);
+        let c = dominant_color(&thumb, 8, 4, 1).unwrap();
+        assert!(c.r > 200 && c.g < 40 && c.b < 40, "{c:?}");
     }
 
     #[test]

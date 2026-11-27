@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use nexus_proto::models::LibraryCard;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use nexus_proto::models::LibraryCard;
 
 const LOG: &str = "UserData";
 /// File name under the config directory.
@@ -51,9 +51,21 @@ pub struct UserData {
     pub favorites: BTreeSet<String>,
     /// Most recently played first.
     pub history: Vec<PlayRecord>,
+    /// NexusOS: consoles connected to with Remote Play, most recent first.
+    pub consoles: Vec<ConsoleRecord>,
     /// Bumped on every change; not persisted.
     #[serde(skip)]
     pub revision: u64,
+}
+
+/// NexusOS: a console the user streamed from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConsoleRecord {
+    pub server_id: String,
+    pub name: String,
+    pub last_used: u64,
+    pub sessions: u32,
 }
 
 impl UserData {
@@ -102,6 +114,30 @@ impl UserData {
             record.seconds_played = record.seconds_played.saturating_add(seconds);
             self.revision += 1;
         }
+    }
+
+    /// NexusOS: remembers a Remote Play connection.
+    pub fn record_console(&mut self, server_id: &str, name: &str, now: u64) {
+        if server_id.is_empty() {
+            return;
+        }
+        let mut record = match self.consoles.iter().position(|r| r.server_id == server_id) {
+            Some(i) => self.consoles.remove(i),
+            None => ConsoleRecord {
+                server_id: server_id.to_owned(),
+                ..ConsoleRecord::default()
+            },
+        };
+        record.name = name.to_owned();
+        record.last_used = now;
+        record.sessions = record.sessions.saturating_add(1);
+        self.consoles.insert(0, record);
+        self.consoles.truncate(16);
+        self.revision += 1;
+    }
+
+    pub fn console(&self, server_id: &str) -> Option<&ConsoleRecord> {
+        self.consoles.iter().find(|r| r.server_id == server_id)
     }
 
     pub fn record(&self, title_id: &str) -> Option<&PlayRecord> {

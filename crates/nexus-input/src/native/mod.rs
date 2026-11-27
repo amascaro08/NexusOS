@@ -232,8 +232,8 @@ pub fn vibration_unsupported(_report: &VibrationReport) -> Result<bool> {
 mod tests {
     use std::sync::Arc;
 
-    use parking_lot::Mutex;
     use nexus_proto::input::gamepad::RawGamepadState;
+    use parking_lot::Mutex;
 
     use super::*;
 

@@ -15,12 +15,12 @@
 
 use std::sync::Arc;
 
+use nexus_proto::models::CatalogProduct;
+use nexus_proto::preferences::XBOX_ONE_USER_AGENT;
 use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
-use nexus_proto::models::CatalogProduct;
-use nexus_proto::preferences::XBOX_ONE_USER_AGENT;
 
 use crate::transport::{Headers, HttpTransport};
 use crate::{Error, Result};

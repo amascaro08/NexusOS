@@ -1,0 +1,549 @@
+//! The NexusOS dashboard: an Xbox-console-inspired, controller-first shell.
+//!
+//! Screens: Home, Cloud Gaming, My Xbox, Library, Settings, plus game details and
+//! search overlays. Every interactive element registers with `focus_nav`, so the
+//! D-pad/left stick move focus, A activates, B goes back, LB/RB switch tabs, Y opens
+//! search and X runs the screen's context action.
+//!
+//! The dashboard owns no data: it renders snapshots ([`DashCtx`]) and returns
+//! [`DashAction`]s for the app shell to carry out.
+
+pub mod guide;
+pub mod screens;
+pub mod search;
+pub mod style;
+pub mod tiles;
+
+use egui::{Align2, Color32, Id, Rect, Ui, pos2, vec2};
+use nexus_proto::models::LibraryCard;
+
+use crate::consoles::ConsoleSnapshot;
+use crate::state::{AppSettings, LibrarySnapshot, StreamSnapshot};
+use crate::ui::kit;
+use crate::ui::widgets::{ArtworkSource, remote_image_opacity};
+use crate::user_data::UserData;
+use nexus_platform::status::{PlatformCommand, StatusSnapshot};
+use style::{TEXT, TEXT_DIM};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tab {
+    Home,
+    Cloud,
+    MyXbox,
+    Library,
+    Settings,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 5] = [
+        Tab::Home,
+        Tab::Cloud,
+        Tab::MyXbox,
+        Tab::Library,
+        Tab::Settings,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Home => "Home",
+            Tab::Cloud => "Cloud Gaming",
+            Tab::MyXbox => "My Xbox",
+            Tab::Library => "Library",
+            Tab::Settings => "Settings",
+        }
+    }
+    fn index(self) -> usize {
+        Tab::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+}
+
+/// Everything the dashboard reads in one frame.
+pub struct DashCtx<'a> {
+    pub library: &'a LibrarySnapshot,
+    pub user: &'a UserData,
+    pub consoles: &'a ConsoleSnapshot,
+    pub platform: Option<&'a StatusSnapshot>,
+    pub settings: &'a AppSettings,
+    pub stream: &'a StreamSnapshot,
+    pub artwork: &'a dyn ArtworkSource,
+    pub rgb_backend: &'a str,
+    pub app_version: &'a str,
+    pub log_path: Option<&'a std::path::Path>,
+    /// A stream is running in the background (guide "Home").
+    pub stream_minimised: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DashAction {
+    Play(LibraryCard),
+    ToggleFavorite(String),
+    ConnectConsole { server_id: String, name: String },
+    WakeAndConnect(String),
+    RefreshConsoles,
+    RefreshLibrary,
+    ApplySettings(AppSettings),
+    OpenAdvancedSettings,
+    Platform(PlatformCommand),
+    SignOut,
+    ExportDiagnostics,
+    ResumeStream,
+    Exit,
+}
+
+/// Controller/keyboard commands the shell forwards to the dashboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DashNav {
+    PrevTab,
+    NextTab,
+    Search,
+    Context,
+    Back,
+    View,
+}
+
+#[derive(Default)]
+struct Background {
+    current: Vec<String>,
+    previous: Vec<String>,
+    since: f64,
+}
+
+pub struct Dashboard {
+    tab: Tab,
+    details: Option<String>,
+    search: Option<search::Search>,
+    /// Title id of the focused tile: drives the background and accent.
+    selected: Option<String>,
+    bg: Background,
+    /// The last focused widget per tab, restored when coming back.
+    focus_memory: std::collections::HashMap<Tab, Id>,
+    pending_focus: bool,
+    /// Category filter on the Cloud Gaming screen.
+    pub category: Option<String>,
+    /// Library sort/filter.
+    pub library_filter: screens::LibraryFilterKind,
+    /// A console the user asked to wake and then connect to.
+    pub pending_connect: Option<String>,
+    pub toast: Option<(String, f64)>,
+}
+
+impl Default for Dashboard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Dashboard {
+    pub fn new() -> Self {
+        Self {
+            tab: Tab::Home,
+            details: None,
+            search: None,
+            selected: None,
+            bg: Background::default(),
+            focus_memory: Default::default(),
+            pending_focus: true,
+            category: None,
+            library_filter: screens::LibraryFilterKind::All,
+            pending_connect: None,
+            toast: None,
+        }
+    }
+
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    pub fn set_tab(&mut self, ctx: &egui::Context, tab: Tab) {
+        if let Some(id) = ctx.memory(|m| m.focused()) {
+            self.focus_memory.insert(self.tab, id);
+        }
+        self.tab = tab;
+        self.details = None;
+        self.pending_focus = true;
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+    }
+
+    pub fn show_toast(&mut self, text: impl Into<String>, now: f64) {
+        self.toast = Some((text.into(), now));
+    }
+
+    /// The selected game (for "match game" RGB), as artwork URLs.
+    pub fn selected_art(&self, library: &LibrarySnapshot) -> Option<Vec<String>> {
+        let id = self.details.as_ref().or(self.selected.as_ref())?;
+        library
+            .item_by_id(id)
+            .map(|c| kit::box_art_urls(c).to_vec())
+    }
+
+    pub fn on_nav(&mut self, ctx: &egui::Context, nav: DashNav) {
+        if self.search.is_some() {
+            if nav == DashNav::Back {
+                self.search = None;
+                self.pending_focus = true;
+            }
+            return;
+        }
+        match nav {
+            DashNav::PrevTab => {
+                let i = (self.tab.index() + Tab::ALL.len() - 1) % Tab::ALL.len();
+                self.set_tab(ctx, Tab::ALL[i]);
+            }
+            DashNav::NextTab => {
+                let i = (self.tab.index() + 1) % Tab::ALL.len();
+                self.set_tab(ctx, Tab::ALL[i]);
+            }
+            DashNav::Search => {
+                let mut s = search::Search::default();
+                s.reset();
+                self.search = Some(s);
+            }
+            DashNav::Back => {
+                if self.details.take().is_some() {
+                    self.pending_focus = true;
+                } else if self.tab != Tab::Home {
+                    self.set_tab(ctx, Tab::Home);
+                }
+            }
+            DashNav::View => self.set_tab(ctx, Tab::MyXbox),
+            DashNav::Context => {}
+        }
+    }
+
+    pub fn open_details(&mut self, title_id: &str) {
+        self.details = Some(title_id.to_owned());
+        self.selected = Some(title_id.to_owned());
+        self.pending_focus = true;
+    }
+
+    /// One frame of the dashboard in `ui`.
+    pub fn show(&mut self, ui: &mut Ui, cx: &DashCtx<'_>) -> Vec<DashAction> {
+        let mut actions = Vec::new();
+        let area = ui.max_rect();
+        let now = ui.ctx().input(|i| i.time);
+        self.paint_background(ui, area, cx, now);
+
+        let bar = Rect::from_min_size(area.min, vec2(area.width(), 84.0));
+        self.top_bar(ui, bar, cx);
+
+        let content = Rect::from_min_max(pos2(area.left(), bar.bottom()), area.max);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(content)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(content);
+
+        if let Some(title_id) = self.details.clone() {
+            match cx.library.item_by_id(&title_id) {
+                Some(card) => {
+                    let card = card.clone();
+                    screens::details(&mut child, self, cx, &card, &mut actions);
+                }
+                None => self.details = None,
+            }
+        } else {
+            match self.tab {
+                Tab::Home => screens::home(&mut child, self, cx, &mut actions),
+                Tab::Cloud => screens::cloud(&mut child, self, cx, &mut actions),
+                Tab::MyXbox => screens::my_xbox(&mut child, self, cx, &mut actions),
+                Tab::Library => screens::library(&mut child, self, cx, &mut actions),
+                Tab::Settings => screens::settings(&mut child, self, cx, &mut actions),
+            }
+        }
+
+        // Restore or establish focus after a screen change.
+        if self.pending_focus {
+            let remembered = if self.details.is_none() {
+                self.focus_memory.get(&self.tab).copied()
+            } else {
+                None
+            };
+            let ctx = ui.ctx().clone();
+            let target = remembered.filter(|id| ctx.read_response(*id).is_some());
+            match target {
+                Some(id) => {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                    self.pending_focus = false;
+                }
+                None => {
+                    if ctx.memory(|m| m.focused()).is_some() {
+                        self.pending_focus = false;
+                    } else {
+                        // Focus the first target of the page on the next layout.
+                        crate::ui::focus_nav::move_focus(
+                            &ctx,
+                            crate::ui::focus_nav::Direction::Down,
+                        );
+                        if ctx.memory(|m| m.focused()).is_some() {
+                            self.pending_focus = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(search) = &mut self.search {
+            let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            let user = cx.user;
+            let fav = |id: &str| user.is_favorite(id);
+            match search.show(&mut overlay, &cx.library.all_items, cx.artwork, &fav) {
+                search::SearchOut::None => {}
+                search::SearchOut::Close => {
+                    self.search = None;
+                    self.pending_focus = true;
+                }
+                search::SearchOut::Open(id) => {
+                    self.search = None;
+                    self.open_details(&id);
+                }
+            }
+        }
+
+        if let Some((text, since)) = &self.toast {
+            if now - since > 4.0 {
+                self.toast = None;
+            } else {
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(text.clone(), style::font(16.0), TEXT);
+                let r = Rect::from_center_size(
+                    pos2(area.center().x, area.bottom() - 70.0),
+                    galley.size() + vec2(40.0, 24.0),
+                );
+                ui.painter().rect_filled(
+                    r,
+                    egui::CornerRadius::same(style::RADIUS),
+                    style::TILE_HIGH,
+                );
+                ui.painter()
+                    .galley(r.center() - galley.size() / 2.0, galley, TEXT);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(500));
+            }
+        }
+        actions
+    }
+
+    pub(crate) fn note_selected(&mut self, card: &LibraryCard) {
+        if self.selected.as_deref() != Some(card.title_id.as_str()) {
+            self.selected = Some(card.title_id.clone());
+        }
+    }
+
+    fn paint_background(&mut self, ui: &mut Ui, area: Rect, cx: &DashCtx<'_>, now: f64) {
+        ui.painter().rect_filled(area, 0.0, style::BG);
+        let id = self.details.as_ref().or(self.selected.as_ref());
+        let card = id.and_then(|id| cx.library.item_by_id(id));
+        let urls: Vec<String> = card.map(|c| kit::hero_urls(c).to_vec()).unwrap_or_default();
+        if urls != self.bg.current {
+            self.bg.previous = std::mem::replace(&mut self.bg.current, urls);
+            self.bg.since = now;
+        }
+        let t = ((now - self.bg.since) / 0.45).clamp(0.0, 1.0) as f32;
+        if t < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let tint = style::tint_from(card.and_then(|c| cx.artwork.color(&kit::box_art_urls(c))));
+        // Accent glow behind everything.
+        crate::ui::widgets::radial_glow(
+            ui,
+            pos2(
+                area.right() - area.width() * 0.25,
+                area.top() + area.height() * 0.3,
+            ),
+            vec2(area.width() * 0.6, area.height() * 0.7),
+            tint.gamma_multiply(0.55),
+            1.0,
+        );
+        if !self.bg.previous.is_empty() && t < 1.0 {
+            remote_image_opacity(
+                ui,
+                cx.artwork,
+                &self.bg.previous,
+                crate::artwork::ArtworkKind::Hero,
+                area,
+                0.0,
+                0.55 * (1.0 - t),
+            );
+        }
+        if !self.bg.current.is_empty() {
+            remote_image_opacity(
+                ui,
+                cx.artwork,
+                &self.bg.current,
+                crate::artwork::ArtworkKind::Hero,
+                area,
+                0.0,
+                0.55 * t,
+            );
+        }
+        // Scrims: darker on the left and bottom where text sits.
+        crate::ui::widgets::horizontal_gradient(
+            ui,
+            area,
+            &[
+                (0.0, Color32::from_black_alpha(235)),
+                (0.45, Color32::from_black_alpha(150)),
+                (1.0, Color32::from_black_alpha(40)),
+            ],
+        );
+        style::vgradient(
+            ui,
+            Rect::from_min_max(pos2(area.left(), area.center().y), area.max),
+            Color32::TRANSPARENT,
+            Color32::from_black_alpha(230),
+        );
+    }
+
+    fn top_bar(&mut self, ui: &mut Ui, bar: Rect, cx: &DashCtx<'_>) {
+        let left = bar.left() + style::PAD;
+        let cy = bar.top() + 42.0;
+        // Profile.
+        let gamertag = cx
+            .consoles
+            .profile
+            .as_ref()
+            .map(|p| p.gamertag.clone())
+            .unwrap_or_default();
+        let avatar_c = pos2(left + 20.0, cy);
+        style::avatar_placeholder(ui, avatar_c, 20.0, &gamertag);
+        if let Some(p) = &cx.consoles.profile
+            && !p.gamerpic_url.is_empty()
+        {
+            let r = Rect::from_center_size(avatar_c, egui::Vec2::splat(40.0));
+            crate::ui::widgets::remote_image(
+                ui,
+                cx.artwork,
+                &[p.gamerpic_url.clone()],
+                crate::artwork::ArtworkKind::Tile,
+                r,
+                20.0,
+            );
+        }
+        let name_rect = crate::ui::widgets::paint_elided(
+            ui,
+            pos2(left + 50.0, cy - 10.0),
+            if gamertag.is_empty() {
+                "NexusOS"
+            } else {
+                &gamertag
+            },
+            style::semibold(17.0),
+            TEXT,
+            180.0,
+        );
+
+        // Tabs.
+        let mut x = left + 50.0 + name_rect.width().max(80.0) + 40.0;
+        style::glyph(ui, pos2(x + 14.0, cy), "LB", 22.0);
+        x += 44.0;
+        for tab in Tab::ALL {
+            let selected = tab == self.tab;
+            let galley = ui.painter().layout_no_wrap(
+                tab.label().to_owned(),
+                if selected {
+                    style::semibold(17.0)
+                } else {
+                    style::font(17.0)
+                },
+                if selected { TEXT } else { TEXT_DIM },
+            );
+            let r = Rect::from_min_size(pos2(x, cy - 18.0), vec2(galley.size().x + 28.0, 36.0));
+            let response = ui.interact(
+                r,
+                style::id(&format!("tab-{}", tab.label())),
+                egui::Sense::click(),
+            );
+            let label = tab.label();
+            response
+                .widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
+            crate::ui::focus_nav::register(ui, &response);
+            style::focus_outline(ui, &response, r, 18);
+            if response.clicked() {
+                self.set_tab(ui.ctx(), tab);
+            }
+            if selected {
+                ui.painter().rect_filled(
+                    r,
+                    egui::CornerRadius::same(18),
+                    Color32::from_white_alpha(28),
+                );
+                ui.painter().rect_filled(
+                    Rect::from_center_size(pos2(r.center().x, r.bottom() + 5.0), vec2(26.0, 3.0)),
+                    1.5,
+                    style::GREEN_BRIGHT,
+                );
+            } else if response.hovered() {
+                ui.painter().rect_filled(
+                    r,
+                    egui::CornerRadius::same(18),
+                    Color32::from_white_alpha(12),
+                );
+            }
+            let text_color = if selected { TEXT } else { TEXT_DIM };
+            ui.painter().galley(
+                pos2(r.left() + 14.0, cy - galley.size().y / 2.0),
+                galley,
+                text_color,
+            );
+            x = r.right() + 4.0;
+        }
+        style::glyph(ui, pos2(x + 20.0, cy), "RB", 22.0);
+
+        // Status: Wi-Fi, battery, clock.
+        let mut right = bar.right() - style::PAD;
+        let clock = clock_text();
+        let galley = ui
+            .painter()
+            .layout_no_wrap(clock, style::semibold(17.0), TEXT);
+        right -= galley.size().x;
+        ui.painter()
+            .galley(pos2(right, cy - galley.size().y / 2.0), galley, TEXT);
+        right -= 24.0;
+        if let Some(p) = cx.platform {
+            if let Some(b) = &p.battery {
+                let text = format!("{}%", b.percent);
+                let g = ui.painter().layout_no_wrap(text, style::font(15.0), TEXT);
+                right -= g.size().x;
+                ui.painter()
+                    .galley(pos2(right, cy - g.size().y / 2.0), g, TEXT);
+                right -= 34.0;
+                style::battery_icon(
+                    ui,
+                    Rect::from_min_size(pos2(right, cy - 7.0), vec2(28.0, 14.0)),
+                    b.percent,
+                    b.charging(),
+                );
+                right -= 20.0;
+            }
+            if let Some(n) = &p.network {
+                right -= 22.0;
+                style::wifi_icon(
+                    ui,
+                    Rect::from_min_size(pos2(right, cy - 8.0), vec2(22.0, 16.0)),
+                    n.bars(),
+                    n.connected,
+                );
+            }
+        }
+        if cx.stream_minimised {
+            let text = format!("● Streaming {}", cx.stream.title_name);
+            ui.painter().text(
+                pos2(bar.right() - style::PAD, bar.bottom() - 6.0),
+                Align2::RIGHT_CENTER,
+                text,
+                style::font(13.0),
+                style::GREEN_BRIGHT,
+            );
+        }
+    }
+}
+
+/// Local wall-clock time.
+pub fn clock_text() -> String {
+    chrono::Local::now().format("%H:%M").to_string()
+}

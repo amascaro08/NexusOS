@@ -23,17 +23,17 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use tokio::runtime::Handle;
-use nexus_xbox::auth::{MicrosoftAuthService, StreamTokens};
-use nexus_xbox::catalog::GamePassCatalogClient;
-use nexus_xbox::client::XCloudApiClient;
-use nexus_xbox::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
-use nexus_xbox::transport::{HttpTransport, ReqwestTransport};
 use nexus_proto::preferences::{
     StreamPreferences, StreamResolutionMode, stream_resolution_from_string,
 };
 use nexus_webrtc::Transport;
 use nexus_webrtc::native::WebRtcTransport;
+use nexus_xbox::auth::{MicrosoftAuthService, StreamTokens};
+use nexus_xbox::catalog::GamePassCatalogClient;
+use nexus_xbox::client::XCloudApiClient;
+use nexus_xbox::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
+use nexus_xbox::transport::{HttpTransport, ReqwestTransport};
+use tokio::runtime::Handle;
 
 use crate::session::SessionEvent;
 use crate::state::{AppSettings, LibraryCommand, LibraryHandle, SessionCommand, SessionHandle};
@@ -50,10 +50,31 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Everything `AppController` constructed and owned, shared with the controllers.
 /// The HTTP transport and the token store are reachable through `auth`
 /// (`transport()`, `token_store()`).
+/// The Xbox Live web token (never logged).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct WebToken {
+    pub uhs: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for WebToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebToken")
+            .field("present", &!self.token.is_empty())
+            .finish()
+    }
+}
+
 #[derive(Clone)]
 pub struct Services {
     pub auth: Arc<MicrosoftAuthService>,
     pub api: Arc<XCloudApiClient>,
+    /// NexusOS: the xHome (Remote Play) client, on the `xhome` offering's host/token.
+    pub home_api: Arc<XCloudApiClient>,
+    /// NexusOS: Xbox Live web APIs (profile, console list, power commands).
+    pub xbl: Arc<nexus_xbox::xbl::XboxLiveClient>,
+    /// NexusOS: the `http://xboxlive.com` XSTS token and its user hash.
+    pub web_token: Arc<parking_lot::RwLock<WebToken>>,
     pub catalog: Arc<GamePassCatalogClient>,
     /// `m_bridge` as the stream controller consumes it.
     pub transport: Arc<dyn Transport>,
@@ -101,11 +122,16 @@ impl Services {
     ) -> Self {
         let auth = Arc::new(MicrosoftAuthService::new(Arc::clone(&http), store));
         let api = Arc::new(XCloudApiClient::new(Arc::clone(&http)));
+        let home_api = Arc::new(XCloudApiClient::new(Arc::clone(&http)));
+        let xbl = Arc::new(nexus_xbox::xbl::XboxLiveClient::new(Arc::clone(&http)));
         let catalog = Arc::new(GamePassCatalogClient::new(http));
         let streaming_available = transport.is_available();
         Self {
             auth,
             api,
+            home_api,
+            xbl,
+            web_token: Arc::default(),
             catalog,
             transport,
             webrtc: None,
@@ -120,6 +146,12 @@ impl Services {
     pub fn update_api_credentials(&self, tokens: &StreamTokens) {
         let (host, token) = api_credentials(tokens);
         self.api.update_credentials(&host, &token);
+        self.home_api
+            .update_credentials(&tokens.xhome_host, &tokens.xhome_token);
+        *self.web_token.write() = WebToken {
+            uhs: tokens.web_token_uhs.clone(),
+            token: tokens.web_token.clone(),
+        };
         tracing::info!(
             target: LOG,
             "API credentials updated host={host} tokenPresent={}",
@@ -135,6 +167,14 @@ impl Services {
         self.api.set_preferences(&preferences);
         self.api
             .update_credentials(&self.api.base_host(), &self.api.gs_token());
+        self.home_api.set_preferences(&preferences);
+        self.home_api
+            .update_credentials(&self.home_api.base_host(), &self.home_api.gs_token());
+    }
+
+    /// NexusOS: whether Remote Play credentials (an xHome token) are present.
+    pub fn home_available(&self) -> bool {
+        !self.home_api.gs_token().is_empty()
     }
 
     /// `AppController::bootstrap`: starts the session restore. Safe to call on the UI
@@ -235,8 +275,8 @@ pub fn stream_preferences(settings: &AppSettings) -> StreamPreferences {
 mod tests {
     use super::*;
     use crate::state::{Handle as UiHandle, LibrarySnapshot, SessionSnapshot};
-    use nexus_xbox::transport::FakeTransport;
     use nexus_webrtc::null::NullTransport;
+    use nexus_xbox::transport::FakeTransport;
 
     fn tokens() -> StreamTokens {
         StreamTokens {
@@ -397,11 +437,11 @@ mod tests {
 
     #[test]
     fn default_settings_match_the_qt_defaults() {
-        // core/Settings.cpp: stream/resolutionProfile "p1440", input/triggerSensitivity 0.5.
+        // NexusOS: 1080p for the ROG Ally's 1080p panel (the "Balanced" profile).
         let settings = AppSettings::default();
         assert_eq!(
             stream_preferences(&settings).resolution,
-            StreamResolutionMode::P1440
+            StreamResolutionMode::P1080
         );
         assert_eq!(settings.trigger_sensitivity, 0.5);
         assert_eq!(settings.preferred_frame_rate, 60);
