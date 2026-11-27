@@ -1723,4 +1723,80 @@ mod tests {
         assert_eq!(panic_message(&"boom"), "boom");
         assert_eq!(panic_message(&String::from("bang")), "bang");
     }
+
+    /// Renders the NexusOS dashboard screens to `target/screens/*.png` for visual review.
+    /// `cargo test -p nexus-app render_dashboard_screens -- --ignored`
+    #[test]
+    #[ignore = "writes screenshots; needs a wgpu adapter"]
+    fn render_dashboard_screens() {
+        use crate::consoles::{ConsoleEntry, ConsoleSnapshot};
+        use crate::ui::nexus::Tab;
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens");
+        std::fs::create_dir_all(&out).unwrap();
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        *fixture.library.write() = smoke_library();
+        {
+            let user = app.user_data();
+            let mut u = user.write();
+            u.toggle_favorite("T2");
+            u.record_launch("T1", 1_700_000_000);
+            u.record_console("F400", "Living Room", 1_700_000_000);
+        }
+        let (consoles, snap, _rx) = crate::state::Handle::new(ConsoleSnapshot::default());
+        *snap.write() = ConsoleSnapshot {
+            consoles: vec![
+                ConsoleEntry {
+                    server_id: "F400".into(),
+                    name: "Living Room".into(),
+                    console_type: "XboxSeriesX".into(),
+                    power_state: "On".into(),
+                    remote_play: true,
+                    ..ConsoleEntry::default()
+                },
+                ConsoleEntry {
+                    server_id: "F401".into(),
+                    name: "Bedroom".into(),
+                    console_type: "XboxOneX".into(),
+                    power_state: "ConnectedStandby".into(),
+                    remote_play: true,
+                    can_wake: true,
+                    wireless_warning: true,
+                    ..ConsoleEntry::default()
+                },
+            ],
+            profile: Some(nexus_xbox::xbl::XboxProfile {
+                gamertag: "NexusPlayer".into(),
+                ..Default::default()
+            }),
+            loaded_once: true,
+            ..ConsoleSnapshot::default()
+        };
+        app.nexus.consoles = consoles;
+        let shots: [(&str, Option<Tab>, bool); 6] = [
+            ("home", Some(Tab::Home), false),
+            ("cloud", Some(Tab::Cloud), false),
+            ("myxbox", Some(Tab::MyXbox), false),
+            ("library", Some(Tab::Library), false),
+            ("settings", Some(Tab::Settings), false),
+            ("guide", Some(Tab::Home), true),
+        ];
+        for (name, tab, guide) in shots {
+            let ctx = egui::Context::default();
+            if let Some(tab) = tab {
+                app.nexus.dashboard.set_tab(&ctx, tab);
+            }
+            app.nexus.guide_open = guide;
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .wgpu()
+                .build_ui(|ui| app.show_in(ui));
+            h.run_steps(6);
+            match h.render() {
+                Ok(image) => image.save(out.join(format!("{name}.png"))).unwrap(),
+                Err(e) => panic!("render failed: {e}"),
+            }
+        }
+    }
 }

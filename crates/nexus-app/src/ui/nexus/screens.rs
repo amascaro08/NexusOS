@@ -824,18 +824,6 @@ pub fn settings(
         ui.set_max_width(900.0);
         ui.add_space(8.0);
 
-        section(ui, "Account");
-        let who = cx
-            .consoles
-            .profile
-            .as_ref()
-            .map(|p| format!("Signed in as {}", p.gamertag))
-            .unwrap_or_else(|| "Signed in with your Microsoft account".into());
-        info(ui, &who);
-        if row_button(ui, "Sign out", Icon::SignOut).clicked() {
-            actions.push(DashAction::SignOut);
-        }
-
         section(ui, "Streaming");
         info(
             ui,
@@ -871,8 +859,8 @@ pub fn settings(
         let intercept = s.guide_button != "console";
         if option_row(
             ui,
-            "Xbox button opens the NexusOS guide",
-            "Use \"Press Xbox button on console\" in the guide to reach the console's own guide.",
+            "Guide button opens the NexusOS guide",
+            "Command Center / Xbox button. Use \"Press Xbox button on console\" in the guide for the console's own guide.",
             intercept,
         )
         .clicked()
@@ -882,7 +870,7 @@ pub fn settings(
         }
         if option_row(
             ui,
-            "Xbox button goes to the console",
+            "Guide button goes to the console",
             "Open the NexusOS guide with View + Menu instead.",
             !intercept,
         )
@@ -900,6 +888,25 @@ pub fn settings(
             }
             changed = true;
         }
+        for (label, value) in [
+            ("M1 paddle (left, rear)", &mut s.paddle_left),
+            ("M2 paddle (right, rear)", &mut s.paddle_right),
+        ] {
+            let current = nexus_input::system_buttons::PaddleAction::label_for(value);
+            if cycle_row(ui, label, current).clicked() {
+                let choices = &nexus_input::system_buttons::PADDLE_CHOICES;
+                let i = choices
+                    .iter()
+                    .position(|(id, _)| *id == value.as_str())
+                    .unwrap_or(0);
+                *value = choices[(i + 1) % choices.len()].0.to_owned();
+                changed = true;
+            }
+        }
+        info(
+            ui,
+            "ROG Ally: Command Center opens the guide, Armoury Crate opens quick settings. Paddles need InputPlumber or Handheld Daemon in Xbox Elite mode.",
+        );
         info(
             ui,
             "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
@@ -993,6 +1000,18 @@ pub fn settings(
         if toggle_row(ui, "Start in fullscreen", s.fullscreen).clicked() {
             s.fullscreen = !s.fullscreen;
             changed = true;
+        }
+
+        section(ui, "Account");
+        let who = cx
+            .consoles
+            .profile
+            .as_ref()
+            .map(|p| format!("Signed in as {}", p.gamertag))
+            .unwrap_or_else(|| "Signed in with your Microsoft account".into());
+        info(ui, &who);
+        if row_button(ui, "Sign out", Icon::SignOut).clicked() {
+            actions.push(DashAction::SignOut);
         }
 
         section(ui, "About & diagnostics");
@@ -1102,6 +1121,25 @@ fn toggle_row(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
     };
     ui.painter()
         .circle_filled(pos2(knob_x, sw.center().y), 9.0, TEXT);
+    response
+}
+
+fn cycle_row(ui: &mut Ui, label: &str, value: &str) -> egui::Response {
+    let (rect, response, _) = row_frame(ui, label, 50.0);
+    ui.painter().text(
+        pos2(rect.left() + 18.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        TEXT,
+    );
+    ui.painter().text(
+        pos2(rect.right() - 18.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        format!("{value}  ›"),
+        style::font(15.0),
+        style::GREEN_BRIGHT,
+    );
     response
 }
 
