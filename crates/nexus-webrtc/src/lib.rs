@@ -1,0 +1,20 @@
+// NexusOS — nexus-webrtc
+// Derived from OpenXCloud (https://github.com/shyim/openxcloud, commit 3e42bbc5ac8d76f4febc3a2cd3662d4b533872fe),
+// Copyright (C) OpenXCloud contributors; modifications Copyright (C) NexusOS contributors.
+// Licensed under GPL-3.0-only. See THIRD_PARTY_NOTICES.md.
+
+//! WebRTC transport abstraction and the portable webrtc-rs implementation.
+//! Ports `qt/src/streaming/WebRtcBridge.h` (as the [`Transport`] trait) and
+//! `LibPeerWebRtcBridge.{h,cpp}` (as [`native::WebRtcTransport`]).
+
+pub mod error;
+pub mod fake;
+mod feedback;
+pub mod native;
+mod sink;
+pub use sink::ConfigurableMediaSink;
+pub mod null;
+pub mod transport;
+
+pub use error::{Error, Result};
+pub use transport::{MediaSink, RtcpSender, Transport, TransportEvent, now_ms};

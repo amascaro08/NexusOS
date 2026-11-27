@@ -1,0 +1,107 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/nexus-xbox",
+    "crates/nexus-app",
+    "crates/nexus-gpu",
+    "crates/nexus-input",
+    "crates/nexus-media",
+    "crates/nexus-proto",
+    "crates/nexus-stream",
+    "crates/nexus-webrtc",
+    "crates/nexus-platform",
+]
+default-members = ["crates/nexus-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+rust-version = "1.99"
+repository = "https://github.com/amascaro08/NexusOS"
+
+[workspace.dependencies]
+# internal
+nexus-proto = { path = "crates/nexus-proto" }
+nexus-xbox = { path = "crates/nexus-xbox" }
+webrtc = "0.21.1"
+rtc = { version = "0.21", default-features = false }
+nexus-webrtc = { path = "crates/nexus-webrtc" }
+nexus-media = { path = "crates/nexus-media" }
+nexus-stream = { path = "crates/nexus-stream" }
+nexus-gpu = { path = "crates/nexus-gpu" }
+nexus-input = { path = "crates/nexus-input" }
+nexus-platform = { path = "crates/nexus-platform" }
+
+# core
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+bytes = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+base64 = "0.23"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+parking_lot = "0.13"
+crossbeam-channel = "0.5"
+triple_buffer = "9"
+rtrb = "0.4"
+
+# async / net
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip"] }
+async-trait = "0.1"
+
+# storage
+keyring = "4"
+directories = "6"
+
+# ui / gpu  (egui 0.37 pins wgpu 30 and winit 0.30)
+egui = "0.37"
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "x11", "wayland", "accesskit", "links"] }
+egui-wgpu = "0.37"
+egui_kittest = "0.37"
+wgpu = "30"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+open = "5"
+
+# media
+h264-reader = "0.9"
+# Decoder (avcodec) and swscale; ffmpeg-next's codec module also needs `format`. The
+# unused filter, device and resampling libraries stay out of the Windows and macOS bundles.
+ffmpeg-next = { version = "9", default-features = false, features = ["codec", "format", "software-scaling"] }
+opus = "0.4"
+cpal = "0.18"
+
+# macOS frameworks
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-video = "0.3"
+objc2-core-media = "0.3"
+objc2-video-toolbox = "0.3"
+objc2-metal = "0.3"
+objc2-metal-fx = "0.3"
+objc2-game-controller = "0.3"
+objc2-core-haptics = { version = "0.3", default-features = false, features = ["std", "CHHapticEngine", "CHHapticEvent", "CHHapticParameter", "CHHapticPattern", "CHHapticPatternPlayer"] }
+# windows (same major as wgpu-hal's DX12 backend, so its D3D12 types are ours)
+windows = "0.62"
+winresource = "0.1"
+
+# input
+gilrs = "0.11"
+
+# Desktop launch arguments
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+debug = 1
+lto = "thin"
+codegen-units = 4
+
+[profile.dev.package."*"]
+opt-level = 2

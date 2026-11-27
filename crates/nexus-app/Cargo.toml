@@ -1,0 +1,86 @@
+[package]
+name = "nexus-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+rust-version.workspace = true
+description = "NexusOS: Xbox Cloud Gaming desktop client (egui/eframe)"
+
+[lib]
+name = "nexus_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nexusos"
+path = "src/main.rs"
+
+[features]
+default = ["ffmpeg", "vsr"]
+# Portable FFmpeg H.264 backend (non-macOS default, or NEXUSOS_SOFTWARE_VIDEO=ffmpeg on macOS).
+ffmpeg = ["nexus-media/ffmpeg"]
+# MetalFX spatial upscaling as a selectable alternative to FSR 1.0 (macOS; the setting
+# falls back to FSR without it). Passthrough to nexus-gpu.
+metalfx = ["nexus-gpu/metalfx"]
+# NVIDIA RTX / Intel Video Super Resolution through the D3D11 video processor (Windows on
+# DX12; the setting falls back to FSR without it). On by default: it compiles to stubs off
+# Windows and needs no SDK or redistributable. Passthrough to nexus-gpu.
+vsr = ["nexus-gpu/vsr"]
+
+[dependencies]
+nexus-proto = { workspace = true }
+nexus-xbox = { workspace = true }
+nexus-webrtc = { workspace = true }
+nexus-stream = { workspace = true }
+nexus-media = { workspace = true }
+nexus-gpu = { workspace = true }
+nexus-input = { workspace = true }
+eframe = { workspace = true }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+wgpu = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+open = { workspace = true }
+parking_lot = { workspace = true }
+crossbeam-channel = { workspace = true }
+directories = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+image = { workspace = true }
+reqwest = { workspace = true }
+clap = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# AttachConsole for release builds, which use the GUI subsystem (main.rs).
+windows = { workspace = true, features = ["Win32_System_Console"] }
+
+[target.'cfg(windows)'.build-dependencies]
+# Icon, version info and manifest in nexusos.exe (build.rs).
+winresource = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# System language for the default locale (CFLocaleCopyCurrent).
+objc2-core-foundation = { workspace = true, features = ["CFLocale", "CFString"] }
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["wgpu"] }
+# `tokio::time::pause()` / `start_paused` need the test-util feature; it is only
+# enabled for this crate's own test builds (session.rs tests).
+tokio = { workspace = true, features = ["test-util"] }
+
+# `cargo bundle --release -p nexus-app` (https://github.com/burtonageo/cargo-bundle)
+[package.metadata.bundle]
+name = "NexusOS"
+identifier = "io.github.amascaro08.NexusOS"
+icon = ["assets/icons/nexusos-[0-9]*.png"]
+category = "public.app-category.games"
+short_description = "Xbox Cloud Gaming client"
+long_description = "NexusOS streams your Game Pass library with a native WebRTC transport, hardware video decode and GPU upscaling."
+
+[package.metadata.bundle.osx]
+minimum_system_version = "13.0"

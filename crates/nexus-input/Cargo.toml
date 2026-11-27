@@ -1,0 +1,28 @@
+[package]
+name = "nexus-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+rust-version.workspace = true
+description = "Controller (GameController on macOS, gilrs elsewhere) and keyboard virtual-controller sampling into the xCloud InputQueue"
+
+[dependencies]
+nexus-proto = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+
+# Controllers everywhere but macOS, which reads them through GameController.
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+gilrs = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Claims the controller Home button from the system while streaming
+# (GCControllerElement.preferredSystemGestureState).
+objc2 = { workspace = true }
+objc2-game-controller = { workspace = true }
+# Controller rumble (GCDeviceHaptics hands out CoreHaptics engines).
+objc2-core-haptics = { workspace = true }
+objc2-foundation = { workspace = true }

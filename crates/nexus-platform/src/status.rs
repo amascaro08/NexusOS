@@ -1,0 +1,153 @@
+//! A background monitor that keeps a [`StatusSnapshot`] of the device fresh for the
+//! dashboard's status bar and the guide, and applies system control requests off the
+//! UI thread (subprocesses and D-Bus calls can block).
+
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::time::Duration;
+
+use parking_lot::RwLock;
+use serde::Serialize;
+
+use crate::SysRoot;
+use crate::audio::{self, MixerBackend, Volume};
+use crate::detect::{self, SystemInfo};
+use crate::display::{self, Backlight};
+use crate::network::{self, NetworkStatus};
+use crate::perf::{self, PowerProfiles, ProfileGuard};
+use crate::power::{self, BatteryStatus};
+
+const LOG: &str = "Platform";
+const POLL: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StatusSnapshot {
+    pub system: SystemInfo,
+    pub battery: Option<BatteryStatus>,
+    pub network: Option<NetworkStatus>,
+    pub volume: Option<Volume>,
+    pub backlight: Option<Backlight>,
+    pub profiles: Option<PowerProfiles>,
+    pub mixer: MixerBackend,
+    /// The last control error, for a toast.
+    pub last_error: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlatformCommand {
+    Refresh,
+    SetVolume(f32),
+    SetMuted(bool),
+    SetBrightness(f32),
+    /// Switch power profile (remembering the original for [`PlatformCommand::RestoreProfile`]).
+    SetProfile(String),
+    RestoreProfile,
+}
+
+pub struct PlatformMonitor {
+    snapshot: Arc<RwLock<StatusSnapshot>>,
+    tx: Sender<PlatformCommand>,
+}
+
+impl PlatformMonitor {
+    /// Starts polling. `on_change` is called after each update (repaint request).
+    pub fn spawn(root: SysRoot, on_change: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let system = detect::detect(&root);
+        tracing::info!(target: LOG, ?system, "platform detected");
+        let mixer = audio::detect_backend();
+        let snapshot = Arc::new(RwLock::new(StatusSnapshot {
+            system,
+            battery: power::read_battery(&root),
+            network: network::read_network(&root),
+            volume: None,
+            backlight: display::read_backlight(&root),
+            profiles: None,
+            mixer,
+            last_error: String::new(),
+        }));
+        let (tx, rx) = mpsc::channel();
+        let shared = Arc::clone(&snapshot);
+        let _ = std::thread::Builder::new()
+            .name("nexus-platform".into())
+            .spawn(move || {
+                let mut guard = ProfileGuard::default();
+                let refresh = |shared: &RwLock<StatusSnapshot>| {
+                    let battery = power::read_battery(&root);
+                    let network = network::read_network(&root);
+                    let volume = audio::get_volume(mixer);
+                    let backlight = display::read_backlight(&root);
+                    let profiles = perf::read_profiles();
+                    let mut s = shared.write();
+                    s.battery = battery;
+                    s.network = network;
+                    s.volume = volume;
+                    s.backlight = backlight;
+                    s.profiles = profiles;
+                };
+                refresh(&shared);
+                on_change();
+                loop {
+                    let command = match rx.recv_timeout(POLL) {
+                        Ok(c) => Some(c),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    };
+                    let error = match command {
+                        None | Some(PlatformCommand::Refresh) => None,
+                        Some(PlatformCommand::SetVolume(v)) => {
+                            (!audio::set_volume(mixer, v)).then(|| "Volume control unavailable".to_owned())
+                        }
+                        Some(PlatformCommand::SetMuted(m)) => {
+                            (!audio::set_muted(mixer, m)).then(|| "Volume control unavailable".to_owned())
+                        }
+                        Some(PlatformCommand::SetBrightness(f)) => {
+                            display::set_brightness(&root, f).err().map(|e| e.to_string())
+                        }
+                        Some(PlatformCommand::SetProfile(p)) => guard.apply(&p).err(),
+                        Some(PlatformCommand::RestoreProfile) => {
+                            guard.restore();
+                            None
+                        }
+                    };
+                    refresh(&shared);
+                    if let Some(e) = &error {
+                        tracing::warn!(target: LOG, "platform control failed: {e}");
+                    }
+                    shared.write().last_error = error.unwrap_or_default();
+                    on_change();
+                }
+                guard.restore();
+            });
+        Self { snapshot, tx }
+    }
+
+    pub fn snapshot(&self) -> StatusSnapshot {
+        self.snapshot.read().clone()
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&StatusSnapshot) -> R) -> R {
+        f(&self.snapshot.read())
+    }
+
+    pub fn send(&self, command: PlatformCommand) {
+        let _ = self.tx.send(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::write;
+
+    #[test]
+    fn monitor_publishes_fixture_battery() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        write(r, "sys/class/power_supply/BAT0/type", "Battery");
+        write(r, "sys/class/power_supply/BAT0/capacity", "42");
+        write(r, "sys/class/power_supply/BAT0/status", "Discharging");
+        let m = PlatformMonitor::spawn(SysRoot::new(r), Arc::new(|| {}));
+        assert_eq!(m.snapshot().battery.unwrap().percent, 42);
+        m.send(PlatformCommand::Refresh);
+    }
+}

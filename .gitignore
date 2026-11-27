@@ -1,0 +1,8 @@
+/target
+/dist
+/fixtures
+/research
+*.AppImage
+*.flatpak
+/.flatpak-builder
+/build-dir
