@@ -1,0 +1,12 @@
+# OPTIONAL, PRIVILEGED: lets members of the "wheel" group (the Bazzite desktop user)
+# change the ROG Ally joystick-ring colour through the kernel LED class, which NexusOS
+# uses for its "match the game / screen" lighting when Handheld Daemon is not running.
+#
+# Install (requires root; /etc is writable on Bazzite):
+#   sudo install -m 0644 99-nexusos-ally-led.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=leds
+# Remove:
+#   sudo rm /etc/udev/rules.d/99-nexusos-ally-led.rules && sudo udevadm trigger --subsystem-match=leds
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*:rgb:joystick_rings", \
+  RUN+="/usr/bin/chgrp wheel /sys%p/multi_intensity /sys%p/brightness", \
+  RUN+="/usr/bin/chmod g+w /sys%p/multi_intensity /sys%p/brightness"

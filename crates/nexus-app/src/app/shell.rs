@@ -552,8 +552,27 @@ impl App {
                 self.nexus.dashboard.set_tab(&ctx, Tab::Settings);
                 self.pad_nav.suspend();
             }
+            GuideAction::SwitchToSteam => self.session_request("steam"),
+            GuideAction::SwitchToDesktop => self.session_request("desktop"),
             GuideAction::Exit => self.nexus.exit = true,
         }
+    }
+
+    /// Asks `nexusos-session` (the Gaming Mode wrapper) to start Steam or Desktop Mode,
+    /// then exits so it can act.
+    fn session_request(&mut self, what: &str) {
+        let dir = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| directories::UserDirs::new().map(|u| u.home_dir().join(".local/state")))
+            .map(|d| d.join("nexusos"));
+        if let Some(dir) = dir {
+            let _ = std::fs::create_dir_all(&dir);
+            if let Err(e) = std::fs::write(dir.join("session-request"), what) {
+                tracing::warn!(target: LOG, "cannot write the session request: {e}");
+            }
+        }
+        self.controllers.stream.send(StreamCommand::StopStreaming);
+        self.nexus.exit = true;
     }
 
     fn platform_send(&self, command: PlatformCommand) {

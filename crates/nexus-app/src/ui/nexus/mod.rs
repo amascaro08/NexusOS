@@ -418,7 +418,7 @@ impl Dashboard {
             crate::ui::widgets::remote_image(
                 ui,
                 cx.artwork,
-                &[p.gamerpic_url.clone()],
+                std::slice::from_ref(&p.gamerpic_url),
                 crate::artwork::ArtworkKind::Tile,
                 r,
                 20.0,

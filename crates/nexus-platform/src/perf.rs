@@ -112,10 +112,10 @@ impl ProfileGuard {
     }
 
     pub fn restore(&mut self) {
-        if let Some(previous) = self.previous.take() {
-            if let Err(error) = set_profile(&previous) {
-                tracing::warn!(target: "Platform", "cannot restore power profile: {error}");
-            }
+        if let Some(previous) = self.previous.take()
+            && let Err(error) = set_profile(&previous)
+        {
+            tracing::warn!(target: "Platform", "cannot restore power profile: {error}");
         }
     }
 

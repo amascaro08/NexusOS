@@ -20,7 +20,16 @@ pub enum GuideAction {
     SetPowerProfile(String),
     CycleStreamProfile,
     OpenSettings,
+    /// NexusOS session only: hand Gaming Mode over to Steam.
+    SwitchToSteam,
+    /// NexusOS session only: switch to Bazzite's Desktop Mode.
+    SwitchToDesktop,
     Exit,
+}
+
+/// Whether NexusOS runs as the Gaming Mode session (set by `nexusos-session`).
+pub fn in_nexus_session() -> bool {
+    std::env::var_os("NEXUSOS_SESSION").is_some()
 }
 
 #[derive(Debug, Default)]
@@ -293,13 +302,30 @@ impl Guide {
                         &mut action,
                     );
                 }
-                row(
-                    ui,
-                    Icon::SignOut,
-                    "Exit NexusOS",
-                    GuideAction::Exit,
-                    &mut action,
-                );
+                if in_nexus_session() {
+                    row(
+                        ui,
+                        Icon::Gamepad,
+                        "Switch to Steam",
+                        GuideAction::SwitchToSteam,
+                        &mut action,
+                    );
+                    row(
+                        ui,
+                        Icon::Monitor,
+                        "Switch to Desktop",
+                        GuideAction::SwitchToDesktop,
+                        &mut action,
+                    );
+                } else {
+                    row(
+                        ui,
+                        Icon::SignOut,
+                        "Exit NexusOS",
+                        GuideAction::Exit,
+                        &mut action,
+                    );
+                }
 
                 let frame = ui.ctx().cumulative_frame_nr();
                 if self.opened_frame.is_none() {

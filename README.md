@@ -1,1 +1,83 @@
+<div align="center">
+
 # NexusOS
+
+**An Xbox-style, controller-first gaming shell for Linux handhelds.**
+Xbox Cloud Gaming and Xbox Remote Play with a native streaming engine, built for the
+ASUS ROG Ally on Bazzite.
+
+</div>
+
+> NexusOS is an independent open-source project. It is **not** affiliated with or endorsed
+> by Microsoft, Xbox, ASUS, Valve or the Bazzite project. You need your own Microsoft
+> account and, for Cloud Gaming, a subscription that includes it.
+
+## What it does
+
+* **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large
+  artwork tiles, dynamic backgrounds and full D-pad/stick navigation (LB/RB switch tabs,
+  Y searches, X favourites).
+* **Xbox Cloud Gaming.** Browse your real cloud catalogue (featured, categories, search,
+  favourites, recently played) and stream directly — no browser, no web wrapper.
+* **Xbox Remote Play.** See the consoles on your account with their power state, **wake and
+  connect**, and stream your own Xbox.
+* **Native streaming engine** (Rust): WebRTC (webrtc-rs), H.264 with **VA-API hardware
+  decoding**, Opus audio, wgpu rendering with optional AMD FSR 1.0 upscaling, controller
+  input and rumble, live diagnostics.
+* **NexusOS guide** during play: return to game, go Home without ending the stream,
+  volume, brightness, performance profile, diagnostics, disconnect.
+* **ROG Ally aware.** Works with the original Ally (no Xbox button): **Command Center**
+  opens the guide, **Armoury Crate** opens quick settings, **M1/M2 paddles** are
+  configurable. See [docs/ROG_ALLY_CONTROLS.md](docs/ROG_ALLY_CONTROLS.md).
+* **Ambient RGB.** The Ally's joystick lights can follow the selected game's artwork or
+  the colours on screen.
+* **Bazzite integration.** Desktop Mode, Steam Gaming Mode, and an optional, reversible
+  NexusOS Gaming Mode session — all installed per user, nothing in `/usr`.
+
+## Install on a ROG Ally (Bazzite)
+
+1. Download `NexusOS-vX.Y.Z-linux-x86_64.AppImage` from
+   [Releases](https://github.com/amascaro08/NexusOS/releases).
+2. In Desktop Mode, open a terminal in the download folder:
+
+   ```sh
+   chmod +x NexusOS-v*-linux-x86_64.AppImage
+   ./NexusOS-v*-linux-x86_64.AppImage --install --steam
+   ```
+
+   This installs NexusOS for your user, adds it to the app menu and (with Steam closed)
+   to Steam as a non-Steam game.
+3. Launch **NexusOS**, choose *Sign in*, and complete Microsoft sign-in on your phone or
+   in the browser with the code shown.
+
+Details, the Flatpak, updating, uninstalling and the optional Gaming Mode session:
+[docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+## Status
+
+Version 0.1.0 is the first build intended for **real-hardware testing**. It builds, passes
+its automated tests and runs headless smoke tests in CI; it has **not yet been validated on
+a ROG Ally or against live Xbox services by the maintainers**. Please report results with
+the diagnostic report (Settings › About & diagnostics). Current state:
+[docs/STATUS.md](docs/STATUS.md) · plan: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Documentation
+
+| | |
+| --- | --- |
+| [Installation](docs/INSTALLATION.md) | AppImage, Flatpak, Steam, updates, removal |
+| [Bazzite integration](docs/BAZZITE_INTEGRATION.md) | Desktop/Gaming Mode, NexusOS session, recovery |
+| [ROG Ally controls](docs/ROG_ALLY_CONTROLS.md) | Command Center, Armoury Crate, paddles, RGB |
+| [Architecture](docs/ARCHITECTURE.md) | Crates, threads, data flow, decisions |
+| [Streaming protocols](docs/STREAMING_PROTOCOLS.md) | Microsoft/Xbox endpoints used (unofficial) |
+| [Development](docs/DEVELOPMENT.md) | Building, running, releasing |
+| [Testing](docs/TESTING.md) | Automated tests and the hardware checklist |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Common problems |
+| [Status](docs/STATUS.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) | |
+| [Third-party notices](THIRD_PARTY_NOTICES.md) | Licences and attributions |
+
+## Licence
+
+GPL-3.0-only. NexusOS builds on the native xCloud engine of
+[OpenXCloud](https://github.com/shyim/openxcloud) (GPL-3.0-only); see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

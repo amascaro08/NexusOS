@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  NEXUSOS_MEMORY_TOKENS: "1"
+
+jobs:
+  checks:
+    name: Format, clippy, tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake clang \
+            libclang-dev nasm libssl-dev libasound2-dev libudev-dev libdbus-1-dev libdrm-dev \
+            libva-dev libavcodec-dev libavformat-dev libavutil-dev libavdevice-dev \
+            libavfilter-dev libswscale-dev libswresample-dev libx11-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 libwayland-dev libvulkan1 mesa-vulkan-drivers ffmpeg xvfb shellcheck
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+      - name: Test fixture
+        run: bash scripts/generate-test-fixture.sh
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Unit and integration tests
+        run: cargo test --locked --workspace --all-targets
+      - name: Packaging tests (installer, session wrapper, Steam shortcut)
+        run: |
+          shellcheck -S warning packaging/linux/nexusos-install.sh packaging/linux/nexusos-session \
+            packaging/appimage/AppRun packaging/appimage/build-appimage.sh scripts/*.sh
+          python3 -m unittest discover -s tests/packaging -v
+          NEXUSOS_ALLOW_ROOT=1 bash tests/packaging/test_install.sh
+      - name: UI smoke run (headless, software Vulkan)
+        run: |
+          cargo build --locked -p nexus-app
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/nexusos --smoke --windowed
+      - name: Dashboard screenshots
+        run: cargo test --locked -p nexus-app render_dashboard_screens -- --ignored
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dashboard-screenshots
+          path: target/screens/*.png
+
+  deny:
+    name: Licences and advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: EmbarkStudios/cargo-deny-action@30f817c6f72275c6d54dc744fbca09ebc958599f # v2.0.12
+        with:
+          command: check licenses sources advisories

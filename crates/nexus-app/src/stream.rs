@@ -118,12 +118,28 @@ pub fn default_decoder_factory(hardware_decode: bool) -> DecoderFactory {
     }
     #[cfg(all(target_os = "linux", feature = "ffmpeg"))]
     if hardware_decode && std::env::var_os(nexus_media::ffmpeg::SOFTWARE_VIDEO_ENV).is_none() {
+        // NexusOS: VA-API first; if it fails at runtime (driver errors, keyframes without
+        // output) software decoding takes over for the rest of the stream. Device creation
+        // failures already fall back inside the FFmpeg backend.
         return Box::new(|sink| {
-            let config = nexus_media::ffmpeg::FfmpegConfig {
-                hwaccel: nexus_media::ffmpeg::Hwaccel::Vaapi,
-                ..nexus_media::ffmpeg::FfmpegConfig::default()
-            };
-            Box::new(nexus_media::ffmpeg::FfmpegDecoder::new(config, sink))
+            Box::new(nexus_media::FallbackDecoder::with_config(
+                nexus_media::FallbackConfig::default().with_names("VA-API", "FFmpeg software"),
+                sink,
+                |sink| {
+                    let config = nexus_media::ffmpeg::FfmpegConfig {
+                        hwaccel: nexus_media::ffmpeg::Hwaccel::Vaapi,
+                        ..nexus_media::ffmpeg::FfmpegConfig::default()
+                    };
+                    Box::new(nexus_media::ffmpeg::FfmpegDecoder::new(config, sink))
+                },
+                |sink| {
+                    let config = nexus_media::ffmpeg::FfmpegConfig {
+                        hwaccel: nexus_media::ffmpeg::Hwaccel::None,
+                        ..nexus_media::ffmpeg::FfmpegConfig::default()
+                    };
+                    Box::new(nexus_media::ffmpeg::FfmpegDecoder::new(config, sink))
+                },
+            ))
         });
     }
     #[cfg(all(not(target_os = "macos"), feature = "ffmpeg"))]

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# NexusOS gaming session client (optional; enabled with `nexusos-install enable-session`).
+#
+# gamescope-session-plus runs this as $CLIENTCMD inside Bazzite's Gaming Mode
+# compositor in place of Steam. It never leaves the user without a working frontend:
+#
+#   * NexusOS exits with a request to go to Steam (or simply exits)  -> start Steam here.
+#   * NexusOS asks for Desktop Mode                                   -> steamosctl / session select.
+#   * NexusOS crashes 3 times within 3 minutes                        -> Steam, and NexusOS is
+#     skipped until `nexusos-install enable-session` is run again (safe mode).
+#   * ~/.config/nexusos/boot-steam-once exists                        -> Steam once.
+#
+# $NEXUSOS_FALLBACK_CMD is the Steam command the session had before NexusOS (captured by
+# the session override file).
+set -u
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/nexusos"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/nexusos"
+mkdir -p "$CONFIG" "$STATE"
+REQUEST="$STATE/session-request"
+CRASHES="$STATE/session-crashes"
+SAFE_MODE="$CONFIG/session-safe-mode"
+LOG="$STATE/session.log"
+FALLBACK="${NEXUSOS_FALLBACK_CMD:-steam -gamepadui -steamos3 -steampal -steamdeck}"
+NEXUSOS="${NEXUSOS_BIN:-$HOME/.local/bin/nexusos}"
+
+log() { echo "$(date -Is) $*" >>"$LOG"; }
+
+run_steam() {
+  log "starting fallback frontend: $FALLBACK"
+  # shellcheck disable=SC2086
+  exec $FALLBACK
+}
+
+if [ -f "$CONFIG/boot-steam-once" ]; then
+  rm -f "$CONFIG/boot-steam-once"
+  log "boot-steam-once flag present"
+  run_steam
+fi
+if [ -f "$SAFE_MODE" ]; then
+  log "safe mode: NexusOS disabled after repeated failures"
+  run_steam
+fi
+if [ ! -x "$NEXUSOS" ]; then
+  log "NexusOS launcher missing at $NEXUSOS"
+  run_steam
+fi
+
+rm -f "$REQUEST"
+log "starting NexusOS"
+started=$(date +%s)
+NEXUSOS_SESSION=1 "$NEXUSOS"
+status=$?
+ended=$(date +%s)
+log "NexusOS exited with $status after $((ended - started))s"
+
+request="$(cat "$REQUEST" 2>/dev/null || true)"
+rm -f "$REQUEST"
+
+if [ "$status" -ne 0 ] && [ -z "$request" ]; then
+  # Keep crash timestamps from the last 3 minutes.
+  { cat "$CRASHES" 2>/dev/null; echo "$ended"; } | awk -v now="$ended" 'now - $1 < 180' >"$CRASHES.tmp"
+  mv "$CRASHES.tmp" "$CRASHES"
+  if [ "$(wc -l <"$CRASHES")" -ge 3 ]; then
+    log "3 failures in 3 minutes: entering safe mode"
+    touch "$SAFE_MODE"
+    rm -f "$CRASHES"
+  fi
+  run_steam
+fi
+
+case "$request" in
+  desktop)
+    # Current Bazzite: steamos-manager's steamosctl; older releases: steamos-session-select.
+    if command -v steamosctl >/dev/null 2>&1 && steamosctl switch-to-desktop-mode; then
+      log "switched to Desktop Mode (steamosctl)"
+      exit 0
+    fi
+    if command -v steamos-session-select >/dev/null 2>&1; then
+      log "switching to Desktop Mode (steamos-session-select)"
+      steamos-session-select plasma
+      exit 0
+    fi
+    log "no session switcher found"
+    run_steam
+    ;;
+  *)
+    run_steam
+    ;;
+esac

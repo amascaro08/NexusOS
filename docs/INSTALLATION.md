@@ -1,0 +1,105 @@
+# Installation
+
+NexusOS is a normal user application. Installing it needs **no root**, does not touch
+`/usr` or `/etc`, and does not change Bazzite's image.
+
+## AppImage (recommended)
+
+1. Download `NexusOS-vX.Y.Z-linux-x86_64.AppImage` (and `SHA256SUMS`) from
+   [Releases](https://github.com/amascaro08/NexusOS/releases). Optional check:
+   `sha256sum -c SHA256SUMS --ignore-missing`.
+2. In Desktop Mode:
+
+   ```sh
+   chmod +x NexusOS-v*-linux-x86_64.AppImage
+   ./NexusOS-v*-linux-x86_64.AppImage --install           # app menu entry + launcher
+   ./NexusOS-v*-linux-x86_64.AppImage --install --steam   # …and a Steam shortcut (close Steam first)
+   ```
+
+   Or run the AppImage directly without installing: double-click it, or
+   `./NexusOS-v*.AppImage`.
+
+What `--install` creates:
+
+| Path | Purpose |
+| --- | --- |
+| `~/.local/share/nexusos/app/NexusOS.AppImage` | the application |
+| `~/.local/bin/nexusos` | launcher (falls back to `--appimage-extract-and-run` without FUSE) |
+| `~/.local/share/applications/io.github.amascaro08.NexusOS.desktop` | menu entry |
+| `~/.local/share/icons/hicolor/*/apps/io.github.amascaro08.NexusOS.png` | icons |
+| `~/.local/share/nexusos/support/` | installer, session wrapper, Steam helper |
+
+Runtime data: settings `~/.config/nexusos/settings.json`, favourites/history
+`~/.local/share/nexusos/user_data.json`, logs `~/.local/share/nexusos/nexusos.log*`,
+artwork cache `~/.cache/nexusos/`. Sign-in tokens are stored in the desktop keyring
+(Secret Service, KWallet on Bazzite KDE), never in plain files.
+
+**FUSE.** Bazzite ships FUSE 3, which the AppImage runtime uses. If an AppImage refuses to
+start, run it with `--appimage-extract-and-run` (the installed launcher does this
+automatically when FUSE is missing).
+
+### Updating
+
+```sh
+nexusos --update      # downloads the latest release, verifies SHA256SUMS, replaces the AppImage
+```
+
+or install a newer AppImage with `./NexusOS-vNEW.AppImage --install`. Settings, sign-in and
+favourites are kept.
+
+### Uninstalling
+
+```sh
+nexusos --uninstall            # removes the app, menu entry, Steam shortcut, session override
+nexusos --uninstall --purge    # …and settings, logs, caches and the stored sign-in
+```
+
+(Standalone: `bash nexusos-install.sh uninstall`.) Uninstalling never touches Bazzite itself.
+
+## Steam Gaming Mode
+
+`nexusos --steam-shortcut add` (with Steam closed) adds NexusOS as a non-Steam game; then
+return to Gaming Mode and launch it from your library. Recommended: *Properties › Controller ›
+Disable Steam Input*, see [ROG_ALLY_CONTROLS.md](ROG_ALLY_CONTROLS.md#steam-gaming-mode).
+You can also add it manually in Desktop Mode: Steam › *Add a Non-Steam Game* ›
+`~/.local/bin/nexusos`.
+
+## Optional: start NexusOS instead of Steam in Gaming Mode
+
+See [BAZZITE_INTEGRATION.md](BAZZITE_INTEGRATION.md#stage-c--nexusos-gaming-session). It is
+off by default and reversible with `nexusos --disable-session`.
+
+## Flatpak (secondary)
+
+```sh
+flatpak install --user ./NexusOS-vX.Y.Z-linux-x86_64.flatpak
+flatpak run io.github.amascaro08.NexusOS
+```
+
+The Flatpak needs the Flathub `org.freedesktop.Platform//24.08` runtime (Bazzite has Flathub
+configured).
+
+### Flatpak permissions
+
+| Permission | Why |
+| --- | --- |
+| `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | display |
+| `--device=dri` | GPU rendering, VA-API decoding |
+| `--device=input` | controllers (evdev) |
+| `--share=network` | Xbox services and streaming |
+| `--socket=pulseaudio` | audio |
+| `--talk-name=org.freedesktop.secrets` | store sign-in tokens in the keyring |
+| `--system-talk-name=org.freedesktop.login1` | screen brightness (logind) |
+| `--system-talk-name=…PowerProfiles` | performance profiles |
+| `--filesystem=/tmp/hhd:ro` | Handheld Daemon API token (RGB on hhd systems) |
+| `--filesystem=/sys/class/power_supply:ro`, `/sys/class/backlight:ro` | battery and brightness level |
+
+Limitations inside the sandbox (use the AppImage if you need them): system **volume** control
+(`wpctl` is not in the sandbox; the guide hides the slider), the RGB kernel LED node (read-only
+in the sandbox; hhd-based RGB works), the Steam shortcut and the NexusOS session installers.
+NexusOS deliberately does not request `--talk-name=org.freedesktop.Flatpak` (host command
+execution) to work around these.
+
+## Building from source
+
+See [DEVELOPMENT.md](DEVELOPMENT.md).

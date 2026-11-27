@@ -35,6 +35,7 @@ fn page(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 /// A rail of game tiles. A opens details (or plays, when `play_on_a`).
+#[allow(clippy::too_many_arguments)]
 fn game_rail(
     ui: &mut Ui,
     dash: &mut Dashboard,

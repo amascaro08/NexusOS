@@ -6,3 +6,8 @@
 *.flatpak
 /.flatpak-builder
 /build-dir
+/build
+__pycache__/
+*.pyc
+/packaging/flatpak/nexusos
+/stage

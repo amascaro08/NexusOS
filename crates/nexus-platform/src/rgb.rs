@@ -210,10 +210,10 @@ impl Backend for HhdRgb {
         self.client.set_state(&hhd_solid_state(color)).is_ok()
     }
     fn restore(&mut self) {
-        if let Some(saved) = &self.saved {
-            if let Err(e) = self.client.set_state(saved) {
-                tracing::warn!(target: LOG, "cannot restore hhd RGB: {e}");
-            }
+        if let Some(saved) = &self.saved
+            && let Err(e) = self.client.set_state(saved)
+        {
+            tracing::warn!(target: LOG, "cannot restore hhd RGB: {e}");
         }
     }
 }

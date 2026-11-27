@@ -1,0 +1,178 @@
+name: Release
+
+# Tag vX.Y.Z to build, validate and publish:
+#   NexusOS-vX.Y.Z-linux-x86_64.AppImage
+#   NexusOS-vX.Y.Z-linux-x86_64.flatpak   (only when the Flatpak build succeeds)
+#   SHA256SUMS, RUST_DEPENDENCY_LICENSES.txt
+# `workflow_dispatch` builds the same artifacts without publishing a release.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build release binary and AppImage
+    # Oldest supported runner: glibc 2.35, so the binary runs on any newer system.
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Version
+        id: version
+        run: |
+          crate_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [ "$tag_version" != "$crate_version" ]; then
+              echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $crate_version" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$crate_version" >>"$GITHUB_OUTPUT"
+      - name: Native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake clang \
+            libclang-dev nasm libasound2-dev libudev-dev libdbus-1-dev libdrm-dev libva-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 \
+            mesa-vulkan-drivers xvfb desktop-file-utils appstream
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: build/ffmpeg
+          key: ffmpeg-n7.1.2-${{ runner.os }}-2204-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - name: Minimal FFmpeg (H.264 + VA-API, LGPL, static)
+        run: PREFIX="$PWD/build/ffmpeg" bash scripts/build-ffmpeg.sh
+      - name: Build
+        run: |
+          export FFMPEG_DIR="$PWD/build/ffmpeg" PKG_CONFIG_PATH="$PWD/build/ffmpeg/lib/pkgconfig"
+          cargo build --locked --release -p nexus-app --features static-ffmpeg
+      - name: Validate metadata
+        run: |
+          desktop-file-validate packaging/linux/io.github.amascaro08.NexusOS.desktop
+          appstreamcli validate --no-net packaging/linux/io.github.amascaro08.NexusOS.metainfo.xml || true
+      - name: Smoke test the release binary
+        run: |
+          ./target/release/nexusos --version
+          ./target/release/nexusos --diagnose >/dev/null
+          NEXUSOS_MEMORY_TOKENS=1 xvfb-run -a -s "-screen 0 1920x1080x24" \
+            ./target/release/nexusos --smoke --windowed
+      - name: AppImage
+        run: bash packaging/appimage/build-appimage.sh target/release/nexusos "${{ steps.version.outputs.version }}" dist
+      - name: Validate AppImage
+        run: |
+          app="dist/NexusOS-v${{ steps.version.outputs.version }}-linux-x86_64.AppImage"
+          test -x "$app"
+          "$app" --appimage-extract-and-run --version
+          NEXUSOS_MEMORY_TOKENS=1 xvfb-run -a -s "-screen 0 1920x1080x24" \
+            "$app" --appimage-extract-and-run --smoke --windowed
+      - name: Dependency licence list
+        run: bash scripts/rust-licenses.sh > dist/RUST_DEPENDENCY_LICENSES.txt
+      - name: Stage binary for Flatpak
+        run: |
+          mkdir -p stage
+          strip --strip-unneeded -o stage/nexusos target/release/nexusos
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: appimage
+          path: |
+            dist/*.AppImage
+            dist/RUST_DEPENDENCY_LICENSES.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: binary
+          path: stage/nexusos
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak bundle
+    needs: build
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: binary
+          path: packaging/flatpak
+      - run: chmod +x packaging/flatpak/nexusos
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@10a3c29f0162516f0f68006be14c92f34bd4fa6c # v6.5
+        with:
+          bundle: NexusOS-v${{ needs.build.outputs.version }}-linux-x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.amascaro08.NexusOS.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+          upload-artifact: false
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: flatpak
+          path: NexusOS-v${{ needs.build.outputs.version }}-linux-x86_64.flatpak
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build, flatpak]
+    # Publish when the AppImage succeeded; the Flatpak is attached only if it built.
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: appimage
+          path: out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: ${{ needs.flatpak.result == 'success' }}
+        with:
+          name: flatpak
+          path: out
+      - name: Installer script and checksums
+        run: |
+          cp packaging/linux/nexusos-install.sh out/
+          cd out
+          sha256sum NexusOS-*.AppImage NexusOS-*.flatpak nexusos-install.sh 2>/dev/null > SHA256SUMS
+          cat SHA256SUMS
+      - name: Release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 ~ "^## \\[?"v {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "### Install on Bazzite / ROG Ally"
+            echo '```sh'
+            echo "chmod +x NexusOS-v${version}-linux-x86_64.AppImage"
+            echo "./NexusOS-v${version}-linux-x86_64.AppImage --install --steam"
+            echo '```'
+            echo "See docs/INSTALLATION.md for the Flatpak, Steam Gaming Mode and the optional NexusOS session."
+            echo
+            if [ "${{ needs.flatpak.result }}" != success ]; then
+              echo "_The Flatpak bundle did not build for this release; only the AppImage is attached._"
+            fi
+            echo "NexusOS is independent and not affiliated with Microsoft, Xbox, ASUS or Bazzite."
+          } >> notes.md
+          cat notes.md
+      - uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
+        with:
+          body_path: notes.md
+          files: |
+            out/NexusOS-*.AppImage
+            out/NexusOS-*.flatpak
+            out/nexusos-install.sh
+            out/SHA256SUMS
+            out/RUST_DEPENDENCY_LICENSES.txt
+          fail_on_unmatched_files: false

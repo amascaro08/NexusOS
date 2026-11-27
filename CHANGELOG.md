@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
+
+## [0.1.0] - 2026-11-27
+
+First build for real-hardware testing on the ROG Ally (Bazzite). Not yet validated on
+hardware or against live Xbox services by the maintainers.
+
+### Added
+- Native Xbox Cloud Gaming and Xbox Remote Play on a shared Rust streaming engine
+  (webrtc-rs, H.264 with VA-API and automatic software fallback, Opus, wgpu, AMD FSR 1.0),
+  derived from OpenXCloud.
+- Microsoft device-code sign-in with Xbox/XSTS/GSSV tokens stored in the system keyring.
+- Xbox-style dashboard: Home (Jump back in, shortcuts, favourites), Cloud Gaming (featured,
+  recently played, categories, all games), My Xbox (consoles, power state, wake & connect,
+  previously used), Library (provider-based), game details, search with on-screen keyboard,
+  Settings.
+- NexusOS guide during play: return to game, Home while streaming, volume, brightness,
+  performance profile, stream quality, diagnostics, disconnect, exit; also on the dashboard.
+- ROG Ally support without an Xbox button: Command Center opens the guide, Armoury Crate
+  (Guide+A chord) opens quick settings, configurable M1/M2 paddles, View+Menu chord; raw
+  F-key fallback without a controller manager.
+- Streaming profiles: Battery saver, Balanced, Maximum quality, Custom.
+- Ambient RGB for the Ally joystick rings: static, match the selected game, match the screen.
+- Platform integration: battery, Wi-Fi, brightness (logind), volume (PipeWire), power
+  profiles, InputPlumber/hhd detection.
+- Diagnostics overlay, sanitised diagnostic report export, rotating logs, `--diagnose`.
+- AppImage with a minimal static LGPL FFmpeg; Flatpak manifest; user-local installer,
+  updater and uninstaller; Steam non-Steam-game helper; optional NexusOS Gaming Mode session
+  with Steam fallback, safe mode and recovery.
+- CI (format, clippy, tests, licences, headless smoke test, dashboard screenshots) and a
+  tag-triggered release workflow publishing AppImage, Flatpak, installer and SHA256SUMS.

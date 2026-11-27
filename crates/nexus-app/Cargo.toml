@@ -20,6 +20,8 @@ path = "src/main.rs"
 default = ["ffmpeg", "vsr"]
 # Portable FFmpeg H.264 backend (non-macOS default, or NEXUSOS_SOFTWARE_VIDEO=ffmpeg on macOS).
 ffmpeg = ["nexus-media/ffmpeg"]
+# Release builds: link the minimal static FFmpeg from scripts/build-ffmpeg.sh.
+static-ffmpeg = ["ffmpeg", "nexus-media/static-ffmpeg"]
 # MetalFX spatial upscaling as a selectable alternative to FSR 1.0 (macOS; the setting
 # falls back to FSR without it). Passthrough to nexus-gpu.
 metalfx = ["nexus-gpu/metalfx"]

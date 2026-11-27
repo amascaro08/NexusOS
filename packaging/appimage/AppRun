@@ -1,0 +1,12 @@
+#!/bin/sh
+# NexusOS AppImage entry point.
+HERE="$(dirname "$(readlink -f "$0")")"
+# Never let a bundled or inherited library path shadow the host GPU/VA-API drivers.
+unset LD_PRELOAD
+export NEXUSOS_APPIMAGE=1
+case "${1:-}" in
+  --install|--update|--uninstall|--steam-shortcut|--enable-session|--disable-session|--session-status|--steam-once)
+    exec bash "$HERE/usr/share/nexusos/nexusos-install.sh" "$@"
+    ;;
+esac
+exec "$HERE/usr/bin/nexusos" "$@"

@@ -1,0 +1,77 @@
+# NexusOS Flatpak (secondary package). Built in CI from the same release binary as the
+# AppImage (FFmpeg linked statically), so both packages run identical code.
+#
+#   cp target/release/nexusos packaging/flatpak/
+#   flatpak-builder --user --install-deps-from=flathub --repo=repo build-dir \
+#       packaging/flatpak/io.github.amascaro08.NexusOS.yml
+#   flatpak build-bundle repo NexusOS.flatpak io.github.amascaro08.NexusOS
+#
+# Permissions are least-privilege; see docs/INSTALLATION.md#flatpak-permissions for what
+# each one is for and which features the sandbox cannot offer (system volume control,
+# writing the RGB LED sysfs node).
+app-id: io.github.amascaro08.NexusOS
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: nexusos
+finish-args:
+  # Display: Wayland first (gamescope / KDE), X11 fallback.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # GPU rendering and VA-API decoding.
+  - --device=dri
+  # Controllers (evdev) — gilrs reads /dev/input/event*.
+  - --device=input
+  # Xbox services, WebRTC (UDP), artwork.
+  - --share=network
+  # Audio output.
+  - --socket=pulseaudio
+  # Token storage in the desktop keyring (Secret Service).
+  - --talk-name=org.freedesktop.secrets
+  # Screen brightness through logind (no root needed).
+  - --system-talk-name=org.freedesktop.login1
+  # Performance profiles (power-profiles-daemon / tuned-ppd).
+  - --system-talk-name=org.freedesktop.UPower.PowerProfiles
+  - --system-talk-name=net.hadess.PowerProfiles
+  # Handheld Daemon's API token (RGB on hhd-based Bazzite releases).
+  - --filesystem=/tmp/hhd:ro
+  # Battery/network/backlight/LED status (read only).
+  - --filesystem=/sys/class/power_supply:ro
+  - --filesystem=/sys/class/backlight:ro
+  - --env=NEXUSOS_FLATPAK=1
+modules:
+  - name: nexusos
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 nexusos /app/bin/nexusos
+      - install -Dm644 io.github.amascaro08.NexusOS.desktop /app/share/applications/io.github.amascaro08.NexusOS.desktop
+      - install -Dm644 io.github.amascaro08.NexusOS.metainfo.xml /app/share/metainfo/io.github.amascaro08.NexusOS.metainfo.xml
+      - for s in 16 32 48 64 128 256 512; do install -Dm644 nexusos-$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.amascaro08.NexusOS.png; done
+      - install -Dm644 LICENSE /app/share/licenses/nexusos/LICENSE
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/nexusos/THIRD_PARTY_NOTICES.md
+    sources:
+      - type: file
+        path: nexusos
+      - type: file
+        path: ../linux/io.github.amascaro08.NexusOS.desktop
+      - type: file
+        path: ../linux/io.github.amascaro08.NexusOS.metainfo.xml
+      - type: file
+        path: ../../LICENSE
+      - type: file
+        path: ../../THIRD_PARTY_NOTICES.md
+      - type: file
+        path: ../../assets/icons/nexusos-16.png
+      - type: file
+        path: ../../assets/icons/nexusos-32.png
+      - type: file
+        path: ../../assets/icons/nexusos-48.png
+      - type: file
+        path: ../../assets/icons/nexusos-64.png
+      - type: file
+        path: ../../assets/icons/nexusos-128.png
+      - type: file
+        path: ../../assets/icons/nexusos-256.png
+      - type: file
+        path: ../../assets/icons/nexusos-512.png

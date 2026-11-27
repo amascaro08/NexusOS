@@ -286,6 +286,9 @@ pub enum TriggerSide {
     Right,
 }
 
+// `ApplySettings` carries the whole settings struct; commands are rare (user actions),
+// so boxing it would only add noise.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamCommand {
     StartCloudStream {

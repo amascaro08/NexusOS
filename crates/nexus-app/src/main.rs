@@ -369,6 +369,37 @@ impl eframe::App for SmokeApp {
     }
 }
 
+/// `--diagnose`: platform detection and capabilities without opening a window.
+fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
+    let root = nexus_platform::SysRoot::default();
+    let system = nexus_platform::detect::detect(&root);
+    let mut report = nexus_diagnostics::Report::new();
+    report.section("Version", format!("NexusOS {APP_VERSION}"));
+    report.section("System", format!("{system:#?}"));
+    report.section(
+        "Hardware",
+        format!(
+            "battery: {:?}\nnetwork: {:?}\nbacklight: {:?}\nmixer: {:?}\npower profiles: {:?}",
+            nexus_platform::power::read_battery(&root),
+            nexus_platform::network::read_network(&root),
+            nexus_platform::display::read_backlight(&root),
+            nexus_platform::audio::detect_backend(),
+            nexus_platform::perf::read_profiles(),
+        ),
+    );
+    let rgb = nexus_platform::rgb::RgbController::start(&root);
+    report.section("RGB", rgb.backend().label());
+    drop(rgb);
+    if let Some(log) = log {
+        report.section(
+            "Log (previous run, last 200 lines)",
+            nexus_diagnostics::tail(log, 200),
+        );
+    }
+    println!("{}", report.render());
+    ExitCode::SUCCESS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,35 +512,4 @@ mod tests {
         );
         assert!(matches!(options.renderer, eframe::Renderer::Wgpu));
     }
-}
-
-/// `--diagnose`: platform detection and capabilities without opening a window.
-fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
-    let root = nexus_platform::SysRoot::default();
-    let system = nexus_platform::detect::detect(&root);
-    let mut report = nexus_diagnostics::Report::new();
-    report.section("Version", format!("NexusOS {APP_VERSION}"));
-    report.section("System", format!("{system:#?}"));
-    report.section(
-        "Hardware",
-        format!(
-            "battery: {:?}\nnetwork: {:?}\nbacklight: {:?}\nmixer: {:?}\npower profiles: {:?}",
-            nexus_platform::power::read_battery(&root),
-            nexus_platform::network::read_network(&root),
-            nexus_platform::display::read_backlight(&root),
-            nexus_platform::audio::detect_backend(),
-            nexus_platform::perf::read_profiles(),
-        ),
-    );
-    let rgb = nexus_platform::rgb::RgbController::start(&root);
-    report.section("RGB", rgb.backend().label());
-    drop(rgb);
-    if let Some(log) = log {
-        report.section(
-            "Log (previous run, last 200 lines)",
-            nexus_diagnostics::tail(log, 200),
-        );
-    }
-    println!("{}", report.render());
-    ExitCode::SUCCESS
 }

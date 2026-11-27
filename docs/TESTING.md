@@ -1,0 +1,66 @@
+# Testing
+
+## Automated (CI on every push)
+
+| Area | Where | What |
+| --- | --- | --- |
+| Authentication state, token expiry/refresh, keyring store | `nexus-xbox` (auth, token_store) | fake HTTP transport, recorded sanitised fixtures |
+| Xbox Live web APIs | `nexus-xbox/src/xbl.rs` | profile/device parsing, wake command shape, error bodies hidden |
+| Catalogue parsing | `nexus-xbox` (catalog), `nexus-app` (library) | fixtures for titles, products, shelves, filters |
+| Session lifecycle & reconnection | `nexus-stream` (orchestrator), `nexus-xbox` (session) | scripted signalling, timeouts, server errors |
+| WebRTC transport | `nexus-webrtc` | local UDP loopback |
+| Media | `nexus-media` | H.264 decode of a generated clip, Opus, audio ring |
+| Rendering | `nexus-gpu`, `--smoke` | NV12 conversion, FSR, presentation on software Vulkan |
+| Controller mapping & input serialisation | `nexus-proto`, `nexus-input` | packet bytes, deadzones, triggers, chords |
+| ROG Ally system buttons | `nexus-input/src/system_buttons.rs` | Command Center tap, Armoury Crate Guide+A chord (A swallowed), View+Menu, paddle remaps, paddle evdev codes |
+| Streaming settings & profiles | `nexus-app` (settings, profiles) | round trip, defaults, presets |
+| Local persistence | `nexus-app` (settings, user_data) | atomic save, favourites, history, consoles |
+| Controller focus | `nexus-app` (`every_focusable_widget_is_reachable_by_controller`) | every focusable widget on every screen is registered |
+| Platform capability detection | `nexus-platform` | sysfs/procfs fixtures: battery, Wi-Fi, backlight, DMI, os-release, InputPlumber/hhd |
+| RGB | `nexus-platform` (rgb, color, hhd) | LED writes + restore on fixtures, hhd HTTP round trip, colour extraction |
+| Diagnostics | `nexus-diagnostics` | token/e-mail/XUID/IP redaction, log rotation |
+| Installer, session, Steam shortcut | `tests/packaging` | temp-HOME install/uninstall, session override + fallback + safe mode, shortcuts.vdf |
+| UI | `--smoke`, `render_dashboard_screens` | every screen renders; screenshots uploaded as a CI artifact |
+
+Mocks and fixtures are only used in tests; production builds talk to the real services.
+Automated tests are **not** a substitute for live streaming tests on hardware.
+
+## Real ROG Ally hardware checklist
+
+Record: Bazzite version (`rpm-ostree status`), InputPlumber or hhd, NexusOS version, network
+(5 GHz/6 GHz Wi-Fi, distance), console model and connection (wired/Wi-Fi). Attach the
+diagnostic report (Settings › About & diagnostics › Export).
+
+| # | Test | Expected | Result |
+| --- | --- | --- | --- |
+| 1 | Clean install: `./NexusOS…AppImage --install --steam` | menu entry, launcher, Steam shortcut | |
+| 2 | Launch in Desktop Mode | fullscreen dashboard, readable at arm's length | |
+| 3 | Microsoft sign-in (device code on phone) | returns to dashboard, gamertag shown | |
+| 4 | Restart NexusOS | still signed in (keyring) | |
+| 5 | My Xbox: console discovery | console listed with correct power state | |
+| 6 | Wake & connect from Sleep | console wakes, stream starts | |
+| 7 | Local-network Remote Play | video, audio, controller; diagnostics plausible | |
+| 8 | Internet Remote Play (phone hotspot) | connects or fails with a clear message | |
+| 9 | Cloud Gaming: browse, search, favourite, details | real catalogue and artwork | |
+| 10 | Cloud Gaming launch incl. queue | queue/progress shown, game plays | |
+| 11 | Video: 1080p60, VA-API active (diagnostics "decoder") | smooth, no corruption | |
+| 12 | Audio | in sync, no crackle | |
+| 13 | Controller: all buttons, sticks, triggers, rumble | correct in game | |
+| 14 | Command Center | opens/closes guide; never reaches console | |
+| 15 | Armoury Crate | quick settings; no stray A in game or guide | |
+| 16 | M1 / M2 | default M1 opens guide; remaps work | |
+| 17 | Guide: volume, brightness, performance profile | applied; restored after stream/exit | |
+| 18 | Guide › Home, then Return to game | stream continues, no input leaked | |
+| 19 | Disconnect | dashboard; console session ends | |
+| 20 | Wi-Fi off/on mid-stream | reconnects or clear error | |
+| 21 | Suspend/resume (idle dashboard and mid-stream) | recovers or reconnects | |
+| 22 | Battery: 30 min Cloud Gaming at Balanced and Battery saver | note W (diagnostics) and % used | |
+| 23 | RGB: static, match game, match screen | colours change; restored on exit | |
+| 24 | Steam Gaming Mode launch (Steam Input disabled) | works; exit returns to Steam | |
+| 25 | NexusOS session: enable, reboot | Gaming Mode boots NexusOS | |
+| 26 | Session: Switch to Steam / Switch to Desktop | both work | |
+| 27 | Session: `--disable-session` | Gaming Mode boots Steam | |
+| 28 | Uninstall `--purge` | everything removed, Bazzite unchanged | |
+| 29 | Flatpak install and launch | works with documented limitations | |
+
+No row is considered passed until performed on real hardware.

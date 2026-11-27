@@ -1,0 +1,70 @@
+# Troubleshooting
+
+Start with **Settings › About & diagnostics › Export diagnostic report** (or
+`nexusos --diagnose` in a terminal). Reports are sanitised: no tokens, account ids, console
+ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`–`.3`).
+
+## Installation
+
+* **AppImage does nothing / FUSE error** — run `./NexusOS….AppImage --appimage-extract-and-run`.
+  The installed `nexusos` launcher does this automatically when FUSE is missing.
+* **`nexusos: command not found`** — `~/.local/bin` is not on `PATH`; use the app menu entry or
+  `~/.local/bin/nexusos`.
+* **Steam shortcut not added** — Steam must be closed (it rewrites `shortcuts.vdf` on exit).
+  Quit Steam in Desktop Mode, then `nexusos --steam-shortcut add`.
+
+## Sign-in
+
+* **Code expired** — choose Sign in again; codes last ~15 minutes.
+* **Signed out after every restart** — the keyring is locked or unavailable. On Bazzite KDE,
+  make sure KWallet (Secret Service) is enabled. As a test, `NEXUSOS_MEMORY_TOKENS=1` keeps
+  tokens in memory only.
+* **"Remote Play is not available for this account"** — the xHome login failed; sign out and
+  in again. Check that the account owns the console.
+
+## Remote Play
+
+* **No consoles listed** — on the Xbox: *Settings › Devices & connections › Remote features ›
+  Enable remote features*, and sign in with the same account. Press Refresh.
+* **Wake doesn't work** — the console must use the *Sleep* power mode (not *Shutdown (energy
+  saving)*) and have remote features on.
+* **Out-of-home connection fails** — both networks must allow UDP; strict/symmetric NAT (e.g.
+  CGNAT, some mobile networks) can block peer-to-peer. Try another network; UPnP on the home
+  router helps.
+
+## Cloud Gaming
+
+* **Catalogue empty** — Cloud Gaming must be available in your region and included in your
+  subscription. *Licensed only* (advanced settings) hides titles you can't play.
+* **Stuck in queue** — server capacity; the estimated wait comes from Microsoft.
+
+## Video and audio
+
+* **Black video or corruption** — try Settings › Streaming › turn off *Hardware video
+  decoding*, or `NEXUSOS_SOFTWARE_VIDEO=1`. Report the log; NexusOS also falls back to software
+  automatically after repeated VA-API failures.
+* **Stutter** — prefer 5/6 GHz Wi-Fi close to the router; the *Battery saver* profile lowers
+  the requested resolution; check RTT/jitter/loss in the diagnostics overlay.
+* **No sound** — check the system output device; NexusOS uses the default PipeWire sink.
+
+## Controller
+
+* **Guide doesn't open in Steam Gaming Mode** — Steam keeps Command Center/Armoury Crate; use
+  **View + Menu** or **M1**, and disable Steam Input for NexusOS.
+* **Paddles do nothing** — they need InputPlumber, or Handheld Daemon in *Xbox Elite*
+  emulation (DualSense emulation hides them).
+* **Buttons reach the game while the guide is open** — this must not happen; please report
+  with the diagnostic report.
+
+## NexusOS session
+
+* **Gaming Mode boots Steam instead of NexusOS** — NexusOS may be in safe mode after repeated
+  failures: `nexusos --session-status`, then `nexusos --enable-session` to retry.
+* **Get back to normal** — guide › Switch to Steam/Desktop, or `nexusos --disable-session`.
+  From a TTY: `rm ~/.config/gamescope-session-plus/sessions.d/ogui-steam`. See
+  [BAZZITE_INTEGRATION.md](BAZZITE_INTEGRATION.md#recovery).
+
+## RGB
+
+* **"Controller RGB: Unavailable"** — on InputPlumber-only systems the LED sysfs node is
+  root-only; install the optional udev rule in `integrations/rog-ally/`, or use hhd.

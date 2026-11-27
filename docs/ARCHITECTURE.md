@@ -1,0 +1,106 @@
+# Architecture
+
+NexusOS is a single native Rust application (egui/eframe on wgpu) built from a Cargo
+workspace. The streaming engine is shared by Cloud Gaming and Remote Play and is independent
+of the dashboard UI.
+
+```text
+                     ┌───────────────────────────── nexus-app ─────────────────────────────┐
+ controller ─gilrs─▶ │ PadNav + SystemButtons ─▶ focus_nav ─▶ Dashboard (ui::nexus)          │
+                     │                               │            │  Home/Cloud/My Xbox/…     │
+                     │                               ▼            ▼                           │
+                     │                       App shell (app.rs, app/shell.rs) ◀── Guide        │
+                     │   Session ctl   Library ctl   Console ctl   Platform monitor   RGB ctl  │
+                     └──────┬───────────────┬────────────┬──────────────┬─────────────┬──────┘
+                            │               │            │              │             │
+                       nexus-xbox      nexus-xbox    nexus-xbox    nexus-platform  nexus-platform
+                    (MSA/Xbox auth) (titles, catalog) (xhome, xccs) (sysfs, D-Bus)  (LED, hhd)
+                            │
+                            ▼
+   StreamHost thread ── nexus-stream (signalling orchestrator: /v5/sessions/{cloud|home})
+        │                    │
+        │                    ├── nexus-webrtc (webrtc-rs worker: ICE, DTLS/SRTP, data channels)
+        │                    └── nexus-proto  (SDP munging, input/control/message channels,
+        │                                      jitter buffers, input packet encoding)
+        ├── input thread (125 Hz): nexus-input GamepadInputSource + SystemButtons
+        ├── decode thread: nexus-media (FFmpeg H.264, VA-API → NV12) ─▶ frame mailbox
+        └── audio: nexus-media (Opus → cpal/ALSA → PipeWire)
+   UI thread: nexus-gpu (NV12 → RGB, FSR 1.0 EASU/RCAS) presents the newest frame via wgpu
+```
+
+## Crates
+
+| Crate | Responsibility | Origin |
+| --- | --- | --- |
+| `nexus-app` | Binary `nexusos`: dashboard, guide, controllers, settings, Remote Play, RGB/power policy, sounds, diagnostics export | OpenXCloud `xcloud-app`, extended |
+| `nexus-xbox` | Microsoft/Xbox authentication (device code → MSA → XBL → XSTS → GSSV), token storage (keyring), xCloud/xHome APIs, catalogue, Xbox Live web APIs (`xbl`) | OpenXCloud `xcloud-api` + NexusOS `xbl.rs` |
+| `nexus-stream` | Session orchestration (`/v5/sessions/{cloud,home}`), reconnection, bitrate, media pipeline | OpenXCloud, + xHome client |
+| `nexus-webrtc` | webrtc-rs transport worker, RTP/RTCP, data channels | OpenXCloud |
+| `nexus-proto` | Wire formats, SDP, channels, input packets, jitter buffers | OpenXCloud |
+| `nexus-media` | H.264 decode (FFmpeg, VA-API), Opus, audio output | OpenXCloud |
+| `nexus-gpu` | Video import, colour conversion, FSR upscaling, presentation | OpenXCloud |
+| `nexus-input` | Controller sampling, rumble, **SystemButtons** (Ally guide/quick access/paddles) | OpenXCloud + NexusOS |
+| `nexus-platform` | Device/session detection, battery, network, brightness, volume, power profiles, RGB, colour extraction | NexusOS |
+| `nexus-diagnostics` | Log rotation, secret redaction, diagnostic reports | NexusOS |
+
+The prompt's suggested split (`nexus-auth`, `nexus-xhome`, `nexus-xcloud`, `nexus-video`,
+`nexus-audio`, `nexus-library`, `nexus-storage`, `nexus-ui`) was adapted: authentication,
+xCloud and xHome share one HTTP/token layer and one session protocol, so they live in
+`nexus-xbox` + `nexus-stream`; video and audio share the media pipeline (`nexus-media`); the
+library/provider model (`providers.rs`), persistence (`settings.rs`, `user_data.rs`) and the
+dashboard (`ui/nexus`) are modules of `nexus-app` because they are only used there. See
+[ADR 0002](adr/0002-workspace-layout.md).
+
+## Threads
+
+| Thread | Work |
+| --- | --- |
+| UI (eframe) | input hooks, dashboard/guide, wgpu presentation; never blocks |
+| tokio runtime | HTTP (reqwest/rustls), auth, catalogue, consoles, signalling |
+| `nexus-stream-host` | stream commands and lifecycle |
+| `nexus-input` | 125 Hz controller sampling → input queue; system-button events |
+| decode | H.264 decode (VA-API or software) → mailbox (latest frame wins) |
+| `audio-device` | cpal stream |
+| `ui-gamepad` | samples the controller for UI navigation (paused while a game owns it) |
+| `nexus-platform`, `nexus-rgb`, `nexus-consoles` | system polling (5 s), LED fades, console API |
+
+Controllers publish immutable snapshots behind `RwLock`s and receive commands over channels
+(`state.rs`); the UI reads snapshots once per frame.
+
+## Remote Play vs Cloud Gaming
+
+Both use `POST /v5/sessions/{home|cloud}/play`, then state polling, SDP and ICE exchange, then
+the same WebRTC session and channels. Differences handled in the orchestrator:
+
+* Different GSSV offering token/host: `xgpuweb` (cloud) vs `xhome` (Remote Play) — two API
+  clients (`Services::api`, `Services::home_api`).
+* Cloud sessions need the `/connect` step with an MSA user token (LPT); home sessions don't.
+* Home ICE candidates often carry Teredo addresses; they are expanded to the embedded IPv4
+  endpoint (`nexus-proto/src/sdp/ice.rs`).
+* Consoles come from `GET /v6/servers/home`; power state and wake from SmartGlass
+  (`xccs.xboxlive.com`).
+
+## Input path and the guide
+
+`GamepadInputSource::tick` runs `SystemButtons::process` on the raw controller state first:
+system events (guide, quick access, diagnostics) are reported to the UI and their buttons are
+removed before the frame is encoded. While the guide is open or the stream is minimised the
+source is *unfocused*: it sends one neutral frame and then nothing, so no input leaks to the
+console; the UI poller takes over navigation. See [ROG_ALLY_CONTROLS.md](ROG_ALLY_CONTROLS.md).
+
+## Video path
+
+The decode thread produces NV12 in CPU memory (software decode, or VA-API with
+`av_hwframe_transfer_data`), the UI thread uploads it and converts/upscales on the GPU.
+This is one GPU→CPU→GPU round trip per frame with VA-API; a DMA-BUF zero-copy import is on
+the roadmap (wgpu has no stable external-memory import yet, see
+[ADR 0003](adr/0003-video-path.md)). The ambient-RGB sampler reads a 48×27 thumbnail from the
+same NV12 buffers at 5 Hz when enabled.
+
+## Decisions
+
+* [ADR 0001 — Build on OpenXCloud's GPL-3.0 engine](adr/0001-openxcloud-engine.md)
+* [ADR 0002 — Workspace layout](adr/0002-workspace-layout.md)
+* [ADR 0003 — Video path and FFmpeg build](adr/0003-video-path.md)
+* [ADR 0004 — Frontend technology (egui/wgpu)](adr/0004-frontend.md)
+* [ADR 0005 — User-local Bazzite integration](adr/0005-bazzite-session.md)

@@ -11,6 +11,8 @@ description = "Frame types, VideoDecoder trait, Annex-B helpers, the VideoToolbo
 [features]
 default = []
 ffmpeg = ["dep:ffmpeg-next"]
+# Link a static FFmpeg (the release build's minimal LGPL FFmpeg; scripts/build-ffmpeg.sh).
+static-ffmpeg = ["ffmpeg", "ffmpeg-next/static"]
 
 [dependencies]
 ffmpeg-next = { workspace = true, optional = true }

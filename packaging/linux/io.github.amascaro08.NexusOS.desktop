@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=NexusOS
+GenericName=Xbox gaming shell
+Comment=Xbox Cloud Gaming and Remote Play for Linux handhelds
+Exec=nexusos
+Icon=io.github.amascaro08.NexusOS
+Terminal=false
+Categories=Game;
+Keywords=xbox;xcloud;cloud gaming;remote play;game pass;handheld;
+StartupWMClass=io.github.amascaro08.NexusOS
+PrefersNonDefaultGPU=false

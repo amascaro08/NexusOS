@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.amascaro08.NexusOS</id>
+  <name>NexusOS</name>
+  <summary>Xbox Cloud Gaming and Remote Play shell for Linux handhelds</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>
+      NexusOS is a controller-first, console-style gaming shell for Linux handhelds such as
+      the ASUS ROG Ally on Bazzite. It streams Xbox Cloud Gaming and your own Xbox console
+      (Remote Play) with a native WebRTC, H.264 (VA-API) and Opus pipeline.
+    </p>
+    <p>
+      NexusOS is an independent project and is not affiliated with or endorsed by Microsoft,
+      Xbox, ASUS or the Bazzite project.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.amascaro08.NexusOS.desktop</launchable>
+  <developer id="io.github.amascaro08">
+    <name>NexusOS contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/amascaro08/NexusOS</url>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>gamepad</control>
+    <control>touch</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-11-27"/>
+  </releases>
+</component>

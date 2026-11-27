@@ -1,0 +1,60 @@
+# Development status
+
+_Last updated: 2026-11-27 · version 0.1.0 (pre-hardware-validation)_
+
+Legend: ✅ implemented and covered by automated tests · 🧪 implemented, needs real-hardware /
+live-service validation · 🚧 in progress · ⏳ planned
+
+## Completed
+
+| Feature | State |
+| --- | --- |
+| Research of reference projects, licences, pinned commits | ✅ (THIRD_PARTY_NOTICES, ADRs) |
+| Cargo workspace, CI (fmt, clippy, tests, cargo-deny, smoke, screenshots) | ✅ |
+| Microsoft device-code sign-in, Xbox/XSTS/GSSV tokens, refresh, keyring storage | ✅ engine tests · 🧪 live |
+| Gamertag/gamerpic, console list, power state, wake | ✅ parsing/requests · 🧪 live |
+| Cloud catalogue, artwork, categories, search, favourites, recently played | ✅ · 🧪 live |
+| Cloud Gaming sessions (queue, connect, WebRTC, H.264, Opus, input, rumble) | ✅ engine · 🧪 live |
+| Remote Play sessions (xHome) on the shared engine | ✅ wiring/tests · 🧪 live |
+| VA-API decode with automatic software fallback; FSR upscaling | ✅ headless · 🧪 Ally |
+| Xbox-style dashboard: Home, Cloud Gaming, My Xbox, Library, details, search (on-screen keyboard), Settings | ✅ |
+| Controller-first navigation, focus restore, reachability test, LB/RB/X/Y/View | ✅ |
+| NexusOS guide (return, home-while-streaming, volume, brightness, performance, diagnostics, disconnect, exit) | ✅ · 🧪 |
+| No input leak while the guide/dashboard is over a stream | ✅ logic · 🧪 |
+| ROG Ally Command Center / Armoury Crate (Guide+A chord) / M1–M2 paddles / View+Menu | ✅ logic · 🧪 Ally |
+| Streaming profiles (Battery saver, Balanced, Maximum quality, Custom) | ✅ |
+| Diagnostics overlay with measured values; sanitised report export; rotating logs | ✅ |
+| Platform: battery, Wi-Fi, brightness (logind), volume (PipeWire), power profiles, InputPlumber/hhd detection | ✅ fixtures · 🧪 Ally |
+| Ambient RGB (static, match game artwork, match screen) via sysfs or hhd | ✅ fixtures · 🧪 Ally |
+| UI sounds (synthesised) | ✅ |
+| AppImage (static minimal FFmpeg, host GPU drivers), Flatpak manifest | ✅ CI · 🧪 Bazzite |
+| User-local installer, updater, uninstaller, Steam shortcut | ✅ temp-HOME tests · 🧪 Bazzite |
+| Optional NexusOS Gaming Mode session with Steam fallback, safe mode, recovery | ✅ tests · 🧪 Bazzite |
+
+## Known limitations
+
+* Not yet run against live Xbox services or on a ROG Ally by the maintainers.
+* VA-API frames are copied through system memory (no DMA-BUF zero-copy yet; ADR 0003).
+* Remote Play cannot start a specific game on the console (not a Remote Play capability).
+* No TURN relay: some strict-NAT networks can't do out-of-home Remote Play.
+* Display refresh-rate switching and TDP wattage control are not exposed (power-profiles only).
+* Flatpak: no system volume control, no direct LED access, no installers (documented).
+* Steam Gaming Mode keeps Command Center/Armoury Crate; use View+Menu or M1 there.
+* The resume-after-suspend path relies on the engine's reconnection; not hardware-verified.
+
+## Outstanding blockers
+
+None for building and packaging. Validation needs a ROG Ally, an Xbox account with
+Cloud Gaming, and an Xbox console — see [TESTING.md](TESTING.md).
+
+## Hardware testing required
+
+All 🧪 rows; the checklist is in [TESTING.md](TESTING.md#real-rog-ally-hardware-checklist).
+
+## Next priorities
+
+1. Hardware validation feedback loop (v0.1.x fixes).
+2. Measure decode/render latency and battery on the Ally; DMA-BUF zero-copy if worthwhile.
+3. Suspend/resume handling (logind `PrepareForSleep`) with automatic reconnect.
+4. Touch-first polish (larger hit targets in the guide; swipe rails).
+5. Additional library providers (Steam installed games first).

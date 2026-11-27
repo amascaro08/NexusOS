@@ -1,0 +1,102 @@
+# Bazzite integration
+
+NexusOS integrates in three stages. Stages A and B are ordinary application installs;
+Stage C is optional and explicitly opt-in. All three are **user-local**: nothing is written to
+`/usr` or `/etc`, so Bazzite updates, rollbacks and rebases are unaffected, and removing
+NexusOS restores the system exactly.
+
+Research basis: ublue-os/bazzite `b42cdec6`, ChimeraOS/gamescope-session `73d2da84`,
+InputPlumber `0f4b1995`, Handheld Daemon `144dd638`.
+
+## How Bazzite's Gaming Mode works (handheld/deck images)
+
+* SDDM auto-logs into `gamescope-session-ogui-steam.desktop` (`/usr/lib/sddm/sddm.conf.d/holo.conf`,
+  `/usr/libexec/bazzite-autologin`). Older releases used the `steam` client.
+* That runs `gamescope-session-plus ogui-steam` → the user unit
+  `gamescope-session-plus@ogui-steam.service`, which starts gamescope and then `$CLIENTCMD`.
+* `$CLIENTCMD` comes from session files sourced in order:
+  `/usr/share/gamescope-session-plus/sessions.d/<client>`,
+  `/etc/gamescope-session-plus/sessions.d/<client>`,
+  **`~/.config/gamescope-session-plus/sessions.d/<client>`** (user override — Bazzite's own
+  `ujust configure-opengamepadui` and `_toggle-steamdeck-alias` use it).
+* Desktop ⇄ Gaming Mode switching is done by steamos-manager (`steamosctl
+  switch-to-desktop-mode` / `switch-to-game-mode`; `return-to-gamemode` on the desktop).
+
+## Stage A — standalone application (Desktop Mode)
+
+Install the AppImage ([INSTALLATION.md](INSTALLATION.md)) and launch *NexusOS* from the app
+menu. It opens fullscreen (Settings › System › *Start in fullscreen*; `--windowed` to override)
+and works without Steam.
+
+## Stage B — Steam Gaming Mode
+
+```sh
+nexusos --steam-shortcut add     # with Steam closed; writes a backup of shortcuts.vdf first
+```
+
+Return to Gaming Mode and start NexusOS from the library. NexusOS runs inside Steam's
+gamescope session; quitting it (guide › *Exit NexusOS*) returns to Steam. Disable Steam Input
+for NexusOS so it sees the Ally controller directly.
+
+## Stage C — NexusOS Gaming Session
+
+Opt-in. Gaming Mode then starts NexusOS instead of Steam, with Steam one action away.
+
+```sh
+nexusos --enable-session      # takes effect the next time Gaming Mode starts
+nexusos --session-status
+nexusos --disable-session     # back to Steam
+nexusos --steam-once          # next Gaming Mode start uses Steam once
+```
+
+What `--enable-session` does:
+
+1. Detects the Gaming Mode client (`ogui-steam`, or `steam` on older images) from SDDM's
+   configuration.
+2. Backs up any existing user override for that client to `~/.config/nexusos/session-backup/`.
+3. Writes `~/.config/gamescope-session-plus/sessions.d/<client>` that keeps Bazzite's Steam
+   command as `NEXUSOS_FALLBACK_CMD` and sets `CLIENTCMD` to `~/.local/bin/nexusos-session`.
+
+[`nexusos-session`](../packaging/linux/nexusos-session) then runs NexusOS inside gamescope and:
+
+| Event | Result |
+| --- | --- |
+| Guide › **Switch to Steam** | Steam starts in the same gamescope session |
+| Guide › **Switch to Desktop** | `steamosctl switch-to-desktop-mode` (fallback: `steamos-session-select plasma`) |
+| NexusOS exits normally | Steam starts |
+| NexusOS crashes | Steam starts; after **3 failures within 3 minutes** NexusOS enters *safe mode* and Gaming Mode uses Steam until `--enable-session` is run again |
+| `~/.config/nexusos/boot-steam-once` exists | Steam starts once |
+| NexusOS launcher missing (uninstalled) | Steam starts |
+
+There is therefore always a path back to Steam and Desktop Mode without a terminal.
+
+### Recovery
+
+* From NexusOS: guide › *Switch to Steam* / *Switch to Desktop*.
+* From Steam (after a fallback): *Power › Switch to Desktop*, then `nexusos --disable-session`.
+* From a TTY (Ctrl+Alt+F3 on a keyboard, or SSH):
+  `rm ~/.config/gamescope-session-plus/sessions.d/ogui-steam` (restore
+  `~/.config/nexusos/session-backup/ogui-steam` if you had your own override), then reboot.
+* Booting a previous Bazzite deployment does not undo this (it lives in your home
+  directory); use one of the above.
+
+### What is not done
+
+* NexusOS never edits SDDM configuration, `/etc`, polkit rules or the image, never removes
+  Steam, gamescope, InputPlumber/hhd or the desktop, and never changes the default login
+  session. A separate "NexusOS" entry in the SDDM session list would require writing to
+  `/usr/local/share/wayland-sessions` as root; it is not needed and not offered.
+
+## Hardware services used
+
+| Feature | Interface | Notes |
+| --- | --- | --- |
+| Battery, charging | `/sys/class/power_supply` | read only |
+| Wi-Fi | `/sys/class/net`, `/proc/net/wireless` | read only |
+| Brightness | logind `Session.SetBrightness` | no root; restored values are the user's own |
+| Volume | `wpctl` (PipeWire) | `pactl` fallback |
+| Performance | power-profiles-daemon D-Bus (Bazzite: tuned-ppd) | optional "while streaming" profile, restored after the stream and on exit |
+| Controller | evdev via gilrs; InputPlumber/hhd detected, never reconfigured | |
+| RGB | kernel LED class or hhd settings API | off by default; original lighting restored |
+
+NexusOS installs no daemons and does not take exclusive control of any device.
