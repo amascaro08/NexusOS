@@ -5,6 +5,11 @@ targets = ["x86_64-unknown-linux-gnu"]
 [advisories]
 version = 2
 yanked = "warn"
+ignore = [
+  # Unmaintained (no vulnerability). Used for token expiry and display dates; migration to
+  # `jiff` is tracked in docs/ROADMAP.md.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; migration to jiff planned" },
+]
 
 [licenses]
 version = 2
@@ -12,9 +17,10 @@ confidence-threshold = 0.9
 allow = [
   "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause",
   "BSD-3-Clause", "ISC", "Zlib", "0BSD", "CC0-1.0", "Unlicense", "Unicode-3.0",
-  "MPL-2.0", "WTFPL", "BSL-1.0", "OFL-1.1", "Ubuntu-font-1.0", "LGPL-2.1-or-later",
-  "GPL-3.0-only", "GPL-3.0-or-later", "CDLA-Permissive-2.0", "OpenSSL",
+  "MPL-2.0", "WTFPL", "OFL-1.1", "Ubuntu-font-1.0",
 ]
+# NexusOS's own crates (GPL-3.0-only, publish = false) are not third-party dependencies.
+private = { ignore = true }
 
 [bans]
 multiple-versions = "allow"

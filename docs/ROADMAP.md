@@ -11,6 +11,10 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
+## Maintenance
+
+* Replace `chrono` (unmaintained, RUSTSEC-2026-0543) with `jiff`.
+
 ## After 1.0
 
 * Library providers: Steam (installed games via `steam://rungameid`), Heroic (Epic/GOG),
