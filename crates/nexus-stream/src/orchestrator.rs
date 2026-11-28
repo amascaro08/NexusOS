@@ -945,8 +945,9 @@ impl Shared {
         }
         tracing::info!(
             target: LOG,
-            "Local ICE candidates gathered: {}",
-            local_candidates.len()
+            "Local ICE candidates gathered: {} [{}]",
+            local_candidates.len(),
+            candidate_kinds(&local_candidates)
         );
 
         let remote_candidates = session
@@ -970,9 +971,10 @@ impl Shared {
                 let expanded = IceProcessor.expand_candidates(&candidates);
                 tracing::info!(
                     target: LOG,
-                    "Remote ICE candidates: {} (expanded {})",
+                    "Remote ICE candidates: {} (expanded {}) [{}]",
                     candidates.len(),
-                    expanded.len()
+                    expanded.len(),
+                    candidate_kinds(&expanded)
                 );
                 for candidate in &expanded {
                     if let Err(error) = self.transport.add_remote_ice_candidate(candidate) {
@@ -1855,6 +1857,43 @@ impl Drop for StreamController {
     fn drop(&mut self) {
         replace_task(&mut self.state.lock().lpt_task, None);
     }
+}
+
+/// "udp host ipv4, udp srflx ipv4, …" for the log: candidate kinds only, never addresses.
+fn candidate_kinds(candidates: &[IceCandidatePayload]) -> String {
+    candidates
+        .iter()
+        .map(|c| {
+            let parts: Vec<&str> = c
+                .candidate
+                .trim_start_matches("a=")
+                .split_whitespace()
+                .collect();
+            let proto = parts.get(2).copied().unwrap_or("?").to_ascii_lowercase();
+            let address = parts.get(4).copied().unwrap_or("");
+            let family = if address.ends_with(".local") {
+                "mdns"
+            } else if address.contains(':') {
+                if address.to_ascii_lowercase().starts_with("2001:0:")
+                    || address.starts_with("2001::")
+                {
+                    "teredo"
+                } else {
+                    "ipv6"
+                }
+            } else {
+                "ipv4"
+            };
+            let kind = parts
+                .iter()
+                .position(|p| *p == "typ")
+                .and_then(|i| parts.get(i + 1))
+                .copied()
+                .unwrap_or("?");
+            format!("{proto} {kind} {family}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]

@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.15] - 2026-11-29
+
+### Fixed
+- **Remote Play: no connection to the console (grey screen, no data).** The log showed
+  ICE never forming a candidate pair and failing after 30 s. The WebRTC transport is back
+  to the exact 0.1.3 configuration (one STUN server, gathering waited for in full); the
+  0.1.13 STUN changes were the only connection-level change since Remote Play last worked.
+
+### Added
+- The log lists the kinds of ICE candidates each side offered (udp host ipv4, srflx,
+  Teredo, mDNS…), never addresses, to diagnose connection failures.
+
 ## [0.1.14] - 2026-11-29
 
 ### Fixed
