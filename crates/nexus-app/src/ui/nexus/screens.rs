@@ -875,6 +875,16 @@ pub fn settings(
         }
 
         section(ui, "Controller");
+        if toggle_row(ui, "Swap A and B in games", s.swap_ab).clicked() {
+            s.swap_ab = !s.swap_ab;
+            changed = true;
+        }
+        if s.swap_ab {
+            info(
+                ui,
+                "On: A acts as B and B as A inside games (the NexusOS menus are unchanged).",
+            );
+        }
         let intercept = s.guide_button != "console";
         if option_row(
             ui,
