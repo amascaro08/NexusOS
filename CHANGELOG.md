@@ -2,6 +2,25 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.8] - 2026-11-29
+
+### Fixed
+- **Lighting stuck on blue.** The Ally's kernel LED clamps every zone value to 255, so
+  only a brightness (shown as blue) gets through. NexusOS now sets the colour through
+  the controller's HID interface (feature reports on the ASUS N-KEY device, as Handheld
+  Daemon does) and only falls back to the LED class without it. `nexusos --enable-rgb`
+  also grants access to that interface if Steam's rules don't already.
+- **UI still oversized in Gaming Mode.** Under gamescope the window reports a 3× scale
+  factor; the UI zoom never went below 1×, so it stayed at 3×. The zoom is now relative to
+  the window system's scale (0.5× there, i.e. 1.5× effective at 1080p).
+- **Wrong buttons in Desktop Mode even when launched by Steam.** Steam chooses the
+  controller configuration from the focused X11 window; NexusOS was a native Wayland
+  window on the desktop, so Steam kept its Desktop Layout. Launched by Steam on the
+  desktop, NexusOS now uses X11 (Xwayland). `NEXUSOS_WAYLAND=1` opts out.
+
+### Added
+- `--diagnose` and `--test-rgb` report and test the Ally HID lighting interface.
+
 ## [0.1.7] - 2026-11-28
 
 ### Fixed

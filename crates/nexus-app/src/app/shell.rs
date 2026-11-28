@@ -422,7 +422,7 @@ impl App {
         if let Ok(v) = std::env::var("NEXUSOS_ZOOM")
             && let Ok(z) = v.parse::<f32>()
         {
-            ctx.set_zoom_factor(z.clamp(0.5, 3.0));
+            ctx.set_zoom_factor(z.clamp(0.2, 3.0));
             return;
         }
         let zoom = ui_zoom(physical.x, physical.y, native);
@@ -1027,10 +1027,13 @@ impl App {
 
 /// The zoom that fits the dashboard (laid out for about 1200×720 points) into a window of
 /// `w`×`h` physical pixels: never wider than the window allows, never below 1×.
+///
+/// The result is relative to `native` (the window system's scale factor), so it can be
+/// below 1: under gamescope's Xwayland winit guesses a scale of 3 for the Ally's 1080p
+/// panel, and the UI must then shrink to 0.5× of that.
 pub(super) fn ui_zoom(w: f32, h: f32, native: f32) -> f32 {
-    let by_height = h / 720.0;
-    let by_width = w / 1200.0;
-    (by_height.min(by_width) / native.max(0.1)).clamp(1.0, 2.5)
+    let wanted = (h / 720.0).min(w / 1200.0).clamp(1.0, 2.5);
+    wanted / native.max(0.1)
 }
 
 #[cfg(test)]
@@ -1043,6 +1046,9 @@ mod zoom_tests {
         // gamescope internal resolution on the Ally.
         assert!((ui_zoom(1280.0, 800.0, 1.0) - 1.0667).abs() < 0.01);
         assert_eq!(ui_zoom(1280.0, 720.0, 1.0), 1.0);
-        assert_eq!(ui_zoom(3840.0, 2160.0, 2.0), 1.5);
+        // 4K at a 2x desktop scale: 2.5x effective (the maximum).
+        assert_eq!(ui_zoom(3840.0, 2160.0, 2.0), 1.25);
+        // gamescope Xwayland: winit guesses a scale factor of 3 → 1.5 effective.
+        assert_eq!(ui_zoom(1920.0, 1080.0, 3.0), 0.5);
     }
 }

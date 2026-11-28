@@ -21,6 +21,7 @@
 //!
 //! [`SysRoot`] lets tests point every sysfs/procfs read at a fixture directory.
 
+pub mod ally_hid;
 pub mod audio;
 pub mod color;
 pub mod detect;

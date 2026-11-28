@@ -298,7 +298,29 @@ fn native_options(present_mode: wgpu::PresentMode, fullscreen: bool) -> eframe::
                 .ok_or_else(|| "no wgpu adapter can present to this window".to_owned())
         }));
     }
+    // Desktop Mode, launched by Steam: use Xwayland. Steam picks the controller
+    // configuration from the focused X11 window; for a native Wayland window it keeps
+    // applying its Desktop Layout (wrong buttons). Gaming Mode is X11 already.
+    let force_x11 = cfg!(target_os = "linux")
+        && nexus_app::steam_launch::launched_by_steam()
+        && std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_none()
+        && std::env::var_os("DISPLAY").is_some()
+        && std::env::var_os("NEXUSOS_WAYLAND").is_none();
+    #[cfg(target_os = "linux")]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> = force_x11.then(|| {
+        tracing::info!(target: LOG, "launched by Steam on the desktop: using X11 so Steam applies NexusOS's controller configuration");
+        Box::new(|builder: &mut winit::event_loop::EventLoopBuilder<eframe::UserEvent>| {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            builder.with_x11();
+        }) as eframe::EventLoopBuilderHook
+    });
+    #[cfg(not(target_os = "linux"))]
+    let event_loop_builder = {
+        let _ = force_x11;
+        None
+    };
     eframe::NativeOptions {
+        event_loop_builder,
         viewport: egui::ViewportBuilder::default()
             .with_title(WINDOW_TITLE)
             .with_icon(
@@ -555,9 +577,13 @@ fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
     report.section(
         "RGB",
         format!(
-            "{}\n{}",
+            "{}\n{}\nAlly HID lighting: {}",
             rgb.backend().label(),
-            nexus_platform::rgb::led_status(&root)
+            nexus_platform::rgb::led_status(&root),
+            match nexus_platform::ally_hid::AllyHid::open(&root) {
+                Ok(h) => format!("usable ({})", h.path.display()),
+                Err(e) => e,
+            }
         ),
     );
     drop(rgb);

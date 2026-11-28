@@ -289,8 +289,10 @@ cmd_enable_rgb() {
 # Installed by nexusos-install enable-rgb: lets the desktop user set the ROG Ally
 # joystick-ring colour. Remove with: nexusos --disable-rgb
 ACTION==\"add|change\", SUBSYSTEM==\"leds\", KERNEL==\"*:rgb:joystick_rings\", RUN+=\"/usr/bin/chgrp wheel /sys%p/multi_intensity /sys%p/brightness\", RUN+=\"/usr/bin/chmod g+w /sys%p/multi_intensity /sys%p/brightness\"
+# The Ally's HID lighting interface (colour is set there on current kernels).
+ACTION==\"add|change\", SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"0b05\", ATTRS{idProduct}==\"1abe|1b4c\", GROUP=\"wheel\", MODE=\"0660\"
 RULE
-udevadm control --reload && udevadm trigger --subsystem-match=leds --action=change" \
+udevadm control --reload && udevadm trigger --subsystem-match=leds --action=change && udevadm trigger --subsystem-match=hidraw --action=change" \
     || die "cancelled or failed"
   say "Done. Restart NexusOS, then pick a mode in Settings › Lighting."
 }

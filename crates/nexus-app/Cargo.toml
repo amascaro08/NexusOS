@@ -60,6 +60,7 @@ image = { workspace = true }
 reqwest = { workspace = true }
 clap = { workspace = true }
 sha2 = "0.11"
+winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]
 # AttachConsole for release builds, which use the GUI subsystem (main.rs).

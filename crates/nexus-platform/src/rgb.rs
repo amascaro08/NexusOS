@@ -33,6 +33,7 @@ const LED_NAMES: [&str; 2] = [":rgb:joystick_rings", "multicolor:chassis"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum RgbBackendKind {
+    AllyHid,
     Sysfs,
     HandheldDaemon,
     None,
@@ -41,6 +42,7 @@ pub enum RgbBackendKind {
 impl RgbBackendKind {
     pub fn label(self) -> &'static str {
         match self {
+            RgbBackendKind::AllyHid => "ROG Ally controller (HID)",
             RgbBackendKind::Sysfs => "Kernel LED driver",
             RgbBackendKind::HandheldDaemon => "Handheld Daemon",
             RgbBackendKind::None => "Unavailable",
@@ -50,6 +52,7 @@ impl RgbBackendKind {
     fn min_interval(self) -> Duration {
         match self {
             RgbBackendKind::Sysfs => Duration::from_millis(66),
+            RgbBackendKind::AllyHid => Duration::from_millis(100),
             // hhd applies settings on its own loop; do not flood it.
             RgbBackendKind::HandheldDaemon => Duration::from_millis(600),
             RgbBackendKind::None => Duration::from_secs(3600),
@@ -61,6 +64,38 @@ trait Backend: Send {
     fn kind(&self) -> RgbBackendKind;
     fn write(&mut self, color: Rgb) -> bool;
     fn restore(&mut self);
+}
+
+// ------------------------------------------------------------------ Ally HID
+
+struct AllyHidBackend {
+    hid: crate::ally_hid::AllyHid,
+    logged: bool,
+}
+
+impl Backend for AllyHidBackend {
+    fn kind(&self) -> RgbBackendKind {
+        RgbBackendKind::AllyHid
+    }
+
+    fn write(&mut self, color: Rgb) -> bool {
+        match self.hid.set_color(color) {
+            Ok(()) => {
+                if !self.logged {
+                    self.logged = true;
+                    tracing::info!(target: LOG, "Ally HID lighting: colour set through {}", self.hid.path.display());
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!(target: LOG, "Ally HID lighting write failed: {e}");
+                false
+            }
+        }
+    }
+
+    /// The previous colour cannot be read back from the controller; it is left as set.
+    fn restore(&mut self) {}
 }
 
 // ------------------------------------------------------------------ sysfs
@@ -195,6 +230,33 @@ impl Backend for SysfsLed {
 /// attributes back after every write, then restores the original lighting. Every step is
 /// reported through `report`.
 pub fn self_test(root: &SysRoot, step: std::time::Duration, report: &mut dyn FnMut(String)) {
+    match crate::ally_hid::AllyHid::open(root) {
+        Ok(hid) => {
+            report(format!(
+                "Ally HID lighting interface: {}",
+                hid.path.display()
+            ));
+            for (name, c) in [
+                ("red", Rgb::new(255, 0, 0)),
+                ("green", Rgb::new(0, 255, 0)),
+                ("blue", Rgb::new(0, 0, 255)),
+            ] {
+                report(format!(
+                    "HID {name}: {}",
+                    match hid.set_color(c) {
+                        Ok(()) => "sent".to_owned(),
+                        Err(e) => format!("failed: {e}"),
+                    }
+                ));
+                std::thread::sleep(step);
+            }
+            report(
+                "(the HID path is what NexusOS uses; the LED-class test follows for comparison)"
+                    .into(),
+            );
+        }
+        Err(e) => report(format!("Ally HID lighting interface: {e}")),
+    }
     let Some(mut led) = SysfsLed::find(root) else {
         report(led_status(root));
         if let Some(client) = HhdClient::discover() {
@@ -353,9 +415,20 @@ pub struct RgbController {
 impl RgbController {
     /// Detects a backend; without one the controller is inert.
     pub fn start(root: &SysRoot) -> Self {
-        let backend: Option<Box<dyn Backend>> = SysfsLed::find(root)
+        // Handheld Daemon owns the lights when it runs; otherwise the Ally's HID interface
+        // (the only way to set a colour on current Ally kernels), then the LED class.
+        let backend: Option<Box<dyn Backend>> = HhdRgb::find()
             .map(|b| Box::new(b) as Box<dyn Backend>)
-            .or_else(|| HhdRgb::find().map(|b| Box::new(b) as Box<dyn Backend>));
+            .or_else(|| match crate::ally_hid::AllyHid::open(root) {
+                Ok(hid) => {
+                    Some(Box::new(AllyHidBackend { hid, logged: false }) as Box<dyn Backend>)
+                }
+                Err(e) => {
+                    tracing::info!(target: LOG, "Ally HID lighting unavailable: {e}");
+                    None
+                }
+            })
+            .or_else(|| SysfsLed::find(root).map(|b| Box::new(b) as Box<dyn Backend>));
         let Some(backend) = backend else {
             return Self {
                 tx: None,
