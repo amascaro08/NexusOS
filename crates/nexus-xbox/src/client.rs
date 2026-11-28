@@ -346,7 +346,12 @@ impl XCloudApiClient {
             })
             .cloned()
             .collect();
-        let to_send = if preferred.is_empty() {
+        // Remote Play (xHome) away from home: send every address family. A mobile or
+        // CGNAT network often only reaches the console over IPv6 (or only over IPv4),
+        // so filtering to one family can make out-of-home connections impossible.
+        // Cloud Gaming keeps the single-family behaviour it was tuned with.
+        let home = session_path.contains("sessions/home");
+        let to_send = if home || preferred.is_empty() {
             &sorted
         } else {
             &preferred

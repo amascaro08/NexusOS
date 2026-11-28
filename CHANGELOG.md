@@ -2,6 +2,17 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.13] - 2026-11-29
+
+### Improved — Remote Play away from home
+- Every local address family (IPv4 and IPv6) is offered to the console for Remote Play;
+  before, only one family was sent, which can make out-of-home connections impossible on
+  mobile/CGNAT networks that only reach home over the other one. Cloud Gaming unchanged.
+- Three public STUN servers instead of one, so the public address is still found when one
+  is blocked; candidate gathering waits at most 4 s.
+- (Already in place: the console's Teredo candidates are expanded into direct IPv4
+  candidates.)
+
 ## [0.1.12] - 2026-11-29
 
 ### Fixed

@@ -51,6 +51,8 @@ use webrtc::peer_connection::{
 use webrtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longest wait for ICE gathering before the candidates gathered so far are sent.
+const GATHER_TIMEOUT: Duration = Duration::from_secs(4);
 const SEND_CAPACITY: usize = 64;
 const LOG: &str = "WebRTC";
 type Sink = Arc<Mutex<Option<Box<dyn ConfigurableMediaSink>>>>;
@@ -333,7 +335,14 @@ impl WebRtcTransport {
             events_tx,
             events_rx,
             ice_servers: vec![RTCIceServer {
-                urls: vec!["stun:stun.l.google.com:19302".into()],
+                // Several public STUN servers: if one is blocked or down (some mobile
+                // and hotel networks), server-reflexive candidates still get gathered,
+                // which Remote Play away from home depends on.
+                urls: vec![
+                    "stun:stun.l.google.com:19302".into(),
+                    "stun:stun1.l.google.com:19302".into(),
+                    "stun:stun.cloudflare.com:3478".into(),
+                ],
                 ..Default::default()
             }],
         })
@@ -503,7 +512,17 @@ impl Transport for WebRtcTransport {
                 .await
                 .map_err(other)?;
             // The signaling API exchanges candidates in a batch, not by trickling.
-            gathered.wait_for(|done| *done).await.map_err(other)?;
+            // Bounded: one unreachable STUN server must not hold the connection up;
+            // whatever was gathered by then (host + other STUN answers) is used.
+            match tokio::time::timeout(GATHER_TIMEOUT, gathered.wait_for(|done| *done)).await {
+                Ok(result) => {
+                    result.map_err(other)?;
+                }
+                Err(_) => tracing::info!(
+                    target: "WebRTC",
+                    "ICE gathering still running after {GATHER_TIMEOUT:?}; using the candidates gathered so far"
+                ),
+            }
             Ok(())
         })
     }

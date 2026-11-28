@@ -35,9 +35,11 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
   Enable remote features*, and sign in with the same account. Press Refresh.
 * **Wake doesn't work** — the console must use the *Sleep* power mode (not *Shutdown (energy
   saving)*) and have remote features on.
-* **Out-of-home connection fails** — both networks must allow UDP; strict/symmetric NAT (e.g.
-  CGNAT, some mobile networks) can block peer-to-peer. Try another network; UPnP on the home
-  router helps.
+* **Out-of-home connection fails** — both networks must allow UDP. NexusOS connects
+  directly (no relay server), so it needs at least one side reachable: turn on **UPnP** on the
+  home router (or forward UDP 3074 to the Xbox), check the Xbox's *Settings › Network › Test
+  NAT type* says **Open**, and prefer a network with IPv6 (many phone hotspots have it).
+  Strict NAT on both ends (CGNAT at home *and* away) cannot connect without a relay.
 
 ## Cloud Gaming
 
