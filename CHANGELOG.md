@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.16] - 2026-11-29
+
+### Fixed
+- **NexusOS Gaming Mode session: X/Y swapped and triggers dead.** Without Steam the
+  controller is InputPlumber's "Xbox One Elite 2" pad, for which gilrs has no SDL
+  mapping; its evdev fallback swaps X/Y (BTN_X == BTN_NORTH) and leaves the triggers as
+  plain axes. For unmapped controllers X/Y are corrected and the triggers are read from
+  ABS_Z/ABS_RZ.
+
+### Added
+- **Settings › Controller › Swap A and B in games** (was only in the advanced settings).
+
 ## [0.1.15] - 2026-11-29
 
 ### Fixed

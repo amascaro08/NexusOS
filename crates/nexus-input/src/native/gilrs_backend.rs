@@ -30,6 +30,22 @@ fn trigger(pad: &Gamepad<'_>, button: Button) -> (f32, bool) {
     }
 }
 
+/// A trigger that arrives as an absolute axis (gilrs normalises it to -1 at rest and +1
+/// fully pressed) as `(0..1 value, pressed)`.
+fn axis_trigger(pad: &Gamepad<'_>, axis: Axis) -> (f32, bool) {
+    // No data yet (no event since connect): treat as released, not as the 0.0 midpoint.
+    let Some(data) = pad.axis_data(axis) else {
+        return (0.0, false);
+    };
+    let value = axis_to_trigger(data.value());
+    (value, value > 0.1)
+}
+
+/// `-1..1` axis value to a `0..1` trigger value.
+pub fn axis_to_trigger(v: f32) -> f32 {
+    ((v + 1.0) / 2.0).clamp(0.0, 1.0)
+}
+
 /// Whether the controller exposes its D-pad as a hat switch (macOS IOKit, evdev).
 fn has_hat(pad: &Gamepad<'_>) -> bool {
     pad.axis_code(Axis::DPadX).is_some() || pad.axis_code(Axis::DPadY).is_some()
@@ -74,8 +90,18 @@ pub fn map_gamepad(pad: &Gamepad<'_>) -> RawGamepadState {
         (Button::DPadRight, GamepadButtons::DPAD_RIGHT),
     ];
     let mut state = RawGamepadState::default();
+    // No SDL mapping for this controller (e.g. InputPlumber's "Xbox One Elite 2" pad in
+    // a Gaming Mode session without Steam): gilrs falls back to evdev names. The kernel
+    // reports the Xbox X button as BTN_X == BTN_NORTH and Y as BTN_Y == BTN_WEST, so the
+    // fallback swaps them, and the triggers arrive as plain ABS_Z/ABS_RZ axes.
+    let unmapped = pad.mapping_source() == gilrs::MappingSource::Driver;
     for (button, bit) in BUTTONS {
         if pad.is_pressed(button) {
+            let bit = match (unmapped, bit) {
+                (true, b) if b == GamepadButtons::X => GamepadButtons::Y,
+                (true, b) if b == GamepadButtons::Y => GamepadButtons::X,
+                (_, b) => b,
+            };
             state.buttons.insert(bit);
         }
     }
@@ -99,8 +125,14 @@ pub fn map_gamepad(pad: &Gamepad<'_>) -> RawGamepadState {
         pad.value(Axis::RightStickX).clamp(-1.0, 1.0),
         pad.value(Axis::RightStickY).clamp(-1.0, 1.0),
     );
-    let (left, left_pressed) = trigger(pad, Button::LeftTrigger2);
-    let (right, right_pressed) = trigger(pad, Button::RightTrigger2);
+    let (mut left, mut left_pressed) = trigger(pad, Button::LeftTrigger2);
+    let (mut right, mut right_pressed) = trigger(pad, Button::RightTrigger2);
+    if unmapped && pad.button_data(Button::LeftTrigger2).is_none() {
+        (left, left_pressed) = axis_trigger(pad, Axis::LeftZ);
+    }
+    if unmapped && pad.button_data(Button::RightTrigger2).is_none() {
+        (right, right_pressed) = axis_trigger(pad, Axis::RightZ);
+    }
     state.left_trigger = left;
     state.right_trigger = right;
     state.left_trigger_pressed = left_pressed;
@@ -401,6 +433,13 @@ impl Backend for GilrsBackend {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trigger_axis_rest_is_zero_and_full_is_one() {
+        assert_eq!(super::axis_to_trigger(-1.0), 0.0);
+        assert_eq!(super::axis_to_trigger(1.0), 1.0);
+        assert_eq!(super::axis_to_trigger(0.0), 0.5);
+    }
+
     use super::*;
 
     #[test]
