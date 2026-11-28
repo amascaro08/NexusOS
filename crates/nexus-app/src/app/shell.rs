@@ -182,7 +182,8 @@ impl App {
         }
     }
 
-    /// If no controller is visible 2 s after start and InputPlumber is presenting a
+    /// If no controller (or only Steam's virtual gamepad) is visible 2 s after start and
+    /// InputPlumber is presenting a
     /// gamepad only Steam can read (Steam Deck type), ask it to present an Xbox Elite
     /// controller while NexusOS runs. Done once; restored on exit. Disable with
     /// `NEXUSOS_NO_INPUTPLUMBER_SWITCH=1`.
@@ -196,7 +197,12 @@ impl App {
         let inputplumber = self.nexus.platform.as_ref().is_some_and(|p| {
             p.with(|s| s.system.input_manager == nexus_platform::detect::InputManager::InputPlumber)
         });
-        if poller.sample().connected {
+        let sample = poller.sample();
+        // Steam's virtual gamepad doesn't count: it carries the controller with Steam
+        // Input's remapping (e.g. its desktop layout), so the controls come out wrong.
+        let steam_virtual = sample.connected
+            && nexus_input::native::gilrs_backend::controller_rank(&sample.name) >= 3;
+        if sample.connected && !steam_virtual {
             self.nexus.ip_tried = true;
             return;
         }

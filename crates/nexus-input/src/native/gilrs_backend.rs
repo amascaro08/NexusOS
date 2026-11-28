@@ -235,6 +235,23 @@ impl GilrsBackend {
                 EventType::AxisChanged(_, value, _) => value.abs() > 0.6,
                 _ => false,
             };
+            // Never hand control to a worse-ranked pad (Steam's virtual gamepad, which
+            // echoes the real controller with Steam's remapping) while a better one is
+            // connected; and prefer a better pad as soon as it appears.
+            let rank_of = |id: GamepadId| {
+                gilrs
+                    .connected_gamepad(id)
+                    .map_or(u8::MAX, |p| controller_rank(p.name()))
+            };
+            let best_connected = gilrs
+                .gamepads()
+                .map(|(_, p)| controller_rank(p.name()))
+                .min()
+                .unwrap_or(u8::MAX);
+            let candidate_rank = rank_of(event.id);
+            let better_arrived = matches!(event.event, EventType::Connected)
+                && self.active.is_some_and(|a| candidate_rank < rank_of(a));
+            let used = (used && candidate_rank <= best_connected) || better_arrived;
             if used && self.active != Some(event.id) {
                 info!(
                     target: "Controller",

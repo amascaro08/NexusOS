@@ -54,7 +54,9 @@ rear paddles).
 Some Bazzite setups make InputPlumber present the Ally as a Steam Deck controller
 (`deck-uhid`), which only Steam can read. If NexusOS sees no controller 2 seconds after
 starting, it asks InputPlumber (over its D-Bus API, allowed for the desktop user) to
-present an **Xbox Elite** controller instead while NexusOS runs, and restores the original
+present an **Xbox Elite** controller instead while NexusOS runs (the same happens when the
+only controller visible is Steam's "Steam Virtual Gamepad", which carries Steam Input's
+remapping and is never used while a real controller is connected), and restores the original
 when NexusOS exits. `nexusos --diagnose` shows what InputPlumber presents. Disable the
 switch with `NEXUSOS_NO_INPUTPLUMBER_SWITCH=1`.
 

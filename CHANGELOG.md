@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.3] - 2026-11-28
+
+### Fixed
+- Wrong controls when Steam is running: NexusOS could use Steam's "Steam Virtual Gamepad",
+  which carries the controller with Steam Input's remapping. Steam's virtual pad no longer
+  counts as a controller: NexusOS asks InputPlumber to present an Xbox controller instead,
+  never switches to the Steam pad while a real controller is connected, and moves to the
+  real controller as soon as it appears.
+
 ## [0.1.2] - 2026-11-28
 
 ### Fixed
