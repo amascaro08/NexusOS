@@ -79,7 +79,7 @@ flatpak install --user ./NexusOS-vX.Y.Z-linux-x86_64.flatpak
 flatpak run io.github.amascaro08.NexusOS
 ```
 
-The Flatpak needs the Flathub `org.freedesktop.Platform//24.08` runtime (Bazzite has Flathub
+The Flatpak needs the Flathub `org.freedesktop.Platform//25.08` runtime (Bazzite has Flathub
 configured).
 
 ### Flatpak permissions

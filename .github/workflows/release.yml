@@ -154,7 +154,9 @@ jobs:
         run: |
           cp packaging/linux/nexusos-install.sh out/
           cd out
-          sha256sum NexusOS-*.AppImage NexusOS-*.flatpak nexusos-install.sh 2>/dev/null > SHA256SUMS
+          # Only files that exist: the Flatpak is optional (it may not have built).
+          shopt -s nullglob
+          sha256sum NexusOS-*.AppImage NexusOS-*.flatpak nexusos-install.sh > SHA256SUMS
           cat SHA256SUMS
       - name: Release notes
         run: |
