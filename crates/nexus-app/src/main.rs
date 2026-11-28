@@ -226,7 +226,8 @@ fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>
     } else {
         wgpu::Limits::default()
     };
-    let desired = wgpu::Features::TIMESTAMP_QUERY;
+    // DMA-BUF import is what the zero-copy video path needs (Linux, Vulkan).
+    let desired = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
     let required_features = adapter.features() & desired;
     wgpu::DeviceDescriptor {
         label: Some("nexusos wgpu device"),
@@ -397,13 +398,32 @@ fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
     report.section(
         "Hardware",
         format!(
-            "battery: {:?}\nnetwork: {:?}\nbacklight: {:?}\nmixer: {:?}\npower profiles: {:?}",
+            "battery: {:?}\nnetwork: {:?}\nbacklight: {:?}\nmixer: {:?}\npower profiles: {:?}\npower limit (steamos-manager): {:?}",
             nexus_platform::power::read_battery(&root),
             nexus_platform::network::read_network(&root),
             nexus_platform::display::read_backlight(&root),
             nexus_platform::audio::detect_backend(),
             nexus_platform::perf::read_profiles(),
+            nexus_platform::perf::read_tdp(),
         ),
+    );
+    let boot = nexus_app::boot_session::status();
+    report.section(
+        "Gaming Mode session",
+        format!(
+            "gamescope-session-plus: {}\ninstalled: {}\nNexusOS session enabled: {}\nsafe mode: {}",
+            boot.available, boot.installed, boot.enabled, boot.safe_mode
+        ),
+    );
+    report.section(
+        "Updates",
+        match nexus_app::updater::running_appimage() {
+            Ok(path) => format!(
+                "self-update: available ({})",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            Err(reason) => format!("self-update: {reason}"),
+        },
     );
     report.section(
         "InputPlumber",

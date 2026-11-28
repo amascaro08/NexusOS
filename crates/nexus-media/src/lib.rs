@@ -38,4 +38,6 @@ pub use fallback::{
     Backend, FallbackConfig, FallbackDecoder, FallbackStatus, SESSION_CREATION_CALLS, SwitchReason,
 };
 pub use frame::{ColorInfo, Frame, NativeBuffer, YCbCrMatrix};
+#[cfg(target_os = "linux")]
+pub use frame::{DmaBufFrame, DmaBufPlane, HwFrame};
 pub use opus::OpusDecoder;

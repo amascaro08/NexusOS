@@ -175,6 +175,10 @@ struct NexusGroup {
     stream_power_profile: Option<String>,
     ui_sounds: Option<bool>,
     fullscreen: Option<bool>,
+    stream_tdp_watts: Option<u32>,
+    sleep_reconnect: Option<bool>,
+    zero_copy_video: Option<bool>,
+    update_check: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -226,6 +230,10 @@ impl SettingsFile {
                 stream_power_profile: Some(s.stream_power_profile.clone()),
                 ui_sounds: Some(s.ui_sounds),
                 fullscreen: Some(s.fullscreen),
+                stream_tdp_watts: Some(s.stream_tdp_watts),
+                sleep_reconnect: Some(s.sleep_reconnect),
+                zero_copy_video: Some(s.zero_copy_video),
+                update_check: Some(s.update_check),
             },
         }
     }
@@ -290,6 +298,14 @@ impl SettingsFile {
                 .unwrap_or(d.stream_power_profile),
             ui_sounds: self.nexus.ui_sounds.unwrap_or(d.ui_sounds),
             fullscreen: self.nexus.fullscreen.unwrap_or(d.fullscreen),
+            stream_tdp_watts: self
+                .nexus
+                .stream_tdp_watts
+                .map(|w| w.min(60))
+                .unwrap_or(d.stream_tdp_watts),
+            sleep_reconnect: self.nexus.sleep_reconnect.unwrap_or(d.sleep_reconnect),
+            zero_copy_video: self.nexus.zero_copy_video.unwrap_or(d.zero_copy_video),
+            update_check: self.nexus.update_check.unwrap_or(d.update_check),
         }
     }
 }
@@ -588,6 +604,10 @@ mod tests {
             stream_power_profile: "performance".into(),
             ui_sounds: false,
             fullscreen: false,
+            stream_tdp_watts: 25,
+            sleep_reconnect: false,
+            zero_copy_video: true,
+            update_check: false,
         };
         let parsed = from_json(&to_json(&settings)).expect("valid json");
         assert_eq!(parsed, settings);

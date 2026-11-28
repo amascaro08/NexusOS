@@ -100,7 +100,7 @@ impl Default for FfmpegConfig {
     fn default() -> Self {
         Self {
             hwaccel: Hwaccel::from_env(),
-            native_frames: true,
+            native_frames: cfg!(target_os = "macos"),
             complete_frames: true,
         }
     }
@@ -496,6 +496,11 @@ fn open_codec(config: &FfmpegConfig) -> Result<OpenCodec> {
             return Err(Error::Unavailable("avcodec_alloc_context3 failed".into()));
         }
         let hwaccel_active = attach_hwaccel(ctx, config.hwaccel);
+        if hwaccel_active && config.native_frames && config.hwaccel == Hwaccel::Vaapi {
+            // Frames handed to the GPU stay out of the surface pool until it is done with
+            // them (up to ~3 in flight), so give the pool room.
+            (*ctx).extra_hw_frames = 6;
+        }
         // Low latency: a single thread avoids the frame reordering delay an auto-threaded
         // decoder introduces, which matters for a game stream.
         (*ctx).thread_count = 1;
@@ -519,6 +524,114 @@ fn open_codec(config: &FfmpegConfig) -> Result<OpenCodec> {
         hwaccel_active,
         native_frames: config.native_frames,
     })
+}
+
+/// NexusOS: VA-API surface → DMA-BUF export (`av_hwframe_map` to `AV_PIX_FMT_DRM_PRIME`).
+#[cfg(target_os = "linux")]
+mod dmabuf {
+    use std::os::fd::BorrowedFd;
+    use std::ptr::NonNull;
+    use std::sync::Arc;
+
+    use super::{ffi, ffmpeg};
+    use crate::frame::{DmaBufFrame, DmaBufPlane, HwFrame, NativeBuffer};
+
+    const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+
+    /// An owned `AVFrame` reference.
+    struct OwnedFrame(NonNull<ffi::AVFrame>);
+
+    // SAFETY: an AVFrame reference is only read (transfer/map) and freed; FFmpeg's buffer
+    // refcounting is atomic, and VA-API calls are serialised by libva's display lock.
+    unsafe impl Send for OwnedFrame {}
+    // SAFETY: see above.
+    unsafe impl Sync for OwnedFrame {}
+
+    impl Drop for OwnedFrame {
+        fn drop(&mut self) {
+            let mut p = self.0.as_ptr();
+            // SAFETY: we own this reference.
+            unsafe { ffi::av_frame_free(&mut p) };
+        }
+    }
+
+    /// Keeps the VA-API surface (and its DRM mapping) alive; reads it back on request.
+    struct VaapiFrame {
+        hw: OwnedFrame,
+        _mapped: OwnedFrame,
+    }
+
+    impl HwFrame for VaapiFrame {
+        fn read_nv12(&self) -> Option<NativeBuffer> {
+            let mut software = ffmpeg::frame::Video::empty();
+            // SAFETY: `software` is empty; `hw` is a valid VA-API frame.
+            let status = unsafe {
+                ffi::av_hwframe_transfer_data(software.as_mut_ptr(), self.hw.0.as_ptr(), 0)
+            };
+            (status >= 0 && software.format() == ffmpeg::util::format::Pixel::NV12)
+                .then(|| super::nv12_from_nv12(&software))
+        }
+    }
+
+    /// # Safety
+    /// `hw` must be a valid `AV_PIX_FMT_VAAPI` frame.
+    pub(super) unsafe fn export(hw: *const ffi::AVFrame) -> Result<DmaBufFrame, String> {
+        // SAFETY: plain allocation; the result is checked.
+        let mapped = NonNull::new(unsafe { ffi::av_frame_alloc() }).ok_or("av_frame_alloc")?;
+        let mapped = OwnedFrame(mapped);
+        // SAFETY: `mapped` is a fresh frame; `hw` valid per the contract.
+        let status = unsafe {
+            (*mapped.0.as_ptr()).format = ffi::AVPixelFormat::AV_PIX_FMT_DRM_PRIME as i32;
+            ffi::av_hwframe_map(mapped.0.as_ptr(), hw, ffi::AV_HWFRAME_MAP_READ as i32)
+        };
+        if status < 0 {
+            return Err(format!("av_hwframe_map to DRM PRIME failed ({status})"));
+        }
+        // SAFETY: for DRM_PRIME frames `data[0]` is an AVDRMFrameDescriptor owned by the frame.
+        let desc = unsafe { &*((*mapped.0.as_ptr()).data[0] as *const ffi::AVDRMFrameDescriptor) };
+        let mut planes = Vec::new();
+        for layer in desc.layers.iter().take(desc.nb_layers.clamp(0, 4) as usize) {
+            for plane in layer
+                .planes
+                .iter()
+                .take(layer.nb_planes.clamp(0, 4) as usize)
+            {
+                let index = plane.object_index;
+                if !(0..desc.nb_objects).contains(&index) {
+                    return Err("DRM plane refers to a missing object".into());
+                }
+                let object = &desc.objects[index as usize];
+                if object.format_modifier == DRM_FORMAT_MOD_INVALID {
+                    return Err("the driver exported no format modifier".into());
+                }
+                // SAFETY: the fd stays open while `mapped` lives; we duplicate it.
+                let fd = unsafe { BorrowedFd::borrow_raw(object.fd) }
+                    .try_clone_to_owned()
+                    .map_err(|e| format!("dup: {e}"))?;
+                planes.push(DmaBufPlane {
+                    fd,
+                    offset: plane.offset.max(0) as u64,
+                    pitch: plane.pitch.max(0) as u64,
+                    modifier: object.format_modifier,
+                });
+            }
+        }
+        if planes.len() != 2 {
+            return Err(format!("expected 2 NV12 planes, got {}", planes.len()));
+        }
+        // SAFETY: `hw` is valid; av_frame_clone adds a reference to its buffers.
+        let hw = NonNull::new(unsafe { ffi::av_frame_clone(hw) }).ok_or("av_frame_clone")?;
+        let uv = planes.pop().expect("two planes");
+        let y = planes.pop().expect("two planes");
+        Ok(DmaBufFrame {
+            y,
+            uv,
+            owner: Arc::new(VaapiFrame {
+                hw: OwnedFrame(hw),
+                _mapped: mapped,
+            }),
+        })
+    }
 }
 
 /// `av_hwdevice_ctx_create(AV_HWDEVICE_TYPE_VIDEOTOOLBOX)` + the `get_format` callback.
@@ -706,6 +819,28 @@ fn convert_frame(
                     t_submitted,
                     t_decoded,
                 }));
+            }
+        }
+        // NexusOS: hand VA-API surfaces to the GPU as DMA-BUFs (zero-copy) when enabled.
+        #[cfg(target_os = "linux")]
+        if format == Pixel::VAAPI && codec.native_frames {
+            // SAFETY: `codec.frame` is a valid AV_PIX_FMT_VAAPI frame.
+            match unsafe { dmabuf::export(codec.frame.as_ptr()) } {
+                Ok(d) => {
+                    return Ok(Some(Frame {
+                        buf: NativeBuffer::DmaBuf(d),
+                        width,
+                        height,
+                        color,
+                        t_received,
+                        t_submitted,
+                        t_decoded,
+                    }));
+                }
+                Err(e) => {
+                    tracing::warn!(target: LOG, "DMA-BUF export failed ({e}); copying frames through system memory for the rest of the stream");
+                    codec.native_frames = false;
+                }
             }
         }
         // The CPU fallback (`nativeVideoEnabled == false`) and every VAAPI frame: download
@@ -963,7 +1098,7 @@ mod tests {
     #[test]
     fn default_config_matches_pipeline_decoder() {
         let config = FfmpegConfig::default();
-        assert!(config.native_frames);
+        assert_eq!(config.native_frames, cfg!(target_os = "macos"));
         assert!(config.complete_frames);
         let expected = if std::env::var_os(SOFTWARE_VIDEO_ENV).is_some() {
             Hwaccel::None
@@ -1251,7 +1386,7 @@ mod tests {
         let (sink, frames) = collecting_sink();
         let config = FfmpegConfig {
             hwaccel: Hwaccel::Vaapi,
-            native_frames: true,
+            native_frames: false,
             complete_frames: true,
         };
         let mut decoder = FfmpegDecoder::new(config, sink);

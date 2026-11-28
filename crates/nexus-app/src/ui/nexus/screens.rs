@@ -846,6 +846,24 @@ pub fn settings(
             s.stream_profile = "custom".into();
             changed = true;
         }
+        if toggle_row(ui, "Zero-copy video (experimental)", s.zero_copy_video).clicked() {
+            s.zero_copy_video = !s.zero_copy_video;
+            changed = true;
+        }
+        info(
+            ui,
+            "Shows hardware-decoded frames without copying them through system memory: lower latency and battery use. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
+        );
+        if toggle_row(
+            ui,
+            "End the stream on sleep, reconnect on wake",
+            s.sleep_reconnect,
+        )
+        .clicked()
+        {
+            s.sleep_reconnect = !s.sleep_reconnect;
+            changed = true;
+        }
         if row_button(
             ui,
             "Advanced streaming & controller settings",
@@ -987,7 +1005,44 @@ pub fn settings(
             } else {
                 info(
                     ui,
-                    "Power profiles: not available (power-profiles-daemon not found).",
+                    "Power profiles: not available (neither power-profiles-daemon nor steamos-manager found).",
+                );
+            }
+            if let Some(tdp) = &platform.tdp {
+                info(
+                    ui,
+                    &format!(
+                        "Power limit now: {} W{}",
+                        tdp.current,
+                        if tdp.max > tdp.min {
+                            format!(" (this device: {}–{} W)", tdp.min, tdp.max)
+                        } else {
+                            String::new()
+                        }
+                    ),
+                );
+                let choices = tdp_choices(tdp);
+                let label = if s.stream_tdp_watts == 0 {
+                    "Don't change".to_owned()
+                } else {
+                    format!("{} W", s.stream_tdp_watts)
+                };
+                if cycle_row(ui, "Power limit while streaming", &label).clicked() {
+                    let i = choices
+                        .iter()
+                        .position(|w| *w == s.stream_tdp_watts)
+                        .unwrap_or(0);
+                    s.stream_tdp_watts = choices[(i + 1) % choices.len()];
+                    changed = true;
+                }
+                info(
+                    ui,
+                    "Set by steamos-manager, the service Steam's Quick Access menu uses; restored when the stream ends. Streaming needs little power: 8–12 W saves battery.",
+                );
+            } else if s.stream_tdp_watts > 0 {
+                info(
+                    ui,
+                    "Power limit: not available on this system (steamos-manager not found).",
                 );
             }
             if let Some(b) = &platform.backlight {
@@ -1008,6 +1063,73 @@ pub fn settings(
             s.fullscreen = !s.fullscreen;
             changed = true;
         }
+
+        section(ui, "Gaming Mode");
+        let boot = cx.boot_session;
+        if !boot.available {
+            info(
+                ui,
+                "Starting NexusOS instead of Steam needs Bazzite's Gaming Mode (gamescope-session-plus); not found on this system.",
+            );
+        } else if !boot.installed && !boot.enabled {
+            info(
+                ui,
+                "Install NexusOS first (in Desktop Mode: run the AppImage with --install), then this option appears.",
+            );
+        } else {
+            let label = if cx.boot_session_busy {
+                "Start NexusOS instead of Steam (working…)"
+            } else {
+                "Start NexusOS instead of Steam in Gaming Mode"
+            };
+            if toggle_row(ui, label, boot.enabled).clicked() && !cx.boot_session_busy {
+                actions.push(DashAction::SetBootSession(!boot.enabled));
+            }
+            info(
+                ui,
+                "Takes effect the next time Gaming Mode starts. Steam is always one step away: guide › Switch to Steam, and NexusOS falls back to Steam automatically if it fails to start three times.",
+            );
+            if boot.enabled && boot.safe_mode {
+                info(
+                    ui,
+                    "Safe mode: NexusOS failed to start repeatedly, so Gaming Mode is using Steam. Turn this off and on again to retry.",
+                );
+            }
+        }
+
+        section(ui, "Updates");
+        info(ui, &update_text(cx.update, cx.app_version));
+        match cx.update {
+            crate::updater::UpdateStatus::Available { notes, .. } => {
+                if !notes.trim().is_empty() {
+                    info(ui, notes.trim());
+                }
+                if row_button(ui, "Download and install", Icon::External).clicked() {
+                    actions.push(DashAction::InstallUpdate);
+                }
+            }
+            crate::updater::UpdateStatus::Ready { .. } => {
+                if row_button(ui, "Restart NexusOS now", Icon::Play).clicked() {
+                    actions.push(DashAction::RestartForUpdate);
+                }
+            }
+            crate::updater::UpdateStatus::Checking
+            | crate::updater::UpdateStatus::Downloading { .. }
+            | crate::updater::UpdateStatus::Unsupported(_) => {}
+            _ => {
+                if row_button(ui, "Check for updates", Icon::Refresh).clicked() {
+                    actions.push(DashAction::CheckForUpdate);
+                }
+            }
+        }
+        if toggle_row(ui, "Check for updates at start-up", s.update_check).clicked() {
+            s.update_check = !s.update_check;
+            changed = true;
+        }
+        info(
+            ui,
+            "Updates come from the project's GitHub releases and are only installed when you choose; each download is checked against the release's SHA-256 checksum.",
+        );
 
         section(ui, "Account");
         let who = cx
@@ -1062,13 +1184,58 @@ pub fn settings(
     hints(ui, &[("A", "Select"), ("B", "Back"), ("LB/RB", "Tabs")]);
 }
 
+/// Power limits to cycle through: "don't change", then common values in the device range.
+fn tdp_choices(tdp: &nexus_platform::perf::TdpLimits) -> Vec<u32> {
+    let mut v = vec![0];
+    for w in [6, 8, 10, 12, 15, 18, 20, 25, 30, 35] {
+        if tdp.max <= tdp.min || (tdp.min..=tdp.max).contains(&w) {
+            v.push(w);
+        }
+    }
+    v
+}
+
+fn update_text(status: &crate::updater::UpdateStatus, current: &str) -> String {
+    use crate::updater::UpdateStatus as U;
+    match status {
+        U::Idle => format!("NexusOS {current}."),
+        U::Checking => "Checking for updates…".into(),
+        U::UpToDate => format!("NexusOS {current} is the latest version."),
+        U::Available { version, .. } => {
+            format!("NexusOS {version} is available (you have {current}).")
+        }
+        U::Downloading {
+            version,
+            done,
+            total,
+        } => {
+            if *total > 0 {
+                format!(
+                    "Downloading NexusOS {version}: {:.0}% of {:.0} MB",
+                    *done as f64 * 100.0 / *total as f64,
+                    *total as f64 / 1e6
+                )
+            } else {
+                "Downloading…".into()
+            }
+        }
+        U::Ready { version } => format!("NexusOS {version} is installed. Restart to use it."),
+        U::Unsupported(reason) => reason.clone(),
+        U::Failed(e) => format!("Update failed: {e}"),
+    }
+}
+
 fn section(ui: &mut Ui, title: &str) {
     ui.add_space(14.0);
     ui.label(egui::RichText::new(title).color(TEXT).size(21.0).strong());
 }
 
 fn info(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).color(TEXT_DIM).size(14.0));
+    let width = ui.available_width().min(860.0);
+    ui.allocate_ui(vec2(width, 0.0), |ui| {
+        ui.set_max_width(width);
+        ui.add(egui::Label::new(egui::RichText::new(text).color(TEXT_DIM).size(14.0)).wrap());
+    });
 }
 
 fn row_frame(ui: &mut Ui, label: &str, height: f32) -> (Rect, egui::Response, bool) {

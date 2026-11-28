@@ -70,6 +70,12 @@ pub struct DashCtx<'a> {
     pub log_path: Option<&'a std::path::Path>,
     /// A stream is running in the background (guide "Home").
     pub stream_minimised: bool,
+    /// In-app update state (Settings › Updates).
+    pub update: &'a crate::updater::UpdateStatus,
+    /// "Start NexusOS in Gaming Mode" state.
+    pub boot_session: &'a crate::boot_session::BootSessionStatus,
+    /// A boot-session change is running.
+    pub boot_session_busy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +92,10 @@ pub enum DashAction {
     SignOut,
     ExportDiagnostics,
     ResumeStream,
+    CheckForUpdate,
+    InstallUpdate,
+    RestartForUpdate,
+    SetBootSession(bool),
     Exit,
 }
 

@@ -473,13 +473,15 @@ fn video(ui: &mut Ui, s: &mut AppSettings) -> bool {
                 "NVIDIA RTX / Intel driver AI upscaling; turn on RTX Video Super resolution in the NVIDIA app (falls back to FSR when off)",
             ),
         ];
-        // VSR only exists on Windows; elsewhere the panel keeps its two cards.
-        let shown = if cfg!(windows) {
-            &cards[..]
-        } else {
-            &cards[..2]
-        };
-        for &(value, title, subtitle) in shown {
+        // MetalFX only exists on macOS and VSR only on Windows; Linux shows FSR alone.
+        let shown: Vec<_> = cards
+            .iter()
+            .filter(|(value, ..)| {
+                (*value != "metalfx" || cfg!(target_os = "macos"))
+                    && (*value != "vsr" || cfg!(windows))
+            })
+            .collect();
+        for &&(value, title, subtitle) in &shown {
             if kit::radio_card(ui, current == value, title, subtitle).clicked() && current != value
             {
                 s.upscaler = value.to_owned();
@@ -988,7 +990,7 @@ fn account(ui: &mut Ui, s: &mut AppSettings, out: &mut SheetOutput) -> bool {
     heading(
         ui,
         "Session",
-        "Forget the tokens stored in your Keychain. You will need a new device code to sign in again.",
+        "Forget the tokens stored on this device. You will need a new device code to sign in again.",
     );
     if Button::new(LABEL_SIGN_OUT)
         .icon(Icon::SignOut)
@@ -1025,7 +1027,7 @@ fn about(ui: &mut Ui, version: &str) {
     );
     heading(
         ui,
-        "Xbox Cloud Gaming for your Mac",
+        "Xbox Cloud Gaming and Remote Play for Linux handhelds",
         "Hardware-decoded video, GPU upscaling and a native WebRTC stack built for low latency.",
     );
     heading(

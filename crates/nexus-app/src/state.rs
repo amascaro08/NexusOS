@@ -262,6 +262,8 @@ pub struct StreamSnapshot {
     pub diagnostics_requests: u64,
     /// NexusOS: the active stream is Remote Play to a console (not Cloud Gaming).
     pub is_home: bool,
+    /// NexusOS: the command that started the current stream (to reconnect after sleep).
+    pub last_start: Option<StreamCommand>,
 }
 
 impl StreamSnapshot {
@@ -402,6 +404,14 @@ pub struct AppSettings {
     pub ui_sounds: bool,
     /// Start in fullscreen.
     pub fullscreen: bool,
+    /// Power limit (watts) to set through steamos-manager while streaming (0 = leave it).
+    pub stream_tdp_watts: u32,
+    /// Before the system sleeps, end the stream cleanly; after waking, reconnect.
+    pub sleep_reconnect: bool,
+    /// Experimental: show VA-API frames without copying them through system memory.
+    pub zero_copy_video: bool,
+    /// Check GitHub for a newer NexusOS release at start-up.
+    pub update_check: bool,
 }
 
 impl Default for AppSettings {
@@ -439,6 +449,10 @@ impl Default for AppSettings {
             stream_power_profile: String::new(),
             ui_sounds: true,
             fullscreen: true,
+            stream_tdp_watts: 0,
+            sleep_reconnect: true,
+            zero_copy_video: false,
+            update_check: true,
         }
     }
 }

@@ -90,7 +90,7 @@ pub fn auth_layout(ui: &mut Ui, card_height: f32, card: impl FnOnce(&mut Ui)) {
         let headline = widgets::paint_wrapped(
             ui,
             pos2(left, y),
-            "Your Game Pass library, streamed to your Mac.",
+            "Your Game Pass library and your Xbox, on your handheld.",
             font_w(44.0, Weight::Bold),
             theme::TEXT_PRIMARY,
             col_w,
@@ -106,7 +106,7 @@ pub fn auth_layout(ui: &mut Ui, card_height: f32, card: impl FnOnce(&mut Ui)) {
             (
                 Icon::Sparkle,
                 "Sharper than the stream",
-                "FSR or MetalFX upscaling to your display, up to 4K.",
+                "FSR upscaling to your display, up to 4K.",
             ),
             (
                 Icon::Gamepad,

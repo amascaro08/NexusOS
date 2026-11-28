@@ -34,13 +34,16 @@ live-service validation · 🚧 in progress · ⏳ planned
 ## Known limitations
 
 * Not yet run against live Xbox services or on a ROG Ally by the maintainers.
-* VA-API frames are copied through system memory (no DMA-BUF zero-copy yet; ADR 0003).
+* DMA-BUF zero-copy video is experimental and off by default (Settings › Streaming); not
+  yet verified on the Ally. The default path copies VA-API frames through system memory.
 * Remote Play cannot start a specific game on the console (not a Remote Play capability).
 * No TURN relay: some strict-NAT networks can't do out-of-home Remote Play.
-* Display refresh-rate switching and TDP wattage control are not exposed (power-profiles only).
+* Display refresh-rate switching is not exposed. TDP control needs steamos-manager
+  (Bazzite 45+); not yet verified on the Ally.
 * Flatpak: no system volume control, no direct LED access, no installers (documented).
 * Steam Gaming Mode keeps Command Center/Armoury Crate; use View+Menu or M1 there.
-* The resume-after-suspend path relies on the engine's reconnection; not hardware-verified.
+* Sleep/wake: the stream is ended before sleep and restarted after wake (logind
+  `PrepareForSleep`); not hardware-verified.
 
 ## Outstanding blockers
 
@@ -54,7 +57,6 @@ All 🧪 rows; the checklist is in [TESTING.md](TESTING.md#real-rog-ally-hardwar
 ## Next priorities
 
 1. Hardware validation feedback loop (v0.1.x fixes).
-2. Measure decode/render latency and battery on the Ally; DMA-BUF zero-copy if worthwhile.
-3. Suspend/resume handling (logind `PrepareForSleep`) with automatic reconnect.
-4. Touch-first polish (larger hit targets in the guide; swipe rails).
-5. Additional library providers (Steam installed games first).
+2. Verify on the Ally: zero-copy video, power limit, sleep/wake reconnect, in-app updates.
+3. Touch-first polish (larger hit targets in the guide; swipe rails).
+4. Additional library providers (Steam installed games first).

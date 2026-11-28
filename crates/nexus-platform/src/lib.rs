@@ -13,7 +13,9 @@
 //! | Network | `/sys/class/net`, `/proc/net/wireless` (read only) |
 //! | Brightness | read: `/sys/class/backlight`; write: logind `Session.SetBrightness` (D-Bus, no root) |
 //! | Volume | PipeWire `wpctl` (fallback: `pactl`) |
-//! | Performance | power-profiles-daemon D-Bus (`org.freedesktop.UPower.PowerProfiles` / `net.hadess.PowerProfiles`) |
+//! | Performance | power-profiles-daemon D-Bus (`org.freedesktop.UPower.PowerProfiles` / `net.hadess.PowerProfiles`), else steamos-manager |
+//! | Power limit | steamos-manager `TdpLimit1` (session bus) |
+//! | Sleep | logind `PrepareForSleep` (system bus) |
 //! | RGB | kernel LED class (`multi_intensity`) when writable, else Handheld Daemon's local API |
 //! | Input stack | InputPlumber / Handheld Daemon / OpenGamepadUI detection |
 //!
@@ -29,6 +31,7 @@ pub mod network;
 pub mod perf;
 pub mod power;
 pub mod rgb;
+pub mod sleep;
 pub mod status;
 
 use std::path::{Path, PathBuf};

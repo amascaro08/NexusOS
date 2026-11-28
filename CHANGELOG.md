@@ -2,6 +2,31 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.6] - 2026-11-28
+
+### Added (all switchable in Settings)
+- **Power limit while streaming** (Settings › System): sets the TDP through
+  steamos-manager, the service Steam's Quick Access menu uses on Bazzite, and restores the
+  previous limit when the stream ends or NexusOS exits. Power profiles now also work
+  through steamos-manager when power-profiles-daemon is absent.
+- **End the stream on sleep, reconnect on wake** (Settings › Streaming, on by default):
+  NexusOS ends a running stream cleanly before the system suspends and starts it again
+  once the network is back after waking.
+- **Zero-copy video (experimental)** (Settings › Streaming, off by default; restart to
+  apply): VA-API frames are handed to the GPU as DMA-BUFs instead of being copied through
+  system memory. Falls back to the copy path automatically if the driver refuses.
+- **Start NexusOS instead of Steam in Gaming Mode** (Settings › Gaming Mode): turns the
+  optional NexusOS session on or off without a terminal.
+- **Updates** (Settings › Updates): checks GitHub releases (at start-up, can be turned
+  off), and on request downloads the new AppImage, verifies its SHA-256 against the
+  release's SHA256SUMS, installs it and restarts.
+- `nexusos --diagnose` reports the steamos-manager power limit, the Gaming Mode session
+  state and whether self-update is available.
+
+### Fixed
+- Leftover text from the engine NexusOS is based on mentioned the Mac, the macOS Keychain
+  and MetalFX; Linux builds no longer show it (MetalFX is no longer offered on Linux).
+
 ## [0.1.5] - 2026-11-28
 
 ### Fixed

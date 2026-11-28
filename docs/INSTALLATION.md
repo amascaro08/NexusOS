@@ -43,6 +43,11 @@ automatically when FUSE is missing).
 
 ### Updating
 
+From v0.1.6: **Settings › Updates › Check for updates**, then *Download and install* and
+*Restart NexusOS now*. NexusOS checks GitHub at start-up (turn that off in the same place),
+never installs without asking, and refuses a download whose SHA-256 doesn't match the
+release's `SHA256SUMS`. From a terminal:
+
 ```sh
 nexusos --update      # downloads the latest release, verifies SHA256SUMS, replaces the AppImage
 ```
@@ -70,7 +75,8 @@ You can also add it manually in Desktop Mode: Steam › *Add a Non-Steam Game* �
 ## Optional: start NexusOS instead of Steam in Gaming Mode
 
 See [BAZZITE_INTEGRATION.md](BAZZITE_INTEGRATION.md#stage-c--nexusos-gaming-session). It is
-off by default and reversible with `nexusos --disable-session`.
+off by default. From v0.1.6 turn it on or off in **Settings › Gaming Mode**, or with
+`nexusos --enable-session` / `nexusos --disable-session`.
 
 ## Flatpak (secondary)
 

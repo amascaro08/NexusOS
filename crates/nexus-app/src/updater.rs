@@ -1,0 +1,432 @@
+// NexusOS — nexus-app
+// Copyright (C) NexusOS contributors. Licensed under GPL-3.0-only.
+
+//! In-app updates from the project's GitHub releases.
+//!
+//! Only the AppImage updates itself: Flatpak and development builds are updated by their
+//! own tools. An update is never installed without the user choosing it:
+//!
+//! 1. [`Updater::check`] reads `releases/latest` and compares its tag with this build.
+//! 2. [`Updater::install`] downloads the release's `*-linux-x86_64.AppImage` and
+//!    `SHA256SUMS`, refuses the file unless its SHA-256 matches, then replaces the
+//!    AppImage that is running (`$APPIMAGE`) by an atomic rename. The running copy keeps
+//!    working until restart (its squashfs stays mounted).
+//! 3. If NexusOS is installed (`~/.local/bin/nexusos`), the new AppImage's own installer
+//!    refreshes the launcher and helper files.
+//! 4. [`restart`] starts the new version and the caller exits.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use parking_lot::RwLock;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::state::Repaint;
+
+const LOG: &str = "Updater";
+pub const REPO: &str = "amascaro08/NexusOS";
+const ASSET_SUFFIX: &str = "-linux-x86_64.AppImage";
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum UpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available {
+        version: String,
+        notes: String,
+    },
+    Downloading {
+        version: String,
+        done: u64,
+        total: u64,
+    },
+    /// Installed; takes effect after restart.
+    Ready {
+        version: String,
+    },
+    /// This build cannot update itself (with the reason).
+    Unsupported(String),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+}
+
+/// `v0.1.10` / `0.1.10` → `(0, 1, 10)`; pre-release suffixes are ignored.
+pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
+    let v = v.trim().trim_start_matches('v');
+    let core = v.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    Some((
+        parts.next()??,
+        parts.next().flatten().unwrap_or(0),
+        parts.next().flatten().unwrap_or(0),
+    ))
+}
+
+/// Whether `candidate` is newer than `current`.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    match (parse_version(candidate), parse_version(current)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
+}
+
+/// The SHA-256 (lowercase hex) for `name` in a `sha256sum` listing.
+pub fn checksum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let mut it = line.split_whitespace();
+        let hash = it.next()?;
+        let file = it.next()?.trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The AppImage this process runs from, if it is one.
+pub fn running_appimage() -> Result<PathBuf, String> {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Err(
+            "Flatpak builds are updated by Flatpak (Discover, or `flatpak update`).".into(),
+        );
+    }
+    match std::env::var_os("APPIMAGE") {
+        Some(p) if !p.is_empty() => Ok(PathBuf::from(p)),
+        _ => Err(
+            "Only the AppImage can update itself; this is a development or packaged build.".into(),
+        ),
+    }
+}
+
+fn installed_launcher() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let launcher = Path::new(&home).join(".local/bin/nexusos");
+    launcher.is_file().then_some(launcher)
+}
+
+pub struct Updater {
+    status: Arc<RwLock<UpdateStatus>>,
+    runtime: tokio::runtime::Handle,
+    repaint: Repaint,
+    current: String,
+}
+
+impl Updater {
+    pub fn new(runtime: tokio::runtime::Handle, repaint: Repaint, current: &str) -> Self {
+        Self {
+            status: Arc::default(),
+            runtime,
+            repaint,
+            current: current.to_owned(),
+        }
+    }
+
+    pub fn status(&self) -> UpdateStatus {
+        self.status.read().clone()
+    }
+
+    fn busy(&self) -> bool {
+        matches!(
+            *self.status.read(),
+            UpdateStatus::Checking | UpdateStatus::Downloading { .. }
+        )
+    }
+
+    fn client() -> reqwest::Result<reqwest::Client> {
+        reqwest::Client::builder()
+            .user_agent(concat!("NexusOS/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .build()
+    }
+
+    async fn latest(client: &reqwest::Client) -> Result<Release, String> {
+        let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+        let release: Release = client
+            .get(url)
+            .header("Accept", "application/vnd.github+json")
+            .timeout(std::time::Duration::from_secs(20))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("cannot reach GitHub: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("unexpected reply from GitHub: {e}"))?;
+        if release.draft || release.prerelease {
+            return Err("the latest release is not published yet".into());
+        }
+        Ok(release)
+    }
+
+    /// Looks for a newer release in the background.
+    pub fn check(&self) {
+        if self.busy() {
+            return;
+        }
+        if let Err(reason) = running_appimage() {
+            *self.status.write() = UpdateStatus::Unsupported(reason);
+            return;
+        }
+        *self.status.write() = UpdateStatus::Checking;
+        let status = Arc::clone(&self.status);
+        let repaint = Arc::clone(&self.repaint);
+        let current = self.current.clone();
+        self.runtime.spawn(async move {
+            let result = async {
+                let client = Self::client().map_err(|e| e.to_string())?;
+                Self::latest(&client).await
+            }
+            .await;
+            *status.write() = match result {
+                Ok(r) if is_newer(&r.tag_name, &current) => {
+                    tracing::info!(target: LOG, "update available: {}", r.tag_name);
+                    UpdateStatus::Available {
+                        version: r.tag_name.trim_start_matches('v').to_owned(),
+                        notes: r.body.lines().take(12).collect::<Vec<_>>().join("\n"),
+                    }
+                }
+                Ok(_) => UpdateStatus::UpToDate,
+                Err(e) => {
+                    tracing::warn!(target: LOG, "update check failed: {e}");
+                    UpdateStatus::Failed(e)
+                }
+            };
+            repaint();
+        });
+    }
+
+    /// Downloads, verifies and installs the latest release.
+    pub fn install(&self) {
+        if self.busy() {
+            return;
+        }
+        let target = match running_appimage() {
+            Ok(t) => t,
+            Err(reason) => {
+                *self.status.write() = UpdateStatus::Unsupported(reason);
+                return;
+            }
+        };
+        let status = Arc::clone(&self.status);
+        let repaint = Arc::clone(&self.repaint);
+        *status.write() = UpdateStatus::Downloading {
+            version: String::new(),
+            done: 0,
+            total: 0,
+        };
+        self.runtime.spawn(async move {
+            let result = install(&target, &status, &repaint).await;
+            *status.write() = match result {
+                Ok(version) => {
+                    tracing::info!(target: LOG, "installed NexusOS {version}; restart to use it");
+                    UpdateStatus::Ready { version }
+                }
+                Err(e) => {
+                    tracing::warn!(target: LOG, "update failed: {e}");
+                    UpdateStatus::Failed(e)
+                }
+            };
+            repaint();
+        });
+    }
+}
+
+async fn install(
+    target: &Path,
+    status: &RwLock<UpdateStatus>,
+    repaint: &Repaint,
+) -> Result<String, String> {
+    let client = Updater::client().map_err(|e| e.to_string())?;
+    let release = Updater::latest(&client).await?;
+    let version = release.tag_name.trim_start_matches('v').to_owned();
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name.ends_with(ASSET_SUFFIX))
+        .ok_or("the latest release has no AppImage")?;
+    let sums_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == "SHA256SUMS")
+        .ok_or("the latest release has no SHA256SUMS; not installing it")?;
+    let sums = client
+        .get(&sums_asset.browser_download_url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("cannot download SHA256SUMS: {e}"))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let expected = checksum_for(&sums, &asset.name)
+        .ok_or_else(|| format!("SHA256SUMS does not list {}", asset.name))?;
+
+    let mut response = client
+        .get(&asset.browser_download_url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("cannot download {}: {e}", asset.name))?;
+    let total = response.content_length().unwrap_or(0);
+    let mut data = Vec::with_capacity(total as usize);
+    let mut last_report = 0u64;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("download interrupted: {e}"))?
+    {
+        data.extend_from_slice(&chunk);
+        let done = data.len() as u64;
+        if done - last_report > 512 * 1024 || done == total {
+            last_report = done;
+            *status.write() = UpdateStatus::Downloading {
+                version: version.clone(),
+                done,
+                total,
+            };
+            repaint();
+        }
+    }
+    let actual = hex(&Sha256::digest(&data));
+    if actual != expected {
+        return Err(format!(
+            "checksum mismatch for {} (the download is not the published file); nothing was changed",
+            asset.name
+        ));
+    }
+
+    let target = target.to_owned();
+    tokio::task::spawn_blocking(move || replace_appimage(&target, &data))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(version)
+}
+
+/// Writes `data` next to `target`, makes it executable and renames it over `target`;
+/// then lets the new AppImage refresh an installed launcher and helpers.
+fn replace_appimage(target: &Path, data: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let tmp = target.with_extension("AppImage.new");
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        }
+        std::fs::rename(&tmp, target)
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot write {}: {e}", target.display()));
+    }
+    if installed_launcher().is_some() {
+        let out = std::process::Command::new(target)
+            .args(["--install", "--appimage"])
+            .arg(target)
+            .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+            .stdin(std::process::Stdio::null())
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {
+                tracing::info!(target: LOG, "launcher and helper files refreshed")
+            }
+            Ok(o) => tracing::warn!(
+                target: LOG,
+                "refreshing the installation failed: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ),
+            Err(e) => tracing::warn!(target: LOG, "cannot run the new AppImage: {e}"),
+        }
+    }
+    Ok(())
+}
+
+/// Starts the updated NexusOS (the installed launcher if present, else the AppImage).
+/// The caller should exit right after.
+pub fn restart() -> Result<(), String> {
+    let program = installed_launcher()
+        .or_else(|| running_appimage().ok())
+        .ok_or("cannot find NexusOS to restart")?;
+    std::process::Command::new(program)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_numerically() {
+        assert!(is_newer("v0.1.10", "0.1.9"));
+        assert!(is_newer("0.2.0", "0.1.99"));
+        assert!(!is_newer("v0.1.5", "0.1.5"));
+        assert!(!is_newer("v0.1.4", "0.1.5"));
+        assert!(!is_newer("garbage", "0.1.5"));
+        assert_eq!(parse_version("v1.2.3-rc1"), Some((1, 2, 3)));
+        assert_eq!(parse_version("2"), Some((2, 0, 0)));
+    }
+
+    #[test]
+    fn finds_checksums() {
+        let h = "a".repeat(64);
+        let sums = format!(
+            "{h}  NexusOS-0.1.6-linux-x86_64.AppImage\n{}  other\n",
+            "b".repeat(64)
+        );
+        assert_eq!(
+            checksum_for(&sums, "NexusOS-0.1.6-linux-x86_64.AppImage"),
+            Some(h.clone())
+        );
+        assert_eq!(checksum_for(&sums, "missing"), None);
+        assert_eq!(
+            checksum_for(&format!("{h} *x.AppImage"), "x.AppImage"),
+            Some(h)
+        );
+        assert_eq!(checksum_for("short  x", "x"), None);
+    }
+
+    #[test]
+    fn replace_is_atomic_and_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("NexusOS.AppImage");
+        std::fs::write(&target, b"old").unwrap();
+        // HOME without a launcher: no installer run.
+        replace_appimage(&target, b"new").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+    }
+}

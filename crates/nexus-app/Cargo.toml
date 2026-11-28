@@ -59,6 +59,7 @@ chrono = { workspace = true }
 image = { workspace = true }
 reqwest = { workspace = true }
 clap = { workspace = true }
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 # AttachConsole for release builds, which use the GUI subsystem (main.rs).
@@ -77,6 +78,7 @@ egui_kittest = { workspace = true, features = ["wgpu"] }
 # `tokio::time::pause()` / `start_paused` need the test-util feature; it is only
 # enabled for this crate's own test builds (session.rs tests).
 tokio = { workspace = true, features = ["test-util"] }
+tempfile = "3"
 
 # `cargo bundle --release -p nexus-app` (https://github.com/burtonageo/cargo-bundle)
 [package.metadata.bundle]

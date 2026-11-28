@@ -49,6 +49,9 @@ pub struct ImportedFrame {
     _uv: wgpu::Texture,
     #[cfg(target_os = "macos")]
     _keep_alive: Option<macos::KeepAlive>,
+    /// Keeps the VA-API surface out of the decoder's pool while the GPU reads it.
+    #[cfg(target_os = "linux")]
+    _owner: Option<std::sync::Arc<dyn nexus_media::HwFrame>>,
 }
 
 impl std::fmt::Debug for ImportedFrame {
@@ -71,6 +74,8 @@ impl std::fmt::Debug for ImportedFrame {
 pub struct FrameImporter {
     #[cfg(target_os = "macos")]
     metal: Option<macos::MetalImporter>,
+    #[cfg(target_os = "linux")]
+    dmabuf: Option<linux::DmaBufImporter>,
     /// Why zero-copy is off, if it is (never tried, not Metal, or failed at runtime).
     zero_copy_disabled_reason: Option<String>,
     cpu: CpuUploader,
@@ -98,14 +103,32 @@ impl FrameImporter {
                 (None, Some(e.to_string()))
             }
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        let (dmabuf, reason) = match linux::DmaBufImporter::new(device) {
+            Ok(_) if std::env::var_os(FORCE_CPU_UPLOAD_ENV).is_some() => {
+                (None, Some(format!("{FORCE_CPU_UPLOAD_ENV} is set")))
+            }
+            Ok(importer) => {
+                tracing::info!(target: LOG_TARGET, "DMA-BUF import available (Vulkan VK_EXT_external_memory_dma_buf)");
+                (Some(importer), None)
+            }
+            Err(e) => {
+                tracing::info!(target: LOG_TARGET, "DMA-BUF import unavailable: {e}");
+                (None, Some(e))
+            }
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let reason = {
             let _ = device;
-            Some("zero-copy import is only implemented for macOS/Metal".to_string())
+            Some(
+                "zero-copy import is only implemented for macOS/Metal and Linux/Vulkan".to_string(),
+            )
         };
         Self {
             #[cfg(target_os = "macos")]
             metal,
+            #[cfg(target_os = "linux")]
+            dmabuf,
             zero_copy_disabled_reason: reason,
             cpu: CpuUploader::default(),
             imported: AtomicU64::new(0),
@@ -194,6 +217,41 @@ impl FrameImporter {
                     )),
                 }
             }
+            #[cfg(target_os = "linux")]
+            NativeBuffer::DmaBuf(d) => {
+                if let Some(importer) = &self.dmabuf {
+                    match importer.import(device, d, frame.width, frame.height) {
+                        Ok(imported) => {
+                            self.zero_copy_frames.fetch_add(1, Ordering::Relaxed);
+                            return Ok(imported);
+                        }
+                        Err(e) => {
+                            tracing::warn!(target: LOG_TARGET, "DMA-BUF import failed, copying frames through system memory for the rest of the session: {e}");
+                            self.dmabuf = None;
+                            self.zero_copy_disabled_reason = Some(e);
+                        }
+                    }
+                }
+                self.fallbacks.fetch_add(1, Ordering::Relaxed);
+                match frame.to_nv12_cpu()? {
+                    NativeBuffer::Nv12Cpu {
+                        y,
+                        uv,
+                        y_stride,
+                        uv_stride,
+                    } => self.cpu.upload(
+                        device,
+                        queue,
+                        frame.width,
+                        frame.height,
+                        &y,
+                        &uv,
+                        y_stride,
+                        uv_stride,
+                    ),
+                    _ => Err(Error::UnsupportedBuffer("read-back did not produce NV12")),
+                }
+            }
             NativeBuffer::Nv12Cpu {
                 y,
                 uv,
@@ -209,6 +267,126 @@ impl FrameImporter {
                 *y_stride,
                 *uv_stride,
             ),
+        }
+    }
+}
+
+/// NexusOS: DMA-BUF (VA-API surface) → Vulkan image import through wgpu-hal's
+/// `texture_from_dmabuf_fd`. Each NV12 plane is imported as its own single-plane image
+/// (`R8Unorm` luma, `Rg8Unorm` chroma) at the plane's offset and pitch; no pixel is copied.
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::sync::Arc;
+
+    use nexus_media::{DmaBufFrame, DmaBufPlane};
+    use wgpu::hal::api::Vulkan;
+
+    use super::ImportedFrame;
+
+    pub struct DmaBufImporter;
+
+    impl DmaBufImporter {
+        pub fn new(device: &wgpu::Device) -> Result<Self, String> {
+            if !device
+                .features()
+                .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+            {
+                return Err("the GPU device has no Vulkan DMA-BUF import (VK_EXT_external_memory_dma_buf and VK_EXT_image_drm_format_modifier)".into());
+            }
+            // SAFETY: only checks the backend; the guard is dropped at once.
+            if unsafe { device.as_hal::<Vulkan>() }.is_none() {
+                return Err("the renderer is not using Vulkan".into());
+            }
+            Ok(Self)
+        }
+
+        fn plane(
+            device: &wgpu::Device,
+            plane: &DmaBufPlane,
+            width: u32,
+            height: u32,
+            format: wgpu::TextureFormat,
+            label: &'static str,
+        ) -> Result<wgpu::Texture, String> {
+            let fd = plane.fd.try_clone().map_err(|e| format!("dup: {e}"))?;
+            let size = wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            };
+            let hal_desc = wgpu::hal::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUses::RESOURCE,
+                memory_flags: wgpu::hal::MemoryFlags::empty(),
+                view_formats: Vec::new(),
+            };
+            // SAFETY: the device has VULKAN_EXTERNAL_MEMORY_DMA_BUF (checked in `new`);
+            // `fd` is a DMA-BUF exported by VA-API for this plane, and offset, pitch and
+            // modifier come from the same export. Vulkan takes ownership of `fd`.
+            let hal_texture = unsafe {
+                let hal = device.as_hal::<Vulkan>().ok_or("not Vulkan")?;
+                hal.texture_from_dmabuf_fd(fd, &hal_desc, plane.modifier, plane.pitch, plane.offset)
+            }
+            .map_err(|e| format!("Vulkan import of {label} failed: {e}"))?;
+            let desc = wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            };
+            // SAFETY: `hal_texture` was created on this device and matches `desc`; its
+            // memory holds the decoded plane (UNINITIALIZED: no layout to preserve).
+            Ok(unsafe {
+                device.create_texture_from_hal::<Vulkan>(
+                    hal_texture,
+                    &desc,
+                    wgpu::TextureUses::UNINITIALIZED,
+                )
+            })
+        }
+
+        pub fn import(
+            &self,
+            device: &wgpu::Device,
+            frame: &DmaBufFrame,
+            width: u32,
+            height: u32,
+        ) -> Result<ImportedFrame, String> {
+            let y = Self::plane(
+                device,
+                &frame.y,
+                width,
+                height,
+                wgpu::TextureFormat::R8Unorm,
+                "video.y.dmabuf",
+            )?;
+            let uv = Self::plane(
+                device,
+                &frame.uv,
+                width.div_ceil(2),
+                height.div_ceil(2),
+                wgpu::TextureFormat::Rg8Unorm,
+                "video.uv.dmabuf",
+            )?;
+            Ok(ImportedFrame {
+                y_view: y.create_view(&wgpu::TextureViewDescriptor::default()),
+                uv_view: uv.create_view(&wgpu::TextureViewDescriptor::default()),
+                width,
+                height,
+                zero_copy: true,
+                _y: y,
+                _uv: uv,
+                _owner: Some(Arc::clone(&frame.owner)),
+            })
         }
     }
 }
@@ -345,6 +523,8 @@ impl CpuUploader {
             _uv: planes.uv.clone(),
             #[cfg(target_os = "macos")]
             _keep_alive: None,
+            #[cfg(target_os = "linux")]
+            _owner: None,
         })
     }
 }

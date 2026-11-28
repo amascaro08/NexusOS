@@ -24,6 +24,9 @@ use crate::user_data;
 
 const LOG: &str = "Shell";
 
+/// The result slot of a running boot-session change.
+type BootJob = Arc<parking_lot::Mutex<Option<Result<String, String>>>>;
+
 pub struct NexusShell {
     pub dashboard: Dashboard,
     pub consoles: ConsoleHandle,
@@ -51,6 +54,18 @@ pub struct NexusShell {
     ip_tried: bool,
     /// Restores InputPlumber's original controller presentation on drop (exit).
     pub ip_guard: Arc<parking_lot::Mutex<Option<nexus_platform::inputplumber::XboxTargetGuard>>>,
+    /// logind sleep notifications.
+    pub sleep: Option<nexus_platform::sleep::SleepWatcher>,
+    /// The stream ended for sleep, to restart after waking (and when the system woke).
+    resume: Option<(StreamCommand, Option<Instant>)>,
+    /// In-app updates (production only).
+    pub updater: Option<crate::updater::Updater>,
+    started: Instant,
+    update_checked: bool,
+    update_announced: bool,
+    boot: crate::boot_session::BootSessionStatus,
+    boot_read: Option<Instant>,
+    boot_job: Option<BootJob>,
 }
 
 impl NexusShell {
@@ -78,6 +93,15 @@ impl NexusShell {
             no_pad_since: None,
             ip_tried: false,
             ip_guard: Arc::default(),
+            sleep: None,
+            resume: None,
+            updater: None,
+            started: Instant::now(),
+            update_checked: false,
+            update_announced: false,
+            boot: Default::default(),
+            boot_read: None,
+            boot_job: None,
         }
     }
 
@@ -92,6 +116,12 @@ impl NexusShell {
             services.runtime.clone(),
         );
         let root = nexus_platform::SysRoot::default();
+        self.sleep = nexus_platform::sleep::SleepWatcher::spawn(Arc::clone(&repaint));
+        self.updater = Some(crate::updater::Updater::new(
+            services.runtime.clone(),
+            Arc::clone(&repaint),
+            &services.app_version,
+        ));
         self.platform = Some(PlatformMonitor::spawn(root.clone(), repaint));
         self.rgb = Some(RgbController::start(&root));
         self.ambient = Some(ambient);
@@ -138,6 +168,11 @@ impl App {
                 } else if !streaming {
                     platform.send(PlatformCommand::RestoreProfile);
                 }
+                if streaming && settings.stream_tdp_watts > 0 {
+                    platform.send(PlatformCommand::SetTdp(settings.stream_tdp_watts));
+                } else if !streaming {
+                    platform.send(PlatformCommand::RestoreTdp);
+                }
             }
             if !streaming {
                 self.nexus.guide_open = false;
@@ -146,6 +181,8 @@ impl App {
         }
 
         self.update_rgb(&settings);
+        self.handle_sleep(ctx, &settings, streaming);
+        self.update_housekeeping(ctx, &settings, streaming);
 
         // Wake & connect: once the console reports On, start Remote Play.
         if let Some(id) = self.nexus.dashboard.pending_connect.clone() {
@@ -180,6 +217,136 @@ impl App {
         if self.nexus.exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    /// Start-up update check, the "update available" toast, and the boot-session job.
+    fn update_housekeeping(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &AppSettings,
+        streaming: bool,
+    ) {
+        let now = ctx.input(|i| i.time);
+        if let Some(updater) = &self.nexus.updater {
+            if settings.update_check
+                && !self.nexus.update_checked
+                && self.nexus.started.elapsed().as_secs() >= 8
+            {
+                self.nexus.update_checked = true;
+                updater.check();
+            } else if !self.nexus.update_checked && settings.update_check {
+                ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            if let crate::updater::UpdateStatus::Available { version, .. } = updater.status()
+                && !self.nexus.update_announced
+                && !streaming
+            {
+                self.nexus.update_announced = true;
+                self.nexus.dashboard.show_toast(
+                    format!("NexusOS {version} is available — Settings › Updates"),
+                    now,
+                );
+            }
+        }
+        // Boot session: re-read the state every few seconds while visible, and report a
+        // finished enable/disable.
+        if self
+            .nexus
+            .boot_read
+            .is_none_or(|t| t.elapsed().as_secs() >= 5)
+        {
+            self.nexus.boot = crate::boot_session::status();
+            self.nexus.boot_read = Some(Instant::now());
+        }
+        let finished = self
+            .nexus
+            .boot_job
+            .as_ref()
+            .and_then(|job| job.lock().take());
+        if let Some(result) = finished {
+            self.nexus.boot_job = None;
+            self.nexus.boot = crate::boot_session::status();
+            self.nexus.boot_read = Some(Instant::now());
+            let text = match result {
+                Ok(msg) if msg.is_empty() => "Done.".to_owned(),
+                Ok(msg) => msg,
+                Err(e) => format!("Couldn't change the Gaming Mode session: {e}"),
+            };
+            self.nexus.dashboard.show_toast(text, now);
+        } else if self.nexus.boot_job.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    fn set_boot_session(&mut self, enable: bool) {
+        if self.nexus.boot_job.is_some() {
+            return;
+        }
+        let slot = Arc::new(parking_lot::Mutex::new(None));
+        self.nexus.boot_job = Some(Arc::clone(&slot));
+        let _ = std::thread::Builder::new()
+            .name("nexus-boot-session".into())
+            .spawn(move || {
+                *slot.lock() = Some(crate::boot_session::set_enabled(enable));
+            });
+    }
+
+    /// Sleep and wake: end the stream cleanly before the system sleeps (the console or
+    /// cloud server would otherwise wait for a peer that vanished), then start it again
+    /// once the network is back after waking.
+    fn handle_sleep(&mut self, ctx: &egui::Context, settings: &AppSettings, streaming: bool) {
+        while let Some(event) = self.nexus.sleep.as_ref().and_then(|w| w.poll()) {
+            match event {
+                nexus_platform::sleep::SleepEvent::Suspending => {
+                    if settings.sleep_reconnect && streaming {
+                        let last = self.controllers.stream.with(|s| s.last_start.clone());
+                        tracing::info!(target: LOG, "ending the stream before sleep");
+                        self.controllers.stream.send(StreamCommand::ReleaseAll);
+                        self.controllers.stream.send(StreamCommand::StopStreaming);
+                        self.nexus.resume = last.map(|c| (c, None));
+                    }
+                }
+                nexus_platform::sleep::SleepEvent::Resumed => {
+                    if let Some((_, woke)) = &mut self.nexus.resume {
+                        *woke = Some(Instant::now());
+                    }
+                }
+            }
+        }
+        let Some((command, Some(woke))) = &self.nexus.resume else {
+            return;
+        };
+        let online = self
+            .nexus
+            .platform
+            .as_ref()
+            .is_some_and(|p| p.with(|s| s.network.as_ref().is_some_and(|n| n.connected)));
+        let waited = woke.elapsed();
+        // Give Wi-Fi a moment even when sysfs already says "up"; give up after 60 s.
+        if waited.as_secs() > 60 {
+            self.nexus.resume = None;
+            let now = ctx.input(|i| i.time);
+            self.nexus.dashboard.show_toast(
+                "No network after waking. Start the game again when you're online.",
+                now,
+            );
+            return;
+        }
+        if !(online && waited.as_secs() >= 3) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            return;
+        }
+        let command = command.clone();
+        self.nexus.resume = None;
+        if self.controllers.stream.with(|s| s.active) {
+            return;
+        }
+        tracing::info!(target: LOG, "reconnecting the stream after sleep");
+        let now = ctx.input(|i| i.time);
+        self.nexus
+            .dashboard
+            .show_toast("Reconnecting after sleep…", now);
+        self.controllers.stream.send(command);
     }
 
     /// If no controller (or only Steam's virtual gamepad) is visible 2 s after start and
@@ -342,6 +509,12 @@ impl App {
             .rgb
             .as_ref()
             .map_or("Unavailable", |r| r.backend().label());
+        let update = self
+            .nexus
+            .updater
+            .as_ref()
+            .map(|u| u.status())
+            .unwrap_or_default();
         // Borrow the library and user data in place: the library snapshot holds every card
         // (several times over, per shelf), so cloning it each frame made scrolling stutter.
         let library_handle = self.controllers.library.clone();
@@ -360,6 +533,9 @@ impl App {
                 app_version: &self.controllers.app_version,
                 log_path: self.nexus.log_path.as_deref(),
                 stream_minimised: self.nexus.minimised,
+                update: &update,
+                boot_session: &self.nexus.boot,
+                boot_session_busy: self.nexus.boot_job.is_some(),
             };
             self.nexus.dashboard.show(ui, &cx)
         });
@@ -441,6 +617,28 @@ impl App {
                     .show_toast(format!("Couldn't save the report: {e}"), now),
             },
             DashAction::ResumeStream => self.resume_stream(ctx),
+            DashAction::CheckForUpdate => {
+                if let Some(u) = &self.nexus.updater {
+                    u.check();
+                }
+            }
+            DashAction::InstallUpdate => {
+                if self.controllers.stream.with(|s| s.active) {
+                    self.nexus
+                        .dashboard
+                        .show_toast("Finish your game first, then install the update.", now);
+                } else if let Some(u) = &self.nexus.updater {
+                    u.install();
+                }
+            }
+            DashAction::RestartForUpdate => match crate::updater::restart() {
+                Ok(()) => self.nexus.exit = true,
+                Err(e) => self.nexus.dashboard.show_toast(
+                    format!("Couldn't restart: {e}. Close and reopen NexusOS."),
+                    now,
+                ),
+            },
+            DashAction::SetBootSession(enable) => self.set_boot_session(enable),
             DashAction::Exit => self.nexus.exit = true,
         }
     }

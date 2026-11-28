@@ -52,6 +52,12 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
   automatically after repeated VA-API failures.
 * **Stutter** — prefer 5/6 GHz Wi-Fi close to the router; the *Battery saver* profile lowers
   the requested resolution; check RTT/jitter/loss in the diagnostics overlay.
+* **Zero-copy video shows nothing or garbage** — turn off Settings › Streaming ›
+  *Zero-copy video (experimental)* and restart NexusOS; please send the log (it names the
+  DMA-BUF import error).
+* **Stream didn't come back after sleep** — it waits up to 60 s for the network; start the
+  game again if Wi-Fi took longer. Turn off *End the stream on sleep, reconnect on wake* to
+  get the previous behaviour.
 * **No sound** — check the system output device; NexusOS uses the default PipeWire sink.
 
 ## Controller
@@ -64,6 +70,13 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
   emulation (DualSense emulation hides them).
 * **Buttons reach the game while the guide is open** — this must not happen; please report
   with the diagnostic report.
+
+## Updates
+
+* **"Only the AppImage can update itself"** — Flatpak builds update through Discover or
+  `flatpak update`; source builds through git.
+* **Update failed** — the message says why (no network, GitHub unreachable, checksum
+  mismatch). Nothing is changed on failure; `nexusos --update` in a terminal does the same.
 
 ## NexusOS session
 

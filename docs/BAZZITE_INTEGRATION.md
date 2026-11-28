@@ -95,7 +95,9 @@ There is therefore always a path back to Steam and Desktop Mode without a termin
 | Wi-Fi | `/sys/class/net`, `/proc/net/wireless` | read only |
 | Brightness | logind `Session.SetBrightness` | no root; restored values are the user's own |
 | Volume | `wpctl` (PipeWire) | `pactl` fallback |
-| Performance | power-profiles-daemon D-Bus (Bazzite: tuned-ppd) | optional "while streaming" profile, restored after the stream and on exit |
+| Performance | power-profiles-daemon D-Bus (Bazzite: tuned-ppd), else steamos-manager `PerformanceProfile1` | optional "while streaming" profile, restored after the stream and on exit |
+| Power limit (TDP) | steamos-manager `TdpLimit1` (session bus; what Steam's Quick Access menu uses) | optional "while streaming" watts, restored after the stream and on exit |
+| Sleep | logind `PrepareForSleep` + a short delay inhibitor | optional: end the stream before sleep, reconnect after wake |
 | Controller | evdev via gilrs; InputPlumber/hhd detected, never reconfigured | |
 | RGB | kernel LED class or hhd settings API | off by default; original lighting restored |
 

@@ -85,7 +85,7 @@ pub type DecoderFactory = Box<dyn FnOnce(FrameSink) -> Box<dyn VideoDecoder> + S
     not(all(target_os = "linux", feature = "ffmpeg")),
     allow(unused_variables)
 )]
-pub fn default_decoder_factory(hardware_decode: bool) -> DecoderFactory {
+pub fn default_decoder_factory(hardware_decode: bool, zero_copy: bool) -> DecoderFactory {
     // `NEXUSOS_SOFTWARE_VIDEO=ffmpeg` selects the portable backend when it is compiled in.
     #[cfg(feature = "ffmpeg")]
     if ffmpeg_requested() {
@@ -121,13 +121,17 @@ pub fn default_decoder_factory(hardware_decode: bool) -> DecoderFactory {
         // NexusOS: VA-API first; if it fails at runtime (driver errors, keyframes without
         // output) software decoding takes over for the rest of the stream. Device creation
         // failures already fall back inside the FFmpeg backend.
-        return Box::new(|sink| {
+        if zero_copy {
+            tracing::info!(target: "Video", "zero-copy video enabled (VA-API surfaces exported as DMA-BUF)");
+        }
+        return Box::new(move |sink| {
             Box::new(nexus_media::FallbackDecoder::with_config(
                 nexus_media::FallbackConfig::default().with_names("VA-API", "FFmpeg software"),
                 sink,
-                |sink| {
+                move |sink| {
                     let config = nexus_media::ffmpeg::FfmpegConfig {
                         hwaccel: nexus_media::ffmpeg::Hwaccel::Vaapi,
+                        native_frames: zero_copy,
                         ..nexus_media::ffmpeg::FfmpegConfig::default()
                     };
                     Box::new(nexus_media::ffmpeg::FfmpegDecoder::new(config, sink))
@@ -919,7 +923,15 @@ impl HostCore {
                 title_name,
                 hero_image,
             } => {
-                self.snapshot.write().is_home = false;
+                {
+                    let mut s = self.snapshot.write();
+                    s.is_home = false;
+                    s.last_start = Some(StreamCommand::StartCloudStream {
+                        title_id: title_id.clone(),
+                        title_name: title_name.clone(),
+                        hero_image: hero_image.clone(),
+                    });
+                }
                 self.controller
                     .start_cloud_stream(&title_id, &title_name, &hero_image);
             }
@@ -927,7 +939,14 @@ impl HostCore {
                 server_id,
                 console_name,
             } => {
-                self.snapshot.write().is_home = true;
+                {
+                    let mut s = self.snapshot.write();
+                    s.is_home = true;
+                    s.last_start = Some(StreamCommand::StartHomeStream {
+                        server_id: server_id.clone(),
+                        console_name: console_name.clone(),
+                    });
+                }
                 self.controller.start_home_stream(&server_id, &console_name);
             }
             StreamCommand::StopStreaming => self.controller.stop_streaming(),

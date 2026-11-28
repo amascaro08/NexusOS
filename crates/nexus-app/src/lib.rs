@@ -11,6 +11,7 @@
 
 pub mod app;
 pub mod artwork;
+pub mod boot_session;
 pub mod consoles;
 pub mod library;
 pub mod profiles;
@@ -23,4 +24,5 @@ pub mod state;
 pub mod stream;
 pub mod theme;
 pub mod ui;
+pub mod updater;
 pub mod user_data;

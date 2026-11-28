@@ -223,7 +223,10 @@ impl App {
                 home_api: Some(Arc::clone(&services.home_api)),
                 settings: Arc::clone(&settings),
                 repaint,
-                decoder: default_decoder_factory(settings.read().hardware_decode),
+                decoder: default_decoder_factory(
+                    settings.read().hardware_decode,
+                    settings.read().zero_copy_video,
+                ),
                 audio: AudioOutput::new(),
                 gamepad: crate::stream::shared_gamepad_factory(gamepad.clone()),
             },
@@ -723,6 +726,10 @@ impl App {
         self.controllers.stream.send(StreamCommand::StopStreaming);
         if let Some(host) = self.stream_host.take() {
             host.shutdown();
+        }
+        // Put the power profile and power limit back before the process exits.
+        if let Some(platform) = self.nexus.platform.as_mut() {
+            platform.finish(std::time::Duration::from_secs(3));
         }
         // Dropping the last transport handle stops its owned WebRTC worker.
         self.services = None;

@@ -762,7 +762,11 @@ impl LibraryView {
             },
         );
         if !focused && !has_text && ui.is_rect_visible(rect) {
-            let hint = "⌘K";
+            let hint = if cfg!(target_os = "macos") {
+                "⌘K"
+            } else {
+                "Ctrl+K"
+            };
             ui.painter().text(
                 pos2(rect.right() - 18.0, rect.center().y),
                 Align2::RIGHT_CENTER,

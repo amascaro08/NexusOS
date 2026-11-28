@@ -14,7 +14,7 @@ use crate::audio::{self, MixerBackend, Volume};
 use crate::detect::{self, SystemInfo};
 use crate::display::{self, Backlight};
 use crate::network::{self, NetworkStatus};
-use crate::perf::{self, PowerProfiles, ProfileGuard};
+use crate::perf::{self, PowerProfiles, ProfileGuard, TdpGuard, TdpLimits};
 use crate::power::{self, BatteryStatus};
 
 const LOG: &str = "Platform";
@@ -28,6 +28,8 @@ pub struct StatusSnapshot {
     pub volume: Option<Volume>,
     pub backlight: Option<Backlight>,
     pub profiles: Option<PowerProfiles>,
+    /// steamos-manager's power limit, when available.
+    pub tdp: Option<TdpLimits>,
     pub mixer: MixerBackend,
     /// The last control error, for a toast.
     pub last_error: String,
@@ -42,11 +44,15 @@ pub enum PlatformCommand {
     /// Switch power profile (remembering the original for [`PlatformCommand::RestoreProfile`]).
     SetProfile(String),
     RestoreProfile,
+    /// Set the power limit in watts (remembering the original for [`PlatformCommand::RestoreTdp`]).
+    SetTdp(u32),
+    RestoreTdp,
 }
 
 pub struct PlatformMonitor {
     snapshot: Arc<RwLock<StatusSnapshot>>,
-    tx: Sender<PlatformCommand>,
+    tx: Option<Sender<PlatformCommand>>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl PlatformMonitor {
@@ -62,22 +68,26 @@ impl PlatformMonitor {
             volume: None,
             backlight: display::read_backlight(&root),
             profiles: None,
+            tdp: None,
             mixer,
             last_error: String::new(),
         }));
         let (tx, rx) = mpsc::channel();
         let shared = Arc::clone(&snapshot);
-        let _ = std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("nexus-platform".into())
             .spawn(move || {
                 let mut guard = ProfileGuard::default();
+                let mut tdp_guard = TdpGuard::default();
                 let refresh = |shared: &RwLock<StatusSnapshot>| {
                     let battery = power::read_battery(&root);
                     let network = network::read_network(&root);
                     let volume = audio::get_volume(mixer);
                     let backlight = display::read_backlight(&root);
                     let profiles = perf::read_profiles();
+                    let tdp = perf::read_tdp();
                     let mut s = shared.write();
+                    s.tdp = tdp;
                     s.battery = battery;
                     s.network = network;
                     s.volume = volume;
@@ -108,6 +118,11 @@ impl PlatformMonitor {
                             guard.restore();
                             None
                         }
+                        Some(PlatformCommand::SetTdp(w)) => tdp_guard.apply(w).err(),
+                        Some(PlatformCommand::RestoreTdp) => {
+                            tdp_guard.restore();
+                            None
+                        }
                     };
                     refresh(&shared);
                     if let Some(e) = &error {
@@ -117,8 +132,14 @@ impl PlatformMonitor {
                     on_change();
                 }
                 guard.restore();
-            });
-        Self { snapshot, tx }
+                tdp_guard.restore();
+            })
+            .ok();
+        Self {
+            snapshot,
+            tx: Some(tx),
+            thread,
+        }
     }
 
     pub fn snapshot(&self) -> StatusSnapshot {
@@ -130,7 +151,24 @@ impl PlatformMonitor {
     }
 
     pub fn send(&self, command: PlatformCommand) {
-        let _ = self.tx.send(command);
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(command);
+        }
+    }
+
+    /// Stops the worker, letting it put the power profile and power limit back first.
+    /// Waits at most `timeout`.
+    pub fn finish(&mut self, timeout: Duration) {
+        self.tx = None;
+        if let Some(thread) = self.thread.take() {
+            let start = std::time::Instant::now();
+            while !thread.is_finished() && start.elapsed() < timeout {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
+        }
     }
 }
 

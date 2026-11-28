@@ -70,6 +70,11 @@ pub enum NativeBuffer {
     /// (`kCVPixelFormatType_420YpCbCr8BiPlanar{Video,Full}Range`).
     #[cfg(target_os = "macos")]
     CvPixelBuffer(CFRetained<CVPixelBuffer>),
+    /// NexusOS: a VA-API surface exported as DMA-BUFs (Linux zero-copy path). The GPU
+    /// imports the planes directly; [`DmaBufFrame::owner`] keeps the surface out of the
+    /// decoder's pool while it may still be read.
+    #[cfg(target_os = "linux")]
+    DmaBuf(DmaBufFrame),
     /// NV12 planes in CPU memory. `y` is `y_stride * height` bytes, `uv` is
     /// `uv_stride * ceil(height / 2)` bytes of interleaved Cb/Cr.
     Nv12Cpu {
@@ -98,6 +103,12 @@ impl fmt::Debug for NativeBuffer {
                 let fourcc = objc2_core_video::CVPixelBufferGetPixelFormatType(buf);
                 write!(f, "CvPixelBuffer({w}x{h}, '{}')", fourcc_to_string(fourcc))
             }
+            #[cfg(target_os = "linux")]
+            Self::DmaBuf(d) => write!(
+                f,
+                "DmaBuf(y @{}+{}, uv @{}+{}, modifier {:#x})",
+                d.y.pitch, d.y.offset, d.uv.pitch, d.uv.offset, d.y.modifier
+            ),
             Self::Nv12Cpu {
                 y,
                 uv,
@@ -125,6 +136,34 @@ fn fourcc_to_string(code: u32) -> String {
             }
         })
         .collect()
+}
+
+/// One plane of a [`DmaBufFrame`].
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub struct DmaBufPlane {
+    /// Our own duplicate of the buffer object's fd.
+    pub fd: std::os::fd::OwnedFd,
+    pub offset: u64,
+    pub pitch: u64,
+    /// `DRM_FORMAT_MOD_*` of the buffer object.
+    pub modifier: u64,
+}
+
+/// What keeps a hardware frame alive and can read it back to CPU memory.
+#[cfg(target_os = "linux")]
+pub trait HwFrame: Send + Sync {
+    /// The frame as `NativeBuffer::Nv12Cpu`, or `None` on failure.
+    fn read_nv12(&self) -> Option<NativeBuffer>;
+}
+
+/// An NV12 VA-API surface as two single-plane DMA-BUF imports: luma (`R8`) and
+/// interleaved chroma (`RG8`, half size).
+#[cfg(target_os = "linux")]
+pub struct DmaBufFrame {
+    pub y: DmaBufPlane,
+    pub uv: DmaBufPlane,
+    pub owner: std::sync::Arc<dyn HwFrame>,
 }
 
 /// One decoded video frame with the timestamps of every stage it went through.
@@ -180,6 +219,30 @@ impl Frame {
             } => Some((y, uv, *y_stride, *uv_stride)),
             #[cfg(target_os = "macos")]
             NativeBuffer::CvPixelBuffer(_) => None,
+            #[cfg(target_os = "linux")]
+            NativeBuffer::DmaBuf(_) => None,
+        }
+    }
+
+    /// Copies the pixels into CPU memory as NV12 (a VA-API read-back for DMA-BUF frames).
+    #[cfg(target_os = "linux")]
+    pub fn to_nv12_cpu(&self) -> crate::Result<NativeBuffer> {
+        match &self.buf {
+            NativeBuffer::Nv12Cpu {
+                y,
+                uv,
+                y_stride,
+                uv_stride,
+            } => Ok(NativeBuffer::Nv12Cpu {
+                y: y.clone(),
+                uv: uv.clone(),
+                y_stride: *y_stride,
+                uv_stride: *uv_stride,
+            }),
+            NativeBuffer::DmaBuf(d) => d
+                .owner
+                .read_nv12()
+                .ok_or(crate::Error::Unsupported("VA-API read-back failed")),
         }
     }
 
