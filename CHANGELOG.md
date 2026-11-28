@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.4] - 2026-11-28
+
+### Fixed
+- Crash on launch from Steam Gaming Mode: "Requested present mode Immediate is not in the
+  list of supported present modes: [Mailbox, Fifo]". The low-latency setting now picks the
+  best mode the screen supports (Immediate, else Mailbox, else Fifo).
+- The InputPlumber Xbox-controller switch never ran: InputPlumber's devices were looked up
+  at guessed D-Bus paths. They are now found by walking InputPlumber's object tree, and the
+  log says plainly when none are found.
+- Repeated D-Bus warnings in the log every 5 seconds on systems without
+  power-profiles-daemon.
+
 ## [0.1.3] - 2026-11-28
 
 ### Fixed

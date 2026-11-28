@@ -44,6 +44,25 @@ pub fn with_xbox_gamepad(types: &[String]) -> Vec<String> {
     out
 }
 
+/// Child node names in D-Bus introspection XML.
+pub fn child_nodes(xml: &str) -> Vec<String> {
+    xml.match_indices("<node name=\"")
+        .filter_map(|(i, m)| {
+            let rest = &xml[i + m.len()..];
+            rest.find('"').map(|end| rest[..end].to_owned())
+        })
+        .filter(|n| !n.is_empty() && !n.contains('/'))
+        .collect()
+}
+
+/// A target type from its object path when the object doesn't report one:
+/// `.../target/xbox_elite0` → `xbox-elite`.
+pub fn type_from_path(path: &str) -> String {
+    let leaf = path.rsplit('/').next().unwrap_or_default();
+    leaf.trim_end_matches(|c: char| c.is_ascii_digit())
+        .replace('_', "-")
+}
+
 /// Restores InputPlumber's original targets when dropped.
 #[derive(Debug, Default)]
 pub struct XboxTargetGuard {
@@ -64,37 +83,78 @@ mod imp {
     use zbus::zvariant::OwnedObjectPath;
 
     const SERVICE: &str = "org.shadowblip.InputPlumber";
+    const COMPOSITE: &str = "org.shadowblip.Input.CompositeDevice";
 
-    fn composite<'a>(conn: &'a Connection, path: &str) -> zbus::Result<Proxy<'a>> {
-        Proxy::new(
-            conn,
-            SERVICE,
-            path.to_owned(),
-            "org.shadowblip.Input.CompositeDevice",
-        )
+    /// A proxy that reads properties on demand (no `GetAll` cache, which logged a
+    /// warning for every missing object).
+    fn proxy<'a>(conn: &'a Connection, path: &str, iface: &'static str) -> zbus::Result<Proxy<'a>> {
+        zbus::blocking::proxy::Builder::<Proxy<'a>>::new(conn)
+            .destination(SERVICE)?
+            .path(path.to_owned())?
+            .interface(iface)?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+    }
+
+    fn introspect(conn: &Connection, path: &str) -> zbus::Result<String> {
+        zbus::blocking::fdo::IntrospectableProxy::builder(conn)
+            .destination(SERVICE)?
+            .path(path.to_owned())?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()?
+            .introspect()
+            .map_err(Into::into)
+    }
+
+    /// Every object path below InputPlumber's root that implements the composite device
+    /// interface. Found by walking the object tree: the numbering of composite devices
+    /// grows as devices are re-created, so guessing paths does not work.
+    fn composite_paths(conn: &Connection) -> zbus::Result<Vec<String>> {
+        let mut found = Vec::new();
+        let mut queue = vec![("/org/shadowblip/InputPlumber".to_owned(), 0u8)];
+        let mut visited = 0;
+        while let Some((path, depth)) = queue.pop() {
+            visited += 1;
+            if visited > 300 {
+                break;
+            }
+            let Ok(xml) = introspect(conn, &path) else {
+                continue;
+            };
+            if xml.contains(&format!("interface name=\"{COMPOSITE}\"")) {
+                found.push(path.clone());
+            }
+            if depth >= 4 {
+                continue;
+            }
+            for child in super::child_nodes(&xml) {
+                let child_path = if path.ends_with('/') {
+                    format!("{path}{child}")
+                } else {
+                    format!("{path}/{child}")
+                };
+                queue.push((child_path, depth + 1));
+            }
+        }
+        found.sort();
+        Ok(found)
     }
 
     /// `(path, target types)` of every composite device.
     pub fn composites(conn: &Connection) -> zbus::Result<Vec<(String, Vec<String>)>> {
         let mut out = Vec::new();
-        for i in 0..8 {
-            let path = format!("/org/shadowblip/InputPlumber/CompositeDevice{i}");
-            let proxy = composite(conn, &path)?;
-            let Ok(targets) = proxy.get_property::<Vec<OwnedObjectPath>>("TargetDevices") else {
+        for path in composite_paths(conn)? {
+            let Ok(targets) = proxy(conn, &path, COMPOSITE)?
+                .get_property::<Vec<OwnedObjectPath>>("TargetDevices")
+            else {
                 continue;
             };
             let types = targets
                 .iter()
-                .filter_map(|t| {
-                    Proxy::new(
-                        conn,
-                        SERVICE,
-                        t.as_str().to_owned(),
-                        "org.shadowblip.Input.Target",
-                    )
-                    .ok()?
-                    .get_property::<String>("DeviceType")
-                    .ok()
+                .map(|t| {
+                    proxy(conn, t.as_str(), "org.shadowblip.Input.Target")
+                        .and_then(|p| p.get_property::<String>("DeviceType"))
+                        .unwrap_or_else(|_| super::type_from_path(t.as_str()))
                 })
                 .collect();
             out.push((path, types));
@@ -103,7 +163,7 @@ mod imp {
     }
 
     fn set_targets(conn: &Connection, path: &str, types: &[String]) -> zbus::Result<()> {
-        composite(conn, path)?.call_method("SetTargetDevices", &(types.to_vec(),))?;
+        proxy(conn, path, COMPOSITE)?.call_method("SetTargetDevices", &(types.to_vec(),))?;
         Ok(())
     }
 
@@ -113,7 +173,12 @@ mod imp {
         pub fn ensure() -> Result<Self, String> {
             let conn = Connection::system().map_err(|e| e.to_string())?;
             let mut guard = Self::default();
-            for (path, types) in composites(&conn).map_err(|e| e.to_string())? {
+            let devices = composites(&conn).map_err(|e| e.to_string())?;
+            if devices.is_empty() {
+                return Err("InputPlumber reported no composite devices".into());
+            }
+            tracing::info!(target: "Platform", ?devices, "InputPlumber composite devices");
+            for (path, types) in devices {
                 if types.is_empty() || has_readable_gamepad(&types) {
                     continue;
                 }
@@ -182,6 +247,21 @@ mod tests {
             with_xbox_gamepad(&t),
             v(&["xbox-elite", "mouse", "keyboard"])
         );
+    }
+
+    #[test]
+    fn parses_introspection_children() {
+        let xml = r#"<node><interface name="x"/><node name="CompositeDevice12"/><node name="devices"/></node>"#;
+        assert_eq!(child_nodes(xml), v(&["CompositeDevice12", "devices"]));
+    }
+
+    #[test]
+    fn type_from_target_path() {
+        assert_eq!(
+            type_from_path("/org/shadowblip/InputPlumber/devices/target/deck_uhid0"),
+            "deck-uhid"
+        );
+        assert_eq!(type_from_path("/x/target/gamepad3"), "gamepad");
     }
 
     #[test]

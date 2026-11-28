@@ -88,7 +88,7 @@ impl From<PresentArg> for wgpu::PresentMode {
     fn from(arg: PresentArg) -> Self {
         match arg {
             PresentArg::Fifo => wgpu::PresentMode::Fifo,
-            PresentArg::Immediate => wgpu::PresentMode::Immediate,
+            PresentArg::Immediate => wgpu::PresentMode::AutoNoVsync,
         }
     }
 }
@@ -134,7 +134,7 @@ fn main() -> ExitCode {
     let store = SettingsStore::open();
     let present_mode = cli.present.map(wgpu::PresentMode::from).unwrap_or_else(|| {
         present_mode_from_name(&store.settings().present_mode)
-            .unwrap_or(wgpu::PresentMode::Immediate)
+            .unwrap_or(wgpu::PresentMode::AutoNoVsync)
     });
     tracing::info!(target: LOG, "present mode {present_mode:?}");
     let fullscreen = !cli.windowed && store.settings().fullscreen;
@@ -550,7 +550,7 @@ mod tests {
         );
         assert_eq!(
             wgpu::PresentMode::from(PresentArg::Immediate),
-            wgpu::PresentMode::Immediate
+            wgpu::PresentMode::AutoNoVsync
         );
         assert!(Cli::try_parse_from(["nexus-app", "--present", "mailbox"]).is_err());
     }

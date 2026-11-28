@@ -45,7 +45,18 @@ mod imp {
 
     fn proxy(conn: &Connection) -> Option<Proxy<'static>> {
         SERVICES.iter().find_map(|(name, path, iface)| {
-            let p = Proxy::new(conn, *name, *path, *iface).ok()?;
+            // No `GetAll` property cache: on systems without power-profiles-daemon it
+            // logged a warning on every 5-second poll.
+            let p = zbus::blocking::proxy::Builder::<Proxy>::new(conn)
+                .destination(*name)
+                .ok()?
+                .path(*path)
+                .ok()?
+                .interface(*iface)
+                .ok()?
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()
+                .ok()?;
             p.get_property::<String>("ActiveProfile").ok()?;
             Some(p)
         })

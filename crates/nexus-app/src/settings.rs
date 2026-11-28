@@ -381,7 +381,10 @@ pub fn normalize_upscaler(name: &str) -> String {
 pub fn present_mode_from_name(name: &str) -> Option<wgpu::PresentMode> {
     match name.trim().to_ascii_lowercase().as_str() {
         "fifo" | "vsync" => Some(wgpu::PresentMode::Fifo),
-        "immediate" => Some(wgpu::PresentMode::Immediate),
+        // NexusOS: "immediate" means "lowest latency the surface supports": Immediate,
+        // else Mailbox, else Fifo. Steam Gaming Mode's gamescope only offers
+        // [Mailbox, Fifo]; requiring Immediate crashed there.
+        "immediate" => Some(wgpu::PresentMode::AutoNoVsync),
         _ => None,
     }
 }
@@ -681,7 +684,7 @@ mod tests {
         );
         assert_eq!(
             present_mode_from_name("Immediate"),
-            Some(wgpu::PresentMode::Immediate)
+            Some(wgpu::PresentMode::AutoNoVsync)
         );
         assert_eq!(present_mode_from_name("mailbox"), None);
         assert_eq!(normalize_present_mode("FIFO"), "fifo");
