@@ -144,17 +144,25 @@ mod imp {
     pub fn composites(conn: &Connection) -> zbus::Result<Vec<(String, Vec<String>)>> {
         let mut out = Vec::new();
         for path in composite_paths(conn)? {
-            let Ok(targets) = proxy(conn, &path, COMPOSITE)?
-                .get_property::<Vec<OwnedObjectPath>>("TargetDevices")
-            else {
-                continue;
+            // InputPlumber publishes `TargetDevices` as `as` (strings); older releases
+            // used `ao`. Accept both.
+            let p = proxy(conn, &path, COMPOSITE)?;
+            let targets: Vec<String> = match p.get_property::<Vec<String>>("TargetDevices") {
+                Ok(t) => t,
+                Err(first) => match p.get_property::<Vec<OwnedObjectPath>>("TargetDevices") {
+                    Ok(t) => t.into_iter().map(|o| o.to_string()).collect(),
+                    Err(_) => {
+                        tracing::warn!(target: "Platform", "cannot read TargetDevices of {path}: {first}");
+                        continue;
+                    }
+                },
             };
             let types = targets
                 .iter()
                 .map(|t| {
-                    proxy(conn, t.as_str(), "org.shadowblip.Input.Target")
+                    proxy(conn, t, "org.shadowblip.Input.Target")
                         .and_then(|p| p.get_property::<String>("DeviceType"))
-                        .unwrap_or_else(|_| super::type_from_path(t.as_str()))
+                        .unwrap_or_else(|_| super::type_from_path(t))
                 })
                 .collect();
             out.push((path, types));

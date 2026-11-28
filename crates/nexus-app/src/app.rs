@@ -503,6 +503,18 @@ impl App {
     fn apply_settings(&mut self, settings: AppSettings) {
         let (locale_changed, licensed_only_changed) = {
             let current = self.controllers.settings.read();
+            // Which fields changed, for the log (diagnostic reports show what was toggled).
+            let before = format!("{:#?}", *current);
+            let after = format!("{settings:#?}");
+            let changed: Vec<&str> = after
+                .lines()
+                .zip(before.lines())
+                .filter(|(a, b)| a != b)
+                .map(|(a, _)| a.trim().trim_end_matches(','))
+                .collect();
+            if !changed.is_empty() {
+                tracing::info!(target: LOG, "settings changed: {}", changed.join("; "));
+            }
             (
                 current.locale != settings.locale,
                 current.licensed_only != settings.licensed_only,

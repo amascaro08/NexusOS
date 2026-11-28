@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.10] - 2026-11-29
+
+### Fixed
+- **InputPlumber devices were never found** ("InputPlumber reported no composite
+  devices"): InputPlumber publishes `TargetDevices` as strings (`as`), NexusOS expected
+  object paths (`ao`). Both are accepted now.
+
+### Added
+- Crashes (panics) are written to the NexusOS log with a backtrace, so `--diagnose`
+  reports show them.
+- Every settings change is logged by field name, to pin down problems that follow one.
+
 ## [0.1.9] - 2026-11-29
 
 ### Fixed
