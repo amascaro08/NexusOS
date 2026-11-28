@@ -847,7 +847,11 @@ impl Shared {
             self.set_lifecycle(&mut state, StreamLifecycleState::Provisioning);
         }
 
-        if kind == StreamKind::Cloud {
+        // NexusOS: console (xHome) sessions follow the same states as cloud ones —
+        // `Provisioned` directly, or `ReadyToConnect` → `/connect` (LPT) → `Provisioned`.
+        // The engine used to wait only for `ReadyToConnect` on home sessions, so a console
+        // that went straight to `Provisioned` stayed on "provisioning" until a timeout.
+        {
             let initial = session
                 .wait_until_ready_or_provisioned(
                     SESSION_POLL_INTERVAL,
@@ -868,7 +872,7 @@ impl Shared {
                     if msa_user_token.is_empty() {
                         self.fail_now(
                             StreamErrorCode::Authentication,
-                            "Missing MSA token for xCloud /connect auth step",
+                            "Missing MSA token for the /connect auth step",
                         );
                         return;
                     }
@@ -891,18 +895,6 @@ impl Shared {
                 }
                 Ok(_) => self.set_lifecycle_now(StreamLifecycleState::Provisioning),
             }
-        } else {
-            let ready = session
-                .wait_until_ready(SESSION_POLL_INTERVAL, PROVISIONED_TIMEOUT)
-                .await;
-            if self.cancelled() {
-                return;
-            }
-            if let Err(error) = ready {
-                self.fail_now(StreamErrorCode::Signaling, error.to_string());
-                return;
-            }
-            self.set_lifecycle_now(StreamLifecycleState::ReadyToConnect);
         }
 
         self.set_lifecycle_now(StreamLifecycleState::ConnectingWebRTC);
@@ -1385,6 +1377,8 @@ struct ControllerState {
     stats: StreamingStatsSnapshot,
     stream_ended: bool,
     lpt_task: Option<JoinHandle<()>>,
+    /// NexusOS: the session is Remote Play to the user's console.
+    home: bool,
 }
 
 /// UI-facing stream state: lifecycle text, performance overlay values and the
@@ -1447,6 +1441,7 @@ impl StreamController {
                 active: false,
                 input_active: false,
                 wait_seconds: 0,
+                home: false,
                 stats: StreamingStatsSnapshot::default(),
                 stream_ended: false,
                 lpt_task: None,
@@ -1623,6 +1618,9 @@ impl StreamController {
             StreamLifecycleState::Idle | StreamLifecycleState::StartingSession => {
                 format!("Starting {name}")
             }
+            StreamLifecycleState::Provisioning if state.home => {
+                "Connecting to your Xbox".to_owned()
+            }
             StreamLifecycleState::Provisioning => "Provisioning a cloud console".to_owned(),
             StreamLifecycleState::WaitingForResources => {
                 if state.wait_seconds > 0 {
@@ -1720,6 +1718,7 @@ impl StreamController {
             state.wait_seconds = 0;
             state.stats = StreamingStatsSnapshot::default();
             state.active = true;
+            state.home = true;
         }
 
         self.refresh_preferences();
@@ -1737,9 +1736,31 @@ impl StreamController {
             return;
         }
         Self::set_lifecycle(&mut state, StreamLifecycleState::StartingSession);
-        drop(state);
-        self.orchestrator
-            .connect_stream(StreamKind::Home, server_id, "");
+
+        // Console sessions can also report `ReadyToConnect`, which needs the `/connect`
+        // step with an MSA user token (as the reference clients do). Fetch it first; if
+        // that fails, still try: many consoles go straight to `Provisioned`.
+        let auth = self.auth.clone();
+        let shared_state = Arc::clone(&self.state);
+        let orchestrator = Arc::clone(&self.orchestrator);
+        let server_id = server_id.to_owned();
+        let task = self.runtime.spawn(async move {
+            let token = match auth {
+                Some(auth) => match auth.fetch_lpt_for_cloud_connect().await {
+                    Ok(token) => token,
+                    Err(error) => {
+                        tracing::warn!(target: CONTROLLER_LOG, "no /connect token for Remote Play: {error}");
+                        String::new()
+                    }
+                },
+                None => String::new(),
+            };
+            if !shared_state.lock().active {
+                return;
+            }
+            orchestrator.connect_stream(StreamKind::Home, &server_id, &token);
+        });
+        replace_task(&mut state.lpt_task, Some(task));
     }
 
     /// NexusOS: installs the xHome API client (see [`SignalingOrchestrator::set_home_api`]).
@@ -1760,6 +1781,7 @@ impl StreamController {
             state.title_id = title_id.to_owned();
             state.title_name = title_name.to_owned();
             state.hero_image = hero_image.to_owned();
+            state.home = false;
             state.error.clear();
             state.wait_seconds = 0;
             state.stats = StreamingStatsSnapshot::default();
@@ -2409,6 +2431,47 @@ mod tests {
         }
     }
 
+    /// NexusOS regression: a Remote Play (home) session whose console goes straight to
+    /// `Provisioned` must connect, not wait for `ReadyToConnect` until it times out.
+    #[tokio::test(start_paused = true)]
+    async fn home_session_connects_when_console_is_provisioned_directly() {
+        let http = Arc::new(FakeHttp::new());
+        http.enqueue_json("/play", PLAY_RESPONSE, 200);
+        http.enqueue_json("/state", r#"{"state":"Provisioning"}"#, 200);
+        http.enqueue_json("/state", r#"{"state":"Provisioned"}"#, 200);
+        http.enqueue_for(
+            "POST",
+            "/sdp",
+            Reply::new(200, br#"{"sdp":"ANSWER"}"#.to_vec()),
+        );
+        http.enqueue_for("POST", "/ice", Reply::new(200, Vec::new()));
+        http.enqueue_for(
+            "GET",
+            "/ice",
+            Reply::new(200, ICE_RESPONSE.as_bytes().to_vec()),
+        );
+        let fake = Arc::new(FakeTransport::new());
+        fake.set_requires_candidates_before_remote_description(true);
+        fake.set_local_candidates(vec![IceCandidatePayload::new(
+            "candidate:7 1 UDP 2130706431 192.168.1.2 50000 typ host",
+        )]);
+        let orchestrator =
+            SignalingOrchestrator::new(None, None, Arc::clone(&fake) as Arc<dyn Transport>)
+                .expect("orchestrator");
+        orchestrator.set_home_api(Some(api_with(&http)));
+        let mut events = orchestrator.subscribe();
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        orchestrator.connect_stream(StreamKind::Home, "F4000000", "");
+        wait_for_lifecycle(&mut events, StreamLifecycleState::Connected).await;
+        let play = http
+            .requests()
+            .into_iter()
+            .find(|r| r.url.ends_with("/play"))
+            .expect("play request");
+        assert!(play.url.contains("/v5/sessions/home/play"));
+        assert!(play.body_text().contains("F4000000"));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn run_connect_reaches_connected_over_fake_http() {
         let http = Arc::new(FakeHttp::new());
@@ -2579,7 +2642,7 @@ mod tests {
         assert_eq!(error.code, StreamErrorCode::Authentication);
         assert_eq!(
             error.message,
-            "Missing MSA token for xCloud /connect auth step"
+            "Missing MSA token for the /connect auth step"
         );
         assert!(seen.contains(&OrchestratorEvent::Error(error)));
         assert_eq!(orchestrator.attempt(), 1);

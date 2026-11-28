@@ -5,6 +5,10 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ## [0.1.2] - 2026-11-28
 
 ### Fixed
+- Remote Play stuck on "Provisioning a cloud console", then "Timed out waiting for
+  ReadyToConnect": console sessions now accept `Provisioned` directly and send the
+  `/connect` step when the console asks for it, like cloud sessions. The status now says
+  "Connecting to your Xbox".
 - "No controller detected" on Bazzite when InputPlumber presents the Ally as a Steam Deck
   controller (readable only by Steam): NexusOS now asks InputPlumber to present an Xbox
   Elite controller while it runs and restores the original on exit.
