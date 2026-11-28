@@ -2,7 +2,7 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.1.11] - 2026-11-29
 
 ### Changed
 - **Lighting is reported as unavailable where it can't work.** On current Bazzite with
