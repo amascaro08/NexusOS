@@ -2,6 +2,26 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.7] - 2026-11-28
+
+### Fixed
+- **Controller lighting on the ROG Ally.** Its LED driver takes one packed RGB value per
+  zone (`multi_index` = `rgb rgb rgb rgb`); NexusOS wrote separate red/green/blue values,
+  which the driver read as black.
+- **UI too large in Gaming Mode.** The UI scale came from the monitor height (1080 px),
+  but Gaming Mode can run NexusOS at a smaller internal resolution (e.g. 1280×800), so
+  tabs overlapped and tiles were cut off. The scale now follows the window's real size,
+  is limited by its width too, and is recomputed when the window changes.
+- **Wrong buttons in Desktop Mode.** There Steam applies its *Desktop Layout* to the
+  built-in controller for apps it didn't start. When NexusOS is opened from the desktop
+  while Steam is running and the NexusOS Steam shortcut exists, it now asks Steam to start
+  it, so Steam uses NexusOS's controller settings as in Gaming Mode. Settings ›
+  Controller › *Desktop Mode: open through Steam* turns this off.
+
+### Added
+- `nexusos --diagnose`: whether Steam launched NexusOS, whether Steam is running, whether
+  the shortcut exists, and every gamepad device node with whether it can be opened.
+
 ## [0.1.6] - 2026-11-28
 
 ### Added (all switchable in Settings)

@@ -44,7 +44,8 @@ pub struct NexusShell {
     pub log_path: Option<PathBuf>,
     was_streaming: bool,
     last_rgb: Option<Option<Rgb>>,
-    zoom_applied: bool,
+    /// The window size (physical pixels) the zoom was last computed for.
+    zoom_for: Option<egui::Vec2>,
     last_focus: Option<egui::Id>,
     pending_since: Option<Instant>,
     exit: bool,
@@ -86,7 +87,7 @@ impl NexusShell {
             log_path: None,
             was_streaming: false,
             last_rgb: None,
-            zoom_applied: false,
+            zoom_for: None,
             last_focus: None,
             pending_since: None,
             exit: false,
@@ -394,32 +395,43 @@ impl App {
 
     /// Handheld screens are small and dense: lay the UI out for 720p logical pixels when
     /// fullscreen (1.5× on the ROG Ally's 1080p panel).
+    /// UI scale for the window's real size. In Gaming Mode gamescope may give the app a
+    /// smaller internal resolution (e.g. 1280×800) than the panel and scale it up, so the
+    /// zoom follows the window, not the monitor, and is recomputed when the window changes.
     fn apply_zoom(&mut self, ctx: &egui::Context, settings: &AppSettings) {
-        if self.nexus.zoom_applied {
-            return;
-        }
-        let (monitor, native) = ctx.input(|i| {
-            (
-                i.viewport().monitor_size,
-                i.viewport().native_pixels_per_point.unwrap_or(1.0),
-            )
-        });
-        let Some(monitor) = monitor else { return };
-        self.nexus.zoom_applied = true;
         let fullscreen =
             settings.fullscreen || std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some();
         if !fullscreen {
             return;
         }
-        let physical_h = monitor.y * native;
-        let zoom = (physical_h / 720.0 / native).clamp(1.0, 2.5);
+        let ppp = ctx.pixels_per_point();
+        let screen = ctx.input(|i| i.viewport_rect());
+        let physical = screen.size() * ppp;
+        if physical.x < 1.0 || physical.y < 1.0 {
+            return;
+        }
+        if self
+            .nexus
+            .zoom_for
+            .is_some_and(|last| (last - physical).length() < 2.0)
+        {
+            return;
+        }
+        self.nexus.zoom_for = Some(physical);
+        let native = ctx.input(|i| i.viewport().native_pixels_per_point.unwrap_or(1.0));
         if let Ok(v) = std::env::var("NEXUSOS_ZOOM")
             && let Ok(z) = v.parse::<f32>()
         {
             ctx.set_zoom_factor(z.clamp(0.5, 3.0));
             return;
         }
-        tracing::info!(target: LOG, "UI zoom {zoom:.2} for a {physical_h:.0}px tall display");
+        let zoom = ui_zoom(physical.x, physical.y, native);
+        tracing::info!(
+            target: LOG,
+            "UI zoom {zoom:.2} for a {:.0}x{:.0} px window",
+            physical.x,
+            physical.y
+        );
         ctx.set_zoom_factor(zoom);
     }
 
@@ -1010,5 +1022,27 @@ impl App {
         let path = report.write_to(&dir, &stamp)?;
         tracing::info!(target: LOG, "diagnostic report written");
         Ok(path)
+    }
+}
+
+/// The zoom that fits the dashboard (laid out for about 1200×720 points) into a window of
+/// `w`×`h` physical pixels: never wider than the window allows, never below 1×.
+pub(super) fn ui_zoom(w: f32, h: f32, native: f32) -> f32 {
+    let by_height = h / 720.0;
+    let by_width = w / 1200.0;
+    (by_height.min(by_width) / native.max(0.1)).clamp(1.0, 2.5)
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::ui_zoom;
+
+    #[test]
+    fn zoom_follows_the_window() {
+        assert_eq!(ui_zoom(1920.0, 1080.0, 1.0), 1.5);
+        // gamescope internal resolution on the Ally.
+        assert!((ui_zoom(1280.0, 800.0, 1.0) - 1.0667).abs() < 0.01);
+        assert_eq!(ui_zoom(1280.0, 720.0, 1.0), 1.0);
+        assert_eq!(ui_zoom(3840.0, 2160.0, 2.0), 1.5);
     }
 }

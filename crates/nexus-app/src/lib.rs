@@ -21,6 +21,7 @@ pub mod session;
 pub mod settings;
 pub mod sounds;
 pub mod state;
+pub mod steam_launch;
 pub mod stream;
 pub mod theme;
 pub mod ui;

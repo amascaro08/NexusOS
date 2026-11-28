@@ -64,6 +64,10 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
 
 * **Guide doesn't open in Steam Gaming Mode** — Steam keeps Command Center/Armoury Crate; use
   **View + Menu**; keep Steam Input enabled for NexusOS.
+* **Wrong buttons in Desktop Mode, fine in Gaming Mode** — Steam's Desktop Layout is
+  remapping the controller. From v0.1.7 NexusOS asks Steam to start it when Steam is
+  running; this needs the Steam shortcut (`nexusos --steam-shortcut add` with Steam
+  closed). Or start NexusOS from your Steam library in Desktop Mode.
 * **"No controller detected"** — update to v0.1.2 or newer (NexusOS then asks InputPlumber to
   present an Xbox controller while it runs) and send `nexusos --diagnose` if it persists.
 * **Paddles do nothing** — they need InputPlumber, or Handheld Daemon in *Xbox Elite*

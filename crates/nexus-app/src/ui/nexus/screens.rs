@@ -930,6 +930,14 @@ pub fn settings(
             ui,
             "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
         );
+        if toggle_row(ui, "Desktop Mode: open through Steam", s.desktop_via_steam).clicked() {
+            s.desktop_via_steam = !s.desktop_via_steam;
+            changed = true;
+        }
+        info(
+            ui,
+            "In Desktop Mode Steam applies its desktop controller layout to apps it didn't start, so buttons act wrongly. With this on, NexusOS asks Steam to start it (needs the NexusOS Steam shortcut).",
+        );
 
         section(ui, "Lighting");
         info(ui, &format!("Controller RGB: {}", cx.rgb_backend));

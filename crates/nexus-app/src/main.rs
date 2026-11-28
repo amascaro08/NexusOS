@@ -144,6 +144,27 @@ fn main() -> ExitCode {
     }
 
     let store = SettingsStore::open();
+    // Desktop Mode with Steam running: let Steam launch NexusOS so the controller uses
+    // NexusOS's Steam configuration rather than Steam's Desktop Layout.
+    if !cli.smoke {
+        let plain = std::env::args_os().len() <= 1;
+        match nexus_app::steam_launch::decide(store.settings().desktop_via_steam, plain) {
+            nexus_app::steam_launch::Decision::HandOver(id) => {
+                match nexus_app::steam_launch::hand_over(id) {
+                    Ok(()) => {
+                        tracing::info!(target: LOG, "Steam is running: handing the start over to the NexusOS Steam shortcut");
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(e) => {
+                        tracing::warn!(target: LOG, "cannot ask Steam to launch NexusOS ({e}); starting directly")
+                    }
+                }
+            }
+            nexus_app::steam_launch::Decision::StartHere(why) => {
+                tracing::info!(target: LOG, "starting directly: {why}")
+            }
+        }
+    }
     let present_mode = cli.present.map(wgpu::PresentMode::from).unwrap_or_else(|| {
         present_mode_from_name(&store.settings().present_mode)
             .unwrap_or(wgpu::PresentMode::AutoNoVsync)
@@ -388,6 +409,51 @@ impl eframe::App for SmokeApp {
     }
 }
 
+/// Every evdev node udev marks as a joystick: name, and whether this user can open it
+/// read-write (what gilrs needs) or read-only.
+fn gamepad_nodes() -> String {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir("/sys/class/input") else {
+        return "no /sys/class/input".into();
+    };
+    let mut entries: Vec<_> = rd
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("event"))
+        .collect();
+    entries.sort_by_key(|n| n[5..].parse::<u32>().unwrap_or(0));
+    for node in entries {
+        let sys = std::path::Path::new("/sys/class/input").join(&node);
+        let dev = std::fs::read_to_string(sys.join("dev")).unwrap_or_default();
+        let udev =
+            std::fs::read_to_string(format!("/run/udev/data/c{}", dev.trim())).unwrap_or_default();
+        if !udev.contains("ID_INPUT_JOYSTICK=1") {
+            continue;
+        }
+        let name = std::fs::read_to_string(sys.join("device/name")).unwrap_or_default();
+        let path = format!("/dev/input/{node}");
+        let open = |write: bool| match std::fs::OpenOptions::new()
+            .read(true)
+            .write(write)
+            .open(&path)
+        {
+            Ok(_) => "ok".to_owned(),
+            Err(e) => e.kind().to_string(),
+        };
+        out.push(format!(
+            "{path}: {} (read-write: {}, read-only: {})",
+            name.trim(),
+            open(true),
+            open(false)
+        ));
+    }
+    if out.is_empty() {
+        "none".into()
+    } else {
+        out.join("\n")
+    }
+}
+
 /// `--diagnose`: platform detection and capabilities without opening a window.
 fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
     let root = nexus_platform::SysRoot::default();
@@ -425,6 +491,21 @@ fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
             Err(reason) => format!("self-update: {reason}"),
         },
     );
+    report.section(
+        "Steam",
+        format!(
+            "launched by Steam: {}\nSteam running: {}\nNexusOS shortcut in Steam: {}",
+            nexus_app::steam_launch::launched_by_steam(),
+            nexus_app::steam_launch::steam_running(),
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .and_then(|h| {
+                    nexus_app::steam_launch::find_shortcut(&h, &h.join(".local/bin/nexusos"))
+                })
+                .is_some(),
+        ),
+    );
+    report.section("Gamepad device nodes", gamepad_nodes());
     report.section(
         "InputPlumber",
         match nexus_platform::detect::inputplumber_targets() {

@@ -143,13 +143,19 @@ impl SysfsLed {
 }
 
 /// `multi_intensity` value for `color` in the LED's `multi_index` channel order.
+///
+/// Per-channel LEDs (`red green blue`) take one 0–255 value per channel. The ROG Ally's
+/// `ally:rgb:joystick_rings` instead lists one `rgb` entry per zone (`rgb rgb rgb rgb`)
+/// and takes a packed `0xRRGGBB` value for each zone, written in decimal.
 pub fn intensity_string(order: &[String], color: Rgb) -> String {
+    let packed = (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b);
     order
         .iter()
         .map(|c| match c.as_str() {
             "red" => color.r.to_string(),
             "green" => color.g.to_string(),
             "blue" => color.b.to_string(),
+            "rgb" => packed.to_string(),
             _ => "0".to_owned(),
         })
         .collect::<Vec<_>>()
@@ -449,6 +455,19 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(intensity_string(&order, Rgb::new(1, 2, 3)), "3 2 1");
+    }
+
+    #[test]
+    fn ally_zones_take_packed_rgb() {
+        let order: Vec<String> = vec!["rgb".into(); 4];
+        assert_eq!(
+            intensity_string(&order, Rgb::new(255, 0, 0)),
+            "16711680 16711680 16711680 16711680"
+        );
+        assert_eq!(
+            intensity_string(&order, Rgb::new(0, 0, 255)),
+            "255 255 255 255"
+        );
     }
 
     #[test]

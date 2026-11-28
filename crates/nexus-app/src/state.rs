@@ -412,6 +412,9 @@ pub struct AppSettings {
     pub zero_copy_video: bool,
     /// Check GitHub for a newer NexusOS release at start-up.
     pub update_check: bool,
+    /// Desktop Mode: start through Steam's NexusOS shortcut so Steam applies NexusOS's
+    /// controller configuration instead of its Desktop Layout.
+    pub desktop_via_steam: bool,
 }
 
 impl Default for AppSettings {
@@ -453,6 +456,7 @@ impl Default for AppSettings {
             sleep_reconnect: true,
             zero_copy_video: false,
             update_check: true,
+            desktop_via_steam: true,
         }
     }
 }
