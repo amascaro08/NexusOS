@@ -29,7 +29,7 @@ mod game_controller;
 #[cfg(target_os = "macos")]
 mod gc_haptics;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-mod gilrs_backend;
+pub mod gilrs_backend;
 #[cfg(any(test, target_os = "macos"))]
 mod rumble;
 

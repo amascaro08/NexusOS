@@ -172,11 +172,9 @@ impl Dashboard {
     }
 
     /// The selected game (for "match game" RGB), as artwork URLs.
-    pub fn selected_art(&self, library: &LibrarySnapshot) -> Option<Vec<String>> {
-        let id = self.details.as_ref().or(self.selected.as_ref())?;
-        library
-            .item_by_id(id)
-            .map(|c| kit::box_art_urls(c).to_vec())
+    /// The title the dashboard is showing (details page, else the focused tile).
+    pub fn selected_id(&self) -> Option<String> {
+        self.details.clone().or_else(|| self.selected.clone())
     }
 
     pub fn on_nav(&mut self, ctx: &egui::Context, nav: DashNav) {

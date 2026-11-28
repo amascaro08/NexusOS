@@ -393,8 +393,60 @@ fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
             nexus_platform::perf::read_profiles(),
         ),
     );
+    report.section(
+        "InputPlumber",
+        match nexus_platform::detect::inputplumber_targets() {
+            Ok(devs) if devs.is_empty() => "no composite devices".to_owned(),
+            Ok(devs) => devs
+                .iter()
+                .map(|(name, targets)| format!("{name}: presents {}", targets.join(", ")))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(e) => format!("not available: {e}"),
+        },
+    );
+    report.section(
+        "Input devices (/proc/bus/input/devices)",
+        std::fs::read_to_string("/proc/bus/input/devices")
+            .map(|t| {
+                t.lines()
+                    .filter_map(|l| l.strip_prefix("N: Name="))
+                    .map(|n| n.trim_matches('"').to_owned())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default(),
+    );
+    #[cfg(target_os = "linux")]
+    report.section(
+        "Controllers (gilrs)",
+        match nexus_input::native::gilrs_backend::list_gamepads() {
+            Ok(pads) if pads.is_empty() => {
+                "none visible — check /dev/input permissions and that the controller is in gamepad mode"
+                    .to_owned()
+            }
+            Ok(pads) => pads
+                .iter()
+                .map(|(name, ff)| {
+                    format!(
+                        "{name} (rumble: {ff}, start priority {})",
+                        nexus_input::native::gilrs_backend::controller_rank(name)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(e) => format!("gilrs unavailable: {e}"),
+        },
+    );
     let rgb = nexus_platform::rgb::RgbController::start(&root);
-    report.section("RGB", rgb.backend().label());
+    report.section(
+        "RGB",
+        format!(
+            "{}\n{}",
+            rgb.backend().label(),
+            nexus_platform::rgb::led_status(&root)
+        ),
+    );
     drop(rgb);
     if let Some(log) = log {
         report.section(

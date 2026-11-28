@@ -145,6 +145,39 @@ fn controller_name(pad: &Gamepad<'_>) -> String {
     }
 }
 
+/// NexusOS: which controller to start with before any input arrives (lower is better).
+/// Steam's virtual pads only carry input for games Steam launched itself.
+pub fn controller_rank(name: &str) -> u8 {
+    let n = name.to_ascii_lowercase();
+    if n.contains("steam virtual") || n.contains("steam deck") && n.contains("virtual") {
+        3
+    } else if n.contains("elite") || n.contains("x-box") || n.contains("xbox") || n.contains("ally")
+    {
+        0
+    } else if n.contains("keyboard") || n.contains("mouse") {
+        2
+    } else {
+        1
+    }
+}
+
+/// NexusOS: every gamepad gilrs can see, for `nexusos --diagnose`: `(name, force feedback)`.
+pub fn list_gamepads() -> std::result::Result<Vec<(String, bool)>, String> {
+    let mut gilrs = GilrsBuilder::new()
+        .with_default_filters(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while std::time::Instant::now() < until {
+        while gilrs.next_event().is_some() {}
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(gilrs
+        .gamepads()
+        .map(|(_, pad)| (pad.name().to_owned(), pad.is_ff_supported()))
+        .collect())
+}
+
 /// The gilrs context plus the controller currently mapped to the stream.
 ///
 /// `GCController.controllers` picked the first extended gamepad on every poll; this
@@ -193,6 +226,24 @@ impl GilrsBackend {
             return;
         };
         while let Some(event) = gilrs.next_event() {
+            // NexusOS: follow the controller the player actually uses. Handhelds expose
+            // several gamepads at once (InputPlumber's virtual pad, a hidden source pad,
+            // Steam's "Steam Virtual Gamepad"); the first one listed is often silent.
+            let used = match event.event {
+                EventType::ButtonPressed(..) => true,
+                EventType::ButtonChanged(_, value, _) => value > 0.5,
+                EventType::AxisChanged(_, value, _) => value.abs() > 0.6,
+                _ => false,
+            };
+            if used && self.active != Some(event.id) {
+                info!(
+                    target: "Controller",
+                    "switching to the controller in use: {}",
+                    gilrs.gamepad(event.id).name()
+                );
+                self.active = Some(event.id);
+                self.rumble = None;
+            }
             match event.event {
                 EventType::Connected => {
                     info!(target: "Controller", "gilrs: {} connected", gilrs.gamepad(event.id).name());
@@ -218,7 +269,12 @@ impl GilrsBackend {
         let active = self
             .active
             .and_then(|id| gilrs.connected_gamepad(id).map(|_| id))
-            .or_else(|| gilrs.gamepads().next().map(|(id, _)| id));
+            .or_else(|| {
+                gilrs
+                    .gamepads()
+                    .min_by_key(|(_, pad)| controller_rank(pad.name()))
+                    .map(|(id, _)| id)
+            });
         if active != self.active {
             self.rumble = None;
             self.active = active;
@@ -329,6 +385,16 @@ impl Backend for GilrsBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steam_virtual_pads_rank_last() {
+        assert!(
+            controller_rank("Steam Virtual Gamepad")
+                > controller_rank("Microsoft X-Box One Elite 2 pad")
+        );
+        assert_eq!(controller_rank("Microsoft X-Box 360 pad"), 0);
+        assert_eq!(controller_rank("Some Pad"), 1);
+    }
 
     #[test]
     fn ally_paddle_codes() {

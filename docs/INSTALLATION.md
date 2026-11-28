@@ -62,8 +62,8 @@ nexusos --uninstall --purge    # …and settings, logs, caches and the stored si
 ## Steam Gaming Mode
 
 `nexusos --steam-shortcut add` (with Steam closed) adds NexusOS as a non-Steam game; then
-return to Gaming Mode and launch it from your library. Recommended: *Properties › Controller ›
-Disable Steam Input*, see [ROG_ALLY_CONTROLS.md](ROG_ALLY_CONTROLS.md#steam-gaming-mode).
+return to Gaming Mode and launch it from your library. Keep Steam Input enabled for it (the default), see
+[ROG_ALLY_CONTROLS.md](ROG_ALLY_CONTROLS.md#steam-gaming-mode).
 You can also add it manually in Desktop Mode: Steam › *Add a Non-Steam Game* ›
 `~/.local/bin/nexusos`.
 

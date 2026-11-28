@@ -112,6 +112,20 @@ fn process_running(root: &SysRoot, names: &[&str]) -> bool {
     })
 }
 
+/// NexusOS: InputPlumber's composite devices and the virtual controllers each one
+/// presents (e.g. `xbox-elite`, `deck-uhid`), read over D-Bus. `Err` explains why it
+/// could not be read (not running, access denied).
+#[cfg(target_os = "linux")]
+pub fn inputplumber_targets() -> Result<Vec<(String, Vec<String>)>, String> {
+    let conn = zbus::blocking::Connection::system().map_err(|e| e.to_string())?;
+    crate::inputplumber::composites_public(&conn).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn inputplumber_targets() -> Result<Vec<(String, Vec<String>)>, String> {
+    Err("unsupported".into())
+}
+
 pub fn detect(root: &SysRoot) -> SystemInfo {
     let product = root
         .read_trimmed(root.join("/sys/class/dmi/id/product_name"))

@@ -24,6 +24,7 @@ pub mod color;
 pub mod detect;
 pub mod display;
 pub mod hhd;
+pub mod inputplumber;
 pub mod network;
 pub mod perf;
 pub mod power;

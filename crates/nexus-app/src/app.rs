@@ -718,6 +718,8 @@ impl App {
     /// save. Called by `eframe::App::on_exit`.
     pub fn shutdown(&mut self) {
         tracing::info!(target: LOG, "shutting down");
+        // Put InputPlumber's controller presentation back (if NexusOS changed it).
+        drop(self.nexus.ip_guard.lock().take());
         self.controllers.stream.send(StreamCommand::StopStreaming);
         if let Some(host) = self.stream_host.take() {
             host.shutdown();
@@ -1797,6 +1799,58 @@ mod tests {
                 Ok(image) => image.save(out.join(format!("{name}.png"))).unwrap(),
                 Err(e) => panic!("render failed: {e}"),
             }
+        }
+    }
+
+    /// Frame cost of the dashboard with a large catalogue (prints ms/frame).
+    /// `cargo test --release -p nexus-app dashboard_frame_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing benchmark"]
+    fn dashboard_frame_cost() {
+        use crate::ui::nexus::Tab;
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        let mut lib = smoke_library();
+        let base = lib.all_items[0].clone();
+        lib.all_items = (0..600)
+            .map(|i| LibraryCard {
+                title_id: format!("T{i}"),
+                name: format!("Game number {i}"),
+                description: "x".repeat(1500),
+                categories: vec![["Shooter", "Racing", "RPG", "Puzzle"][i % 4].into()],
+                ..base.clone()
+            })
+            .collect();
+        for shelf in [
+            "mru",
+            "recentlyAdded",
+            "feature:A",
+            "feature:B",
+            "feature:C",
+        ] {
+            lib.shelf_items.insert(shelf.into(), lib.all_items.clone());
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(lib.clone());
+        }
+        println!(
+            "old per-frame cost (2 snapshot copies): {:.2} ms",
+            start.elapsed().as_secs_f64() * 1000.0 / 20.0 * 2.0
+        );
+        *fixture.library.write() = lib;
+        for tab in [Tab::Home, Tab::Cloud, Tab::Library] {
+            let ctx = egui::Context::default();
+            app.nexus.dashboard.set_tab(&ctx, tab);
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .build_ui(|ui| app.show_in(ui));
+            h.run_steps(5);
+            let start = std::time::Instant::now();
+            h.run_steps(60);
+            let ms = start.elapsed().as_secs_f64() * 1000.0 / 60.0;
+            println!("{tab:?}: {ms:.2} ms/frame (UI build + tessellation, no GPU)");
         }
     }
 }

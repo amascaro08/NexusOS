@@ -915,6 +915,12 @@ pub fn settings(
 
         section(ui, "Lighting");
         info(ui, &format!("Controller RGB: {}", cx.rgb_backend));
+        if cx.rgb_backend == "Unavailable" {
+            info(
+                ui,
+                "On Bazzite with InputPlumber the lights need permission once: in Desktop Mode run `nexusos --enable-rgb` (asks for your password), then restart NexusOS.",
+            );
+        }
         for (id, label, desc) in [
             ("off", "Off", "Leave the lights as the system has them."),
             ("static", "Static colour", "A fixed colour of your choice."),

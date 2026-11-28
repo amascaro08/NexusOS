@@ -43,11 +43,20 @@ Command Center (guide). The A of the chord is never forwarded.
 ## Steam Gaming Mode
 
 When NexusOS is launched as a non-Steam game, Steam keeps the Command Center and Armoury
-Crate buttons for its own menus, and Steam Input may present the controller as a virtual
-Steam controller. Recommended:
+Crate buttons for its own menus and hands NexusOS its "Steam Virtual Gamepad". Keep **Steam
+Input enabled** for NexusOS (the default): on Bazzite setups where InputPlumber presents the
+Ally as a Steam Deck controller, that virtual gamepad is the only one NexusOS can read
+there. Use **View + Menu** for the NexusOS guide (Steam's virtual gamepad does not carry the
+rear paddles).
 
-1. In Steam, *NexusOS › Properties › Controller* → **Disable Steam Input**.
-2. Use **View + Menu** or **M1** for the NexusOS guide.
+## "No controller detected" in Desktop Mode
+
+Some Bazzite setups make InputPlumber present the Ally as a Steam Deck controller
+(`deck-uhid`), which only Steam can read. If NexusOS sees no controller 2 seconds after
+starting, it asks InputPlumber (over its D-Bus API, allowed for the desktop user) to
+present an **Xbox Elite** controller instead while NexusOS runs, and restores the original
+when NexusOS exits. `nexusos --diagnose` shows what InputPlumber presents. Disable the
+switch with `NEXUSOS_NO_INPUTPLUMBER_SWITCH=1`.
 
 With the optional NexusOS session (Steam not running) every button above works directly.
 

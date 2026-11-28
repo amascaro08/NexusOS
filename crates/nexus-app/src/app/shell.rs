@@ -45,6 +45,12 @@ pub struct NexusShell {
     last_focus: Option<egui::Id>,
     pending_since: Option<Instant>,
     exit: bool,
+    /// When no controller has been visible since (for the InputPlumber check).
+    no_pad_since: Option<Instant>,
+    /// The InputPlumber Xbox-controller switch was attempted (once per run).
+    ip_tried: bool,
+    /// Restores InputPlumber's original controller presentation on drop (exit).
+    pub ip_guard: Arc<parking_lot::Mutex<Option<nexus_platform::inputplumber::XboxTargetGuard>>>,
 }
 
 impl NexusShell {
@@ -69,6 +75,9 @@ impl NexusShell {
             last_focus: None,
             pending_since: None,
             exit: false,
+            no_pad_since: None,
+            ip_tried: false,
+            ip_guard: Arc::default(),
         }
     }
 
@@ -166,9 +175,48 @@ impl App {
             self.nexus.pending_since = None;
         }
 
+        self.check_controller_visibility();
+
         if self.nexus.exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    /// If no controller is visible 2 s after start and InputPlumber is presenting a
+    /// gamepad only Steam can read (Steam Deck type), ask it to present an Xbox Elite
+    /// controller while NexusOS runs. Done once; restored on exit. Disable with
+    /// `NEXUSOS_NO_INPUTPLUMBER_SWITCH=1`.
+    fn check_controller_visibility(&mut self) {
+        if self.nexus.ip_tried || std::env::var_os("NEXUSOS_NO_INPUTPLUMBER_SWITCH").is_some() {
+            return;
+        }
+        let Some(poller) = &self.pad_poller else {
+            return;
+        };
+        let inputplumber = self.nexus.platform.as_ref().is_some_and(|p| {
+            p.with(|s| s.system.input_manager == nexus_platform::detect::InputManager::InputPlumber)
+        });
+        if poller.sample().connected {
+            self.nexus.ip_tried = true;
+            return;
+        }
+        let since = *self.nexus.no_pad_since.get_or_insert_with(Instant::now);
+        if !inputplumber || since.elapsed() < std::time::Duration::from_secs(2) {
+            return;
+        }
+        self.nexus.ip_tried = true;
+        let slot = Arc::clone(&self.nexus.ip_guard);
+        let _ = std::thread::Builder::new()
+            .name("inputplumber".into())
+            .spawn(move || match nexus_platform::inputplumber::XboxTargetGuard::ensure() {
+                Ok(guard) => {
+                    if !guard.changed_anything() {
+                        tracing::warn!(target: LOG, "no controller visible, and InputPlumber already presents a readable gamepad");
+                    }
+                    *slot.lock() = Some(guard);
+                }
+                Err(e) => tracing::warn!(target: LOG, "cannot switch InputPlumber to an Xbox controller: {e}"),
+            });
     }
 
     /// Handheld screens are small and dense: lay the UI out for 720p logical pixels when
@@ -214,25 +262,29 @@ impl App {
                 std::sync::atomic::Ordering::Relaxed,
             );
         }
-        let library = self.controllers.library.read();
-        let art_color = |title_id: &str| -> Option<Rgb> {
-            let card = library.item_by_id(title_id)?;
-            self.artwork.color(&crate::ui::kit::box_art_urls(card))
-        };
-        let game_color = || -> Option<Rgb> {
-            if streaming {
-                let id = self
-                    .controllers
-                    .stream
-                    .with(|s| (!s.is_home).then(|| s.title_id.clone()));
-                if let Some(id) = id {
-                    return art_color(&id);
-                }
-                return None;
+        if settings.rgb_mode == "off" {
+            if self.nexus.last_rgb != Some(None) {
+                self.nexus.last_rgb = Some(None);
+                rgb.set_target(None);
             }
-            let urls = self.nexus.dashboard.selected_art(&library)?;
-            self.artwork.color(&urls)
+            return;
+        }
+        // The game whose artwork colour is wanted: the streamed cloud title, else the
+        // dashboard selection. Looked up in place (no snapshot copy).
+        let title = if streaming {
+            self.controllers
+                .stream
+                .with(|s| (!s.is_home).then(|| s.title_id.clone()))
+        } else {
+            self.nexus.dashboard.selected_id()
         };
+        let urls = title.and_then(|id| {
+            self.controllers
+                .library
+                .with(|lib| lib.item_by_id(&id).map(crate::ui::kit::box_art_urls))
+        });
+        let art = urls.and_then(|u| self.artwork.color(&u));
+        let game_color = || art;
         let target = match settings.rgb_mode.as_str() {
             "static" => crate::ui::nexus::screens::parse_hex(&settings.rgb_color)
                 .map(|c| Rgb::new(c.r(), c.g(), c.b())),
@@ -275,20 +327,23 @@ impl App {
     /// The dashboard (route `Library`) for one frame.
     pub(super) fn show_dashboard(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let library = self.controllers.library.read();
         let consoles = self.nexus.consoles.read();
         let stream = self.controllers.stream.read();
         let settings = self.controllers.settings.read().clone();
         let platform = self.nexus.platform.as_ref().map(|p| p.snapshot());
-        let user = self.user_data.handle().read().clone();
         let rgb_label = self
             .nexus
             .rgb
             .as_ref()
             .map_or("Unavailable", |r| r.backend().label());
-        let actions = {
+        // Borrow the library and user data in place: the library snapshot holds every card
+        // (several times over, per shelf), so cloning it each frame made scrolling stutter.
+        let library_handle = self.controllers.library.clone();
+        let user_handle = self.user_data.handle();
+        let actions = library_handle.with(|library| {
+            let user = user_handle.read();
             let cx = DashCtx {
-                library: &library,
+                library,
                 user: &user,
                 consoles: &consoles,
                 platform: platform.as_ref(),
@@ -301,7 +356,7 @@ impl App {
                 stream_minimised: self.nexus.minimised,
             };
             self.nexus.dashboard.show(ui, &cx)
-        };
+        });
         // My Xbox needs data: load it the first time the tab is shown.
         if self.nexus.dashboard.tab() == Tab::MyXbox && !consoles.loaded_once && !consoles.loading {
             self.nexus.consoles.send(ConsoleCommand::Refresh);

@@ -157,6 +157,30 @@ impl Backend for SysfsLed {
     }
 }
 
+/// NexusOS: a one-line description of the LED node for diagnostics.
+pub fn led_status(root: &SysRoot) -> String {
+    let dir = root.list("/sys/class/leds").into_iter().find(|p| {
+        p.file_name()
+            .is_some_and(|n| LED_NAMES.iter().any(|l| n.to_string_lossy().contains(l)))
+    });
+    match dir {
+        None => "no controller RGB LED found in /sys/class/leds".to_owned(),
+        Some(dir) => {
+            let writable = OpenOptions::new()
+                .write(true)
+                .open(dir.join("multi_intensity"))
+                .is_ok();
+            format!(
+                "{}: {} (enable with `nexusos --enable-rgb`)",
+                dir.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                if writable { "writable" } else { "root-only" }
+            )
+        }
+    }
+}
+
 // ------------------------------------------------------------------ hhd
 
 const HHD_MODE: &str = "rgb.handheld.mode.mode";

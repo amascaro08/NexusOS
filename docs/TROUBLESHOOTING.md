@@ -54,7 +54,9 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
 ## Controller
 
 * **Guide doesn't open in Steam Gaming Mode** — Steam keeps Command Center/Armoury Crate; use
-  **View + Menu** or **M1**, and disable Steam Input for NexusOS.
+  **View + Menu**; keep Steam Input enabled for NexusOS.
+* **"No controller detected"** — update to v0.1.2 or newer (NexusOS then asks InputPlumber to
+  present an Xbox controller while it runs) and send `nexusos --diagnose` if it persists.
 * **Paddles do nothing** — they need InputPlumber, or Handheld Daemon in *Xbox Elite*
   emulation (DualSense emulation hides them).
 * **Buttons reach the game while the guide is open** — this must not happen; please report

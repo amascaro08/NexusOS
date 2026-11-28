@@ -2,6 +2,27 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.2] - 2026-11-28
+
+### Fixed
+- "No controller detected" on Bazzite when InputPlumber presents the Ally as a Steam Deck
+  controller (readable only by Steam): NexusOS now asks InputPlumber to present an Xbox
+  Elite controller while it runs and restores the original on exit.
+- The controller NexusOS uses now follows the one you press; Steam's virtual gamepads no
+  longer win just by being listed first.
+- Janky scrolling: the dashboard copied the whole game catalogue twice per frame (~5.6 ms
+  on a desktop CPU for 600 games). It now reads it in place (~0.6 ms per frame).
+
+### Added
+- `nexusos --enable-rgb` / `--disable-rgb`: one-time, password-confirmed permission for the
+  Ally joystick lights on InputPlumber systems; Settings › Lighting explains it.
+- `nexusos --diagnose` lists InputPlumber's virtual devices, input devices, the controllers
+  NexusOS can see and the LED state.
+
+### Changed
+- Steam Gaming Mode: keep Steam Input enabled for NexusOS (previous advice was wrong for
+  setups where InputPlumber presents a Steam Deck controller).
+
 ## [0.1.1] - 2026-11-28
 
 ### Fixed

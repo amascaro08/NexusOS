@@ -20,6 +20,9 @@
 #   disable-session                       Restore the original Gaming Mode session.
 #   session-status                        Show whether the NexusOS session is enabled.
 #   steam-once                            Boot Gaming Mode into Steam on the next start only.
+#   enable-rgb                            OPTIONAL, asks for your password: let NexusOS set
+#                                         the ROG Ally joystick-ring colour (udev rule).
+#   disable-rgb                           Remove that rule again.
 set -euo pipefail
 
 REPO="amascaro08/NexusOS"
@@ -175,8 +178,8 @@ cmd_steam_shortcut() {
     *) die "steam-shortcut add|remove|status" ;;
   esac
   if [ "$action" = add ]; then
-    echo "In Steam, open NexusOS › Properties › Controller and choose \"Disable Steam Input\""
-    echo "so NexusOS sees the ROG Ally controller directly (Command Center, Armoury Crate, M1/M2)."
+    echo "In Gaming Mode keep Steam Input enabled for NexusOS (the default). Steam keeps the"
+    echo "Command Center and Armoury Crate buttons there; open the NexusOS guide with View + Menu."
   fi
 }
 
@@ -270,6 +273,34 @@ cmd_session_status() {
   fi
 }
 
+RGB_RULE=/etc/udev/rules.d/99-nexusos-ally-led.rules
+
+cmd_enable_rgb() {
+  local led found=0
+  for led in /sys/class/leds/*:rgb:joystick_rings; do
+    [ -e "$led" ] && found=1
+  done
+  [ "$found" -eq 1 ] || die "no ROG Ally joystick-ring LED found (/sys/class/leds/*:rgb:joystick_rings)"
+  command -v pkexec >/dev/null 2>&1 || die "pkexec is not available; see integrations/rog-ally/README.md"
+  say "Installing $RGB_RULE (you will be asked for your password)"
+  # The rule gives the 'wheel' group (the Bazzite desktop user) write access to the LED's
+  # colour and brightness. It changes nothing else and is removed by disable-rgb.
+  pkexec /bin/sh -c "cat > '$RGB_RULE' <<'RULE'
+# Installed by nexusos-install enable-rgb: lets the desktop user set the ROG Ally
+# joystick-ring colour. Remove with: nexusos --disable-rgb
+ACTION==\"add|change\", SUBSYSTEM==\"leds\", KERNEL==\"*:rgb:joystick_rings\", RUN+=\"/usr/bin/chgrp wheel /sys%p/multi_intensity /sys%p/brightness\", RUN+=\"/usr/bin/chmod g+w /sys%p/multi_intensity /sys%p/brightness\"
+RULE
+udevadm control --reload && udevadm trigger --subsystem-match=leds --action=change" \
+    || die "cancelled or failed"
+  say "Done. Restart NexusOS, then pick a mode in Settings › Lighting."
+}
+
+cmd_disable_rgb() {
+  [ -f "$RGB_RULE" ] || { say "RGB rule not installed."; return 0; }
+  pkexec /bin/sh -c "rm -f '$RGB_RULE' && udevadm control --reload" || die "cancelled or failed"
+  say "Removed $RGB_RULE (takes full effect after a reboot)."
+}
+
 cmd_uninstall() {
   local purge=0
   [ "${1:-}" = "--purge" ] && purge=1
@@ -303,6 +334,8 @@ main() {
     enable-session|--enable-session) cmd_enable_session ;;
     disable-session|--disable-session) cmd_disable_session ;;
     session-status|--session-status) cmd_session_status ;;
+    enable-rgb|--enable-rgb) cmd_enable_rgb ;;
+    disable-rgb|--disable-rgb) cmd_disable_rgb ;;
     steam-once|--steam-once) mkdir -p "$CONFIG/nexusos" && touch "$CONFIG/nexusos/boot-steam-once" && say "Next Gaming Mode start uses Steam." ;;
     -h|--help|help) sed -n '2,25p' "${BASH_SOURCE[0]}" ;;
     *) die "unknown command $cmd (try --help)" ;;

@@ -35,8 +35,8 @@ nexusos --steam-shortcut add     # with Steam closed; writes a backup of shortcu
 ```
 
 Return to Gaming Mode and start NexusOS from the library. NexusOS runs inside Steam's
-gamescope session; quitting it (guide › *Exit NexusOS*) returns to Steam. Disable Steam Input
-for NexusOS so it sees the Ally controller directly.
+gamescope session; quitting it (guide › *Exit NexusOS*) returns to Steam. Keep Steam Input
+enabled for NexusOS (see ROG_ALLY_CONTROLS.md).
 
 ## Stage C — NexusOS Gaming Session
 
