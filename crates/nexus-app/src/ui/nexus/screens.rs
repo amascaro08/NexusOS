@@ -944,7 +944,7 @@ pub fn settings(
         if cx.rgb_backend == "Unavailable" {
             info(
                 ui,
-                "On Bazzite with InputPlumber the lights need permission once: in Desktop Mode run `nexusos --enable-rgb` (asks for your password), then restart NexusOS.",
+                "NexusOS can't set the light colour on this system: InputPlumber owns the ROG Ally's light rings and offers no colour control, and the kernel's light interface only takes a brightness. The options below have no effect until that changes (with Handheld Daemon instead of InputPlumber, they work).",
             );
         }
         for (id, label, desc) in [

@@ -125,12 +125,20 @@ impl SysfsLed {
             tracing::info!(target: LOG, "LED {} found but not writable", dir.display());
             return None;
         }
-        let channel_order = root
+        let channel_order: Vec<String> = root
             .read_trimmed(dir.join("multi_index"))
             .unwrap_or_else(|| "red green blue".into())
             .split_whitespace()
             .map(str::to_owned)
             .collect();
+        // Per-zone `rgb` channels whose values the LED class clamps to max_brightness
+        // (current ROG Ally kernels): only a brightness gets through, shown as blue, so the
+        // LED cannot show a colour. Don't pretend it can.
+        let max = root.read_u64(dir.join("max_brightness")).unwrap_or(255);
+        if !channel_order.is_empty() && channel_order.iter().all(|c| c == "rgb") && max <= 255 {
+            tracing::info!(target: LOG, "LED {} takes one 0–{max} value per zone (brightness only); colour is not settable through it", dir.display());
+            return None;
+        }
         Some(Self {
             saved_intensity: root.read_trimmed(dir.join("multi_intensity")),
             saved_brightness: root.read_trimmed(dir.join("brightness")),
@@ -326,12 +334,26 @@ pub fn led_status(root: &SysRoot) -> String {
                 .write(true)
                 .open(dir.join("multi_intensity"))
                 .is_ok();
+            let index = std::fs::read_to_string(dir.join("multi_index")).unwrap_or_default();
+            let brightness_only = {
+                let ch: Vec<&str> = index.split_whitespace().collect();
+                !ch.is_empty() && ch.iter().all(|c| *c == "rgb")
+            };
             format!(
-                "{}: {} (enable with `nexusos --enable-rgb`)",
+                "{}: {}{}",
                 dir.file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default(),
-                if writable { "writable" } else { "root-only" }
+                if writable {
+                    "writable"
+                } else {
+                    "root-only (enable with `nexusos --enable-rgb`)"
+                },
+                if brightness_only {
+                    "; per-zone brightness only (multi_index rgb…), no colour"
+                } else {
+                    ""
+                }
             )
         }
     }
