@@ -84,6 +84,10 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
 
 ## NexusOS session
 
+* **Black screen / stuck** — hold **View + Menu for 5 seconds**: NexusOS exits and Gaming
+  Mode starts Steam (v0.1.9+). Without that: Ctrl+Alt+F3 on a keyboard, log in, run
+  `nexusos --disable-session` and reboot.
+
 * **Gaming Mode boots Steam instead of NexusOS** — NexusOS may be in safe mode after repeated
   failures: `nexusos --session-status`, then `nexusos --enable-session` to retry.
 * **Get back to normal** — guide › Switch to Steam/Desktop, or `nexusos --disable-session`.

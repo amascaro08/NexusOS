@@ -61,6 +61,10 @@ reqwest = { workspace = true }
 clap = { workspace = true }
 sha2 = "0.11"
 winit = "0.30"
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 # AttachConsole for release builds, which use the GUI subsystem (main.rs).

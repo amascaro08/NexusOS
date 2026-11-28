@@ -85,15 +85,46 @@ pub fn find_shortcut(home: &Path, launcher: &Path) -> Option<u64> {
         for user in users.filter_map(Result::ok) {
             let vdf = user.path().join("config/shortcuts.vdf");
             if let Ok(bytes) = std::fs::read(&vdf)
-                && bytes
+                && let Some(pos) = bytes
                     .windows(exe_field.len())
-                    .any(|w| w == exe_field.as_bytes())
+                    .position(|w| w == exe_field.as_bytes())
             {
-                return Some(shortcut_game_id(&exe_field));
+                // Steam keeps the id it actually uses in the entry's `appid` field; it can
+                // differ from the computed one (entry edited in Steam, older formula).
+                return Some(match stored_appid(&bytes, pos) {
+                    Some(appid) => (u64::from(appid) << 32) | 0x0200_0000,
+                    None => shortcut_game_id(&exe_field),
+                });
             }
         }
     }
     None
+}
+
+/// The `appid` (binary VDF int32 field) of the shortcut entry that contains byte offset
+/// `pos`: the nearest `appid` key before `pos` that is not separated from it by the end of
+/// an earlier entry, or the first one after it within the same entry.
+pub fn stored_appid(vdf: &[u8], pos: usize) -> Option<u32> {
+    let is_key = |i: usize| {
+        vdf.get(i) == Some(&0x02)
+            && vdf
+                .get(i + 1..i + 7)
+                .is_some_and(|k| k.eq_ignore_ascii_case(b"appid\0"))
+    };
+    let read = |i: usize| {
+        vdf.get(i + 7..i + 11)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    // Entry boundaries: an entry map ends with 0x08; the next starts with 0x00 "<n>" 0x00.
+    let start = vdf[..pos]
+        .windows(2)
+        .rposition(|w| w == [0x08, 0x00])
+        .map_or(0, |i| i + 1);
+    let end = vdf[pos..]
+        .windows(2)
+        .position(|w| w == [0x08, 0x08] || w == [0x08, 0x00])
+        .map_or(vdf.len(), |i| pos + i);
+    (start..end).find(|&i| is_key(i)).and_then(read)
 }
 
 fn marker() -> Option<PathBuf> {
@@ -205,6 +236,19 @@ mod tests {
         assert_eq!(id, (u64::from(crc) << 32) | 0x0200_0000);
         assert_eq!(id & 0xFFFF_FFFF, 0x0200_0000);
         assert_eq!(id, 10_120_893_014_885_793_792);
+    }
+
+    #[test]
+    fn reads_the_appid_steam_stored() {
+        let mut vdf = b"\x00shortcuts\x00\x000\x00\x02appid\x00".to_vec();
+        vdf.extend_from_slice(&0x8123_4567u32.to_le_bytes());
+        vdf.extend_from_slice(b"\x01AppName\x00Other\x00\x01Exe\x00\"/x\"\x00\x08");
+        vdf.extend_from_slice(b"\x001\x00\x02appid\x00");
+        vdf.extend_from_slice(&0x8765_4321u32.to_le_bytes());
+        vdf.extend_from_slice(b"\x01AppName\x00NexusOS\x00\x01Exe\x00");
+        let pos = vdf.len();
+        vdf.extend_from_slice(b"\"/home/a/.local/bin/nexusos\"\x00\x08\x08\x08");
+        assert_eq!(stored_appid(&vdf, pos), Some(0x8765_4321));
     }
 
     #[test]

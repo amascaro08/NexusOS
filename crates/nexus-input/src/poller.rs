@@ -54,6 +54,13 @@ impl GamepadPoller {
         Ok(Self { shared })
     }
 
+    /// A function returning the latest sample, usable from another thread (it does not
+    /// keep the poller running).
+    pub fn sampler(&self) -> impl Fn() -> NativeGamepadSample + Send + 'static {
+        let shared = Arc::clone(&self.shared);
+        move || shared.sample.lock().clone()
+    }
+
     /// The latest sample ("not connected" while paused).
     pub fn sample(&self) -> NativeGamepadSample {
         self.shared.sample.lock().clone()

@@ -2,6 +2,21 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.9] - 2026-11-29
+
+### Fixed
+- **Black screen when NexusOS replaces Steam in Gaming Mode.** NexusOS was running, but
+  gamescope (in Steam integration mode) only shows the app Steam marks as focused, and
+  without Steam nothing was marked. NexusOS now sets `STEAM_GAME` on its window and
+  `GAMESCOPECTRL_BASELAYER_APPID` on the root window itself, as OpenGamepadUI does —
+  only in its own session, never under Steam.
+- **Steam error when NexusOS hands a desktop start to Steam.** The Steam shortcut id is
+  now read from Steam's `shortcuts.vdf` instead of being computed.
+
+### Added
+- **Emergency exit in the NexusOS session:** hold **View + Menu for 5 seconds** to return
+  to Steam, even if the screen shows nothing.
+
 ## [0.1.8] - 2026-11-29
 
 ### Fixed

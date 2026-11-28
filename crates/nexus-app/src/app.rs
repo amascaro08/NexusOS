@@ -177,6 +177,15 @@ impl App {
     ) -> anyhow::Result<Self> {
         let ctx = cc.egui_ctx.clone();
         theme::apply(&ctx);
+        // NexusOS Gaming Mode session (no Steam): tell gamescope to show this window.
+        if crate::gamescope_focus::wanted() {
+            match crate::gamescope_focus::x11_window(cc) {
+                Some(window) => crate::gamescope_focus::announce(window),
+                None => {
+                    tracing::warn!(target: LOG, "inside gamescope but the window is not X11; cannot announce focus")
+                }
+            }
+        }
         let repaint: Repaint = Arc::new({
             let ctx = ctx.clone();
             move || ctx.request_repaint()
@@ -282,7 +291,12 @@ impl App {
             },
             pad_nav::is_engaged,
         ) {
-            Ok(poller) => app.pad_poller = Some(poller),
+            Ok(poller) => {
+                if std::env::var_os("NEXUSOS_SESSION").is_some() {
+                    crate::session_escape::spawn(poller.sampler());
+                }
+                app.pad_poller = Some(poller)
+            }
             Err(err) => {
                 tracing::warn!(target: LOG, "no controller navigation: cannot start the poller: {err}");
             }
