@@ -2,6 +2,13 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.14] - 2026-11-29
+
+### Fixed
+- **Remote Play showed a grey screen with no data (0.1.13 regression).** Offering both
+  IPv4 and IPv6 candidates to the console let it choose a pair that passed connectivity
+  checks but carried no media. Back to one address family (IPv4 unless *Prefer IPv6*).
+
 ## [0.1.13] - 2026-11-29
 
 ### Improved — Remote Play away from home
