@@ -143,6 +143,8 @@ pub struct App {
     /// controller test; paused while a stream reads it. `None` without controllers
     /// (tests, the smoke run).
     pad_poller: Option<nexus_input::poller::GamepadPoller>,
+    /// Running inside gamescope (Gaming Mode), where window focus isn't reported.
+    in_gamescope: bool,
     /// Controller-to-keys translation for navigating the UI.
     pad_nav: pad_nav::PadNav,
     /// The controller's Menu button was pressed: toggle the settings sheet this frame.
@@ -350,6 +352,7 @@ impl App {
             settings_open: false,
             settings_sheet: SettingsSheet::new(),
             pad_poller: None,
+            in_gamescope: std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some(),
             pad_nav: pad_nav::PadNav::new(),
             pad_menu: false,
             system_gestures: nexus_input::system_gestures::SystemGestureGuard::new(),
@@ -785,6 +788,16 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Inside gamescope NexusOS is the only visible app, but without Steam nothing
+        // gives its X11 window input focus, so it never reports "focused" and the
+        // controller (gated on focus) would be ignored. Treat it as focused there.
+        if self.in_gamescope {
+            raw_input.focused = true;
+            let id = raw_input.viewport_id;
+            if let Some(v) = raw_input.viewports.get_mut(&id) {
+                v.focused = Some(true);
+            }
+        }
         self.ally_keys(ctx, raw_input);
         self.keyboard_navigation(ctx, raw_input);
         if let Some(poller) = &self.pad_poller {

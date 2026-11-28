@@ -2,6 +2,13 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.12] - 2026-11-29
+
+### Fixed
+- **Controller ignored in the NexusOS Gaming Mode session.** Without Steam, gamescope
+  never gives the NexusOS window input focus, and controller navigation only runs while
+  the window is focused. Inside gamescope NexusOS now counts as focused.
+
 ## [0.1.11] - 2026-11-29
 
 ### Removed
