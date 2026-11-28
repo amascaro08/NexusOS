@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::Ui;
-use nexus_platform::color::Rgb;
 use nexus_platform::rgb::RgbController;
 use nexus_platform::status::{PlatformCommand, PlatformMonitor};
 
@@ -43,7 +42,6 @@ pub struct NexusShell {
     seen_diag: u64,
     pub log_path: Option<PathBuf>,
     was_streaming: bool,
-    last_rgb: Option<Option<Rgb>>,
     /// The window size (physical pixels) the zoom was last computed for.
     zoom_for: Option<egui::Vec2>,
     last_focus: Option<egui::Id>,
@@ -86,7 +84,6 @@ impl NexusShell {
             seen_diag: 0,
             log_path: None,
             was_streaming: false,
-            last_rgb: None,
             zoom_for: None,
             last_focus: None,
             pending_since: None,
@@ -124,7 +121,9 @@ impl NexusShell {
             &services.app_version,
         ));
         self.platform = Some(PlatformMonitor::spawn(root.clone(), repaint));
-        self.rgb = Some(RgbController::start(&root));
+        // Controller lighting is not offered: on current Bazzite InputPlumber owns the
+        // ROG Ally's light rings and no colour route is available to other apps.
+        let _ = &root;
         self.ambient = Some(ambient);
     }
 }
@@ -181,7 +180,6 @@ impl App {
             }
         }
 
-        self.update_rgb(&settings);
         self.handle_sleep(ctx, &settings, streaming);
         self.update_housekeeping(ctx, &settings, streaming);
 
@@ -433,65 +431,6 @@ impl App {
             physical.y
         );
         ctx.set_zoom_factor(zoom);
-    }
-
-    fn update_rgb(&mut self, settings: &AppSettings) {
-        let Some(rgb) = &self.nexus.rgb else { return };
-        if !rgb.available() {
-            return;
-        }
-        let streaming = self.controllers.stream.with(|s| s.active);
-        if let Some(ambient) = &self.nexus.ambient {
-            ambient.enabled.store(
-                settings.rgb_mode == "screen" && streaming,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-        }
-        if settings.rgb_mode == "off" {
-            if self.nexus.last_rgb != Some(None) {
-                self.nexus.last_rgb = Some(None);
-                rgb.set_target(None);
-            }
-            return;
-        }
-        // The game whose artwork colour is wanted: the streamed cloud title, else the
-        // dashboard selection. Looked up in place (no snapshot copy).
-        let title = if streaming {
-            self.controllers
-                .stream
-                .with(|s| (!s.is_home).then(|| s.title_id.clone()))
-        } else {
-            self.nexus.dashboard.selected_id()
-        };
-        let urls = title.and_then(|id| {
-            self.controllers
-                .library
-                .with(|lib| lib.item_by_id(&id).map(crate::ui::kit::box_art_urls))
-        });
-        let art = urls.and_then(|u| self.artwork.color(&u));
-        let game_color = || art;
-        let target = match settings.rgb_mode.as_str() {
-            "static" => crate::ui::nexus::screens::parse_hex(&settings.rgb_color)
-                .map(|c| Rgb::new(c.r(), c.g(), c.b())),
-            "game" => Some(game_color().unwrap_or(Rgb::XBOX_GREEN).for_led(0.6)),
-            "screen" => {
-                let live = if streaming {
-                    self.nexus.ambient.as_ref().and_then(|a| a.color())
-                } else {
-                    None
-                };
-                Some(
-                    live.or_else(game_color)
-                        .unwrap_or(Rgb::XBOX_GREEN)
-                        .for_led(0.6),
-                )
-            }
-            _ => None,
-        };
-        if self.nexus.last_rgb != Some(target) {
-            self.nexus.last_rgb = Some(target);
-            rgb.set_target(target);
-        }
     }
 
     pub(super) fn connect_console(&mut self, server_id: &str, name: &str) {

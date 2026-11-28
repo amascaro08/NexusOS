@@ -4,11 +4,11 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [0.1.11] - 2026-11-29
 
-### Changed
-- **Lighting is reported as unavailable where it can't work.** On current Bazzite with
-  InputPlumber the ROG Ally's light rings belong to InputPlumber (which hides the HID
-  device and offers no colour control over D-Bus) and the kernel LED only takes a
-  per-zone brightness. NexusOS no longer writes to it and Settings › Lighting says why.
+### Removed
+- **Controller lighting.** On current Bazzite, InputPlumber owns the ROG Ally's light
+  rings: it hides the controller's HID device, the kernel LED only accepts a per-zone
+  brightness (`multi_max_intensity` 255), and InputPlumber offers other apps no colour
+  control. NexusOS no longer touches the lights and Settings › Lighting is gone.
 
 ## [0.1.10] - 2026-11-29
 

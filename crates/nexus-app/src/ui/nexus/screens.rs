@@ -939,51 +939,6 @@ pub fn settings(
             "In Desktop Mode Steam applies its desktop controller layout to apps it didn't start, so buttons act wrongly. With this on, NexusOS asks Steam to start it (needs the NexusOS Steam shortcut).",
         );
 
-        section(ui, "Lighting");
-        info(ui, &format!("Controller RGB: {}", cx.rgb_backend));
-        if cx.rgb_backend == "Unavailable" {
-            info(
-                ui,
-                "NexusOS can't set the light colour on this system: InputPlumber owns the ROG Ally's light rings and offers no colour control, and the kernel's light interface only takes a brightness. The options below have no effect until that changes (with Handheld Daemon instead of InputPlumber, they work).",
-            );
-        }
-        for (id, label, desc) in [
-            ("off", "Off", "Leave the lights as the system has them."),
-            ("static", "Static colour", "A fixed colour of your choice."),
-            (
-                "game",
-                "Match the selected game",
-                "Colour taken from the game's artwork.",
-            ),
-            (
-                "screen",
-                "Match the screen",
-                "Follows the colours of the live stream.",
-            ),
-        ] {
-            if option_row(ui, label, desc, s.rgb_mode == id).clicked() {
-                s.rgb_mode = id.into();
-                changed = true;
-            }
-        }
-        if s.rgb_mode == "static" {
-            ui.horizontal(|ui| {
-                for (hex, name) in [
-                    ("#107c10", "Green"),
-                    ("#ffffff", "White"),
-                    ("#2d7ff9", "Blue"),
-                    ("#e81123", "Red"),
-                    ("#8e44ff", "Purple"),
-                    ("#ff8c00", "Orange"),
-                ] {
-                    if swatch(ui, hex, name, s.rgb_color.eq_ignore_ascii_case(hex)).clicked() {
-                        s.rgb_color = hex.into();
-                        changed = true;
-                    }
-                }
-            });
-        }
-
         section(ui, "System");
         if let Some(platform) = cx.platform {
             if let Some(profiles) = &platform.profiles {
@@ -1365,19 +1320,6 @@ fn option_row(ui: &mut Ui, label: &str, desc: &str, selected: bool) -> egui::Res
             TEXT_DIM,
         );
     }
-    response
-}
-
-fn swatch(ui: &mut Ui, hex: &str, name: &str, selected: bool) -> egui::Response {
-    let (rect, response) = style::target(ui, Vec2::splat(48.0), name);
-    let color = parse_hex(hex).unwrap_or(style::GREEN);
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(24), color);
-    if selected {
-        ui.painter()
-            .circle_stroke(rect.center(), 27.0, egui::Stroke::new(2.0, TEXT));
-    }
-    style::focus_outline(ui, &response, rect, 24);
     response
 }
 
