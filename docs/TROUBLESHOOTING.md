@@ -13,6 +13,9 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
 * **Steam shortcut not added** — Steam must be closed (it rewrites `shortcuts.vdf` on exit).
   Quit Steam in Desktop Mode, then `nexusos --steam-shortcut add`.
 
+* **Doesn't start from Steam Gaming Mode** — fixed in v0.1.3. If it still fails, send
+  `~/.local/state/nexusos/launch.log` (records each launch's environment and exit status).
+
 ## Sign-in
 
 * **Stuck on the spinning "Starting" screen (v0.1.0)** — fixed in v0.1.1: KWallet was

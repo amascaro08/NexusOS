@@ -1,12 +1,47 @@
 #!/bin/sh
 # NexusOS AppImage entry point.
 HERE="$(dirname "$(readlink -f "$0")")"
-# Never let a bundled or inherited library path shadow the host GPU/VA-API drivers.
-unset LD_PRELOAD
 export NEXUSOS_APPIMAGE=1
 case "${1:-}" in
   --install|--update|--uninstall|--steam-shortcut|--enable-session|--disable-session|--session-status|--steam-once|--enable-rgb|--disable-rgb)
     exec bash "$HERE/usr/share/nexusos/nexusos-install.sh" "$@"
     ;;
 esac
-exec "$HERE/usr/bin/nexusos" "$@"
+
+# Launched by Steam (Gaming Mode or a non-Steam shortcut), LD_LIBRARY_PATH points at the
+# Steam runtime's old libraries, which can shadow the host's libva/libdrm/libudev/alsa
+# and stop NexusOS before it can log anything. Drop those entries. LD_PRELOAD (Steam's
+# overlay) is kept: Gaming Mode uses it to recognise and show the game's window.
+if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+  cleaned=""
+  old_ifs="$IFS"
+  IFS=:
+  for dir in $LD_LIBRARY_PATH; do
+    case "$dir" in
+      *steam-runtime*|*ubuntu12_32*|*ubuntu12_64*|*/pressure-vessel/*|"") ;;
+      *) cleaned="${cleaned:+$cleaned:}$dir" ;;
+    esac
+  done
+  IFS="$old_ifs"
+  if [ -n "$cleaned" ]; then
+    export LD_LIBRARY_PATH="$cleaned"
+  else
+    unset LD_LIBRARY_PATH
+  fi
+fi
+
+# A small launch log, so a start that fails before NexusOS's own log opens is visible:
+# ~/.local/state/nexusos/launch.log (last 200 lines kept).
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/nexusos"
+mkdir -p "$STATE" 2>/dev/null
+LOG="$STATE/launch.log"
+{
+  echo "=== $(date -Is) NexusOS launch: $*"
+  echo "session=${XDG_SESSION_TYPE:-?} desktop=${XDG_CURRENT_DESKTOP:-?} DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-} SteamGameId=${SteamGameId:-} LD_PRELOAD=${LD_PRELOAD:+set} LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}"
+} >>"$LOG" 2>/dev/null
+
+"$HERE/usr/bin/nexusos" "$@" 2>>"$LOG"
+status=$?
+echo "=== exit status $status" >>"$LOG" 2>/dev/null
+tail -n 200 "$LOG" >"$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG" 2>/dev/null
+exit "$status"

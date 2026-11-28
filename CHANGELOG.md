@@ -10,6 +10,13 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   counts as a controller: NexusOS asks InputPlumber to present an Xbox controller instead,
   never switches to the Steam pad while a real controller is connected, and moves to the
   real controller as soon as it appears.
+- Not starting from Steam Gaming Mode: the launcher no longer removes Steam's overlay
+  preload (Gaming Mode uses it to show the game's window) and drops the Steam runtime's
+  old libraries from `LD_LIBRARY_PATH` so they can't shadow the system's.
+
+### Added
+- `~/.local/state/nexusos/launch.log`: every launch's environment (session type, display,
+  Steam) and exit status, for starts that fail before NexusOS's own log opens.
 
 ## [0.1.2] - 2026-11-28
 
