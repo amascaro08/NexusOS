@@ -207,6 +207,18 @@ fn init_logging() -> Option<PathBuf> {
         .with(stderr)
         .with(file_layer)
         .try_init();
+    // Panics also go to the log file, so a diagnostic report shows why NexusOS closed.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(
+            target: "Crash",
+            "panic in thread {}: {info}\n{backtrace}",
+            thread.name().unwrap_or("?")
+        );
+        default_hook(info);
+    }));
     path
 }
 
