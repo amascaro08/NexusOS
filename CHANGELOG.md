@@ -2,6 +2,17 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.5] - 2026-11-28
+
+### Fixed
+- Controller lighting: the LED brightness is rewritten after every colour change (some
+  multicolor LED drivers only update the hardware on a brightness write), and the first
+  success or failure of each LED write is logged.
+
+### Added
+- `nexusos --test-rgb`: shows red, green and blue on the joystick rings, reads each value
+  back, restores the original lighting and prints every step.
+
 ## [0.1.4] - 2026-11-28
 
 ### Fixed

@@ -74,6 +74,9 @@ struct Cli {
     /// Write a sanitised diagnostic report of the system (no sign-in) and exit.
     #[arg(long)]
     diagnose: bool,
+    /// Flash the controller lights red, green and blue, report each step, then restore.
+    #[arg(long)]
+    test_rgb: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -123,6 +126,15 @@ fn main() -> ExitCode {
 
     if cli.diagnose {
         return diagnose(log_path.as_deref());
+    }
+    if cli.test_rgb {
+        println!("Watch the joystick rings: red, green, blue for 2 seconds each.");
+        nexus_platform::rgb::self_test(
+            &nexus_platform::SysRoot::default(),
+            Duration::from_secs(2),
+            &mut |line| println!("{line}"),
+        );
+        return ExitCode::SUCCESS;
     }
 
     // Pick the credential store before any window exists (a KWallet prompt must be

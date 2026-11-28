@@ -72,6 +72,8 @@ struct SysfsLed {
     saved_brightness: Option<String>,
     max_brightness: u64,
     touched: bool,
+    logged_ok: std::collections::HashSet<String>,
+    logged_err: std::collections::HashSet<String>,
 }
 
 impl SysfsLed {
@@ -101,7 +103,32 @@ impl SysfsLed {
             channel_order,
             dir,
             touched: false,
+            logged_ok: Default::default(),
+            logged_err: Default::default(),
         })
+    }
+
+    /// [`Self::put`], logging the first failure of each attribute.
+    fn put_logged(&mut self, file: &str, value: &str) -> bool {
+        let result = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(self.dir.join(file))
+            .and_then(|mut f| f.write_all(value.as_bytes()));
+        match result {
+            Ok(()) => {
+                if self.logged_ok.insert(file.to_owned()) {
+                    tracing::info!(target: LOG, "LED {file} <- {value} ok");
+                }
+                true
+            }
+            Err(e) => {
+                if self.logged_err.insert(file.to_owned()) {
+                    tracing::warn!(target: LOG, "LED {file} <- {value} failed: {e}");
+                }
+                false
+            }
+        }
     }
 
     fn put(&self, file: &str, value: &str) -> bool {
@@ -134,14 +161,15 @@ impl Backend for SysfsLed {
         RgbBackendKind::Sysfs
     }
     fn write(&mut self, color: Rgb) -> bool {
-        if !self.touched {
-            self.put("brightness", &self.max_brightness.to_string());
-            self.touched = true;
-        }
-        self.put(
+        self.touched = true;
+        // Colour first, then brightness: some multicolor LED drivers only push the
+        // colour to the hardware when brightness is (re)written.
+        let colour = self.put_logged(
             "multi_intensity",
             &intensity_string(&self.channel_order, color),
-        )
+        );
+        let level = self.put_logged("brightness", &self.max_brightness.to_string());
+        colour && level
     }
     fn restore(&mut self) {
         if !self.touched {
@@ -155,6 +183,66 @@ impl Backend for SysfsLed {
         }
         self.touched = false;
     }
+}
+
+/// NexusOS: `nexusos --test-rgb`. Shows red, green and blue for `step` each, reading the
+/// attributes back after every write, then restores the original lighting. Every step is
+/// reported through `report`.
+pub fn self_test(root: &SysRoot, step: std::time::Duration, report: &mut dyn FnMut(String)) {
+    let Some(mut led) = SysfsLed::find(root) else {
+        report(led_status(root));
+        if let Some(client) = HhdClient::discover() {
+            report("Handheld Daemon API found; testing through hhd.".into());
+            for (name, c) in [
+                ("red", Rgb::new(255, 0, 0)),
+                ("green", Rgb::new(0, 255, 0)),
+                ("blue", Rgb::new(0, 0, 255)),
+            ] {
+                let ok = client.set_state(&hhd_solid_state(c)).is_ok();
+                report(format!(
+                    "hhd solid {name}: {}",
+                    if ok { "accepted" } else { "rejected" }
+                ));
+                std::thread::sleep(step);
+            }
+        } else {
+            report("No usable RGB backend (no writable LED, no Handheld Daemon API).".into());
+        }
+        return;
+    };
+    let dir = led.dir.clone();
+    let read = |f: &str| root.read_trimmed(dir.join(f)).unwrap_or_else(|| "?".into());
+    report(format!(
+        "LED {} — multi_index [{}], max_brightness {}, before: multi_intensity [{}], brightness {}",
+        led.dir.display(),
+        read("multi_index"),
+        led.max_brightness,
+        read("multi_intensity"),
+        read("brightness")
+    ));
+    for (name, c) in [
+        ("red", Rgb::new(255, 0, 0)),
+        ("green", Rgb::new(0, 255, 0)),
+        ("blue", Rgb::new(0, 0, 255)),
+    ] {
+        let colour = led.put("multi_intensity", &intensity_string(&led.channel_order, c));
+        let level = led.put("brightness", &led.max_brightness.to_string());
+        led.touched = true;
+        report(format!(
+            "{name}: write colour {} brightness {} → reads back [{}], {}",
+            if colour { "ok" } else { "FAILED" },
+            if level { "ok" } else { "FAILED" },
+            read("multi_intensity"),
+            read("brightness")
+        ));
+        std::thread::sleep(step);
+    }
+    led.restore();
+    report(format!(
+        "restored: multi_intensity [{}], brightness {}",
+        read("multi_intensity"),
+        read("brightness")
+    ));
 }
 
 /// NexusOS: a one-line description of the LED node for diagnostics.
@@ -370,6 +458,35 @@ mod tests {
         assert_eq!(v["rgb.handheld.mode.solid.hue"], 0);
         assert_eq!(v["rgb.handheld.mode.solid.saturation"], 100);
         assert_eq!(v["rgb.handheld.mode.solid.brightness"], 100);
+    }
+
+    #[test]
+    fn self_test_reports_each_colour_and_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        let led = "sys/class/leds/ally:rgb:joystick_rings";
+        write(r, &format!("{led}/multi_index"), "red green blue");
+        write(r, &format!("{led}/multi_intensity"), "1 2 3");
+        write(r, &format!("{led}/brightness"), "7");
+        write(r, &format!("{led}/max_brightness"), "255");
+        let mut lines = Vec::new();
+        self_test(&SysRoot::new(r), Duration::from_millis(1), &mut |l| {
+            lines.push(l)
+        });
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("red: write colour ok") && l.contains("[255 0 0]"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("blue:") && l.contains("[0 0 255]"))
+        );
+        assert!(
+            lines.last().unwrap().contains("[1 2 3], brightness 7"),
+            "{lines:?}"
+        );
     }
 
     #[test]

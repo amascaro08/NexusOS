@@ -75,5 +75,8 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
 
 ## RGB
 
+* **Lights don't change** — pick a mode in Settings › Lighting (default Off), then run
+  `nexusos --test-rgb` in Desktop Mode and send its output.
+
 * **"Controller RGB: Unavailable"** — on InputPlumber-only systems the LED sysfs node is
   root-only; install the optional udev rule in `integrations/rog-ally/`, or use hhd.
