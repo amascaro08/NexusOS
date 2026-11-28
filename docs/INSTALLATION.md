@@ -32,7 +32,10 @@ What `--install` creates:
 Runtime data: settings `~/.config/nexusos/settings.json`, favourites/history
 `~/.local/share/nexusos/user_data.json`, logs `~/.local/share/nexusos/nexusos.log*`,
 artwork cache `~/.cache/nexusos/`. Sign-in tokens are stored in the desktop keyring
-(Secret Service, KWallet on Bazzite KDE), never in plain files.
+(Secret Service, KWallet on Bazzite KDE). If the keyring does not answer within a few
+seconds at start-up (e.g. a locked wallet whose prompt cannot be shown in Gaming Mode),
+NexusOS stores them in `~/.local/share/nexusos/credentials.json`, readable only by your user
+(mode 0600). Delete that file to sign out and go back to the keyring.
 
 **FUSE.** Bazzite ships FUSE 3, which the AppImage runtime uses. If an AppImage refuses to
 start, run it with `--appimage-extract-and-run` (the installed launcher does this

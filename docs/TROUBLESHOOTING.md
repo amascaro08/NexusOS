@@ -15,6 +15,10 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
 
 ## Sign-in
 
+* **Stuck on the spinning "Starting" screen (v0.1.0)** — fixed in v0.1.1: KWallet was
+  waiting on a hidden unlock prompt. Update to v0.1.1 or newer. Quit a stuck instance with
+  Alt+F4 (keyboard) or, in Gaming Mode, the Steam button › Exit game.
+
 * **Code expired** — choose Sign in again; codes last ~15 minutes.
 * **Signed out after every restart** — the keyring is locked or unavailable. On Bazzite KDE,
   make sure KWallet (Secret Service) is enabled. As a test, `NEXUSOS_MEMORY_TOKENS=1` keeps

@@ -125,6 +125,12 @@ fn main() -> ExitCode {
         return diagnose(log_path.as_deref());
     }
 
+    // Pick the credential store before any window exists (a KWallet prompt must be
+    // visible; a keyring that never answers must not leave the UI on "Starting").
+    if !cli.smoke {
+        nexus_app::services::preselect_token_store();
+    }
+
     let store = SettingsStore::open();
     let present_mode = cli.present.map(wgpu::PresentMode::from).unwrap_or_else(|| {
         present_mode_from_name(&store.settings().present_mode)

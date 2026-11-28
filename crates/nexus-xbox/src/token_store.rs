@@ -229,6 +229,189 @@ impl CredentialBackend for OsCredentials {
     }
 }
 
+/// NexusOS: credentials in a private JSON file (`0600`), used when the desktop keyring
+/// does not answer (no Secret Service, a locked wallet whose unlock prompt cannot be
+/// shown — e.g. under gamescope — or a hung D-Bus call). Only the current user can read
+/// it; it never leaves the device and is removed by `nexusos --uninstall --purge`.
+pub struct FileCredentials {
+    path: std::path::PathBuf,
+    lock: Mutex<()>,
+}
+
+impl FileCredentials {
+    pub fn new(path: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            lock: Mutex::new(()),
+        }
+    }
+
+    fn load_map(&self) -> Result<Credentials> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) if text.trim().is_empty() => Ok(Credentials::new()),
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|_| Error::TokenStore("invalid credential file".into())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Credentials::new()),
+            Err(e) => Err(Error::TokenStore(format!("read credential file: {e}"))),
+        }
+    }
+
+    fn save_map(&self, map: &Credentials) -> Result<()> {
+        use std::io::Write as _;
+        let err = |e: std::io::Error| Error::TokenStore(format!("write credential file: {e}"));
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).map_err(err)?;
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&tmp).map_err(err)?;
+            file.write_all(serde_json::to_string(map)?.as_bytes())
+                .map_err(err)?;
+            file.sync_all().map_err(err)?;
+        }
+        std::fs::rename(&tmp, &self.path).map_err(err)
+    }
+}
+
+impl CredentialBackend for FileCredentials {
+    fn read(&self, key: &str) -> Result<String> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(self.load_map()?.get(key).cloned().unwrap_or_default())
+    }
+
+    fn write(&self, key: &str, value: &str) -> Result<()> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.load_map()?;
+        map.insert(key.to_owned(), value.to_owned());
+        self.save_map(&map)
+    }
+
+    fn remove(&self, key: &str) -> Result<()> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.load_map()?;
+        if map.remove(key).is_some() {
+            if map.is_empty() {
+                let _ = std::fs::remove_file(&self.path);
+                return Ok(());
+            }
+            self.save_map(&map)?;
+        }
+        Ok(())
+    }
+}
+
+/// NexusOS: runs keyring calls on a worker thread with a deadline. A call that does not
+/// return in time (typically a wallet unlock prompt nobody can see) fails instead of
+/// blocking start-up forever, and every later call fails at once.
+struct TimedCredentials {
+    inner: Arc<dyn CredentialBackend>,
+    timeout: std::time::Duration,
+    dead: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl TimedCredentials {
+    fn call<T: Send + 'static>(
+        &self,
+        what: &str,
+        f: impl FnOnce(&dyn CredentialBackend) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        use std::sync::atomic::Ordering;
+        if self.dead.load(Ordering::Relaxed) {
+            return Err(Error::TokenStore("keyring unavailable".into()));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let inner = Arc::clone(&self.inner);
+        let spawned = std::thread::Builder::new()
+            .name("keyring-call".into())
+            .spawn(move || {
+                let _ = tx.send(f(inner.as_ref()));
+            });
+        if spawned.is_err() {
+            return Err(Error::TokenStore("cannot start keyring call".into()));
+        }
+        match rx.recv_timeout(self.timeout) {
+            Ok(result) => result,
+            Err(_) => {
+                self.dead.store(true, Ordering::Relaxed);
+                tracing::warn!(target: "TokenStore", what, "keyring did not answer in time");
+                Err(Error::Timeout(format!("keyring {what}")))
+            }
+        }
+    }
+}
+
+impl CredentialBackend for TimedCredentials {
+    fn read(&self, key: &str) -> Result<String> {
+        let key = key.to_owned();
+        self.call("read", move |b| b.read(&key))
+    }
+    fn write(&self, key: &str, value: &str) -> Result<()> {
+        let (key, value) = (key.to_owned(), value.to_owned());
+        self.call("write", move |b| b.write(&key, &value))
+    }
+    fn remove(&self, key: &str) -> Result<()> {
+        let key = key.to_owned();
+        self.call("remove", move |b| b.remove(&key))
+    }
+}
+
+/// Which credential storage NexusOS picked (see [`select_token_store`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreKind {
+    Keyring,
+    File,
+}
+
+/// NexusOS: picks the credential store once at start-up, *before* the window opens so a
+/// wallet prompt is visible on the desktop.
+///
+/// * `file` already exists → keep using it (no keyring wait on every launch).
+/// * The keyring answers a read within `probe_timeout` → keyring (calls time out later too).
+/// * Otherwise → the `0600` file at `file`.
+pub fn select_token_store(
+    file: &std::path::Path,
+    probe_timeout: std::time::Duration,
+) -> (KeyringTokenStore, StoreKind) {
+    if file.exists() {
+        return (KeyringTokenStore::with_file(file), StoreKind::File);
+    }
+    let timed = TimedCredentials {
+        inner: Arc::new(OsCredentials {
+            service: KEYRING_SERVICE.to_owned(),
+        }),
+        timeout: probe_timeout,
+        dead: Arc::default(),
+    };
+    match timed.read(KEY_BUNDLE) {
+        Ok(_) => {
+            let store = KeyringTokenStore {
+                service: KEYRING_SERVICE.to_owned(),
+                backend: Arc::new(TimedCredentials {
+                    timeout: std::time::Duration::from_secs(20),
+                    ..timed
+                }),
+                max_item_units: MAX_ITEM_UNITS,
+                cache: Arc::new(Mutex::new(None)),
+            };
+            (store, StoreKind::Keyring)
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "TokenStore",
+                "system keyring unavailable ({error}); storing sign-in in a private file instead"
+            );
+            (KeyringTokenStore::with_file(file), StoreKind::File)
+        }
+    }
+}
+
 /// One Keychain item for all credentials (split into chunk items where the platform
 /// caps item size), loaded once per store and shared by clones. An absent bundle is a
 /// fresh, signed-out session.
@@ -272,6 +455,16 @@ impl KeyringTokenStore {
 
     pub fn service(&self) -> &str {
         &self.service
+    }
+
+    /// NexusOS: the same bundle format, stored in a private `0600` file.
+    pub fn with_file(path: &std::path::Path) -> Self {
+        Self {
+            service: format!("file:{}", path.display()),
+            backend: Arc::new(FileCredentials::new(path)),
+            max_item_units: usize::MAX,
+            cache: Arc::new(Mutex::new(None)),
+        }
     }
 
     fn load(&self) -> Result<Cached> {
@@ -449,6 +642,64 @@ impl TokenStore for KeyringTokenStore {
         });
         self.remove_chunks(layout);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod nexus_store_tests {
+    use super::*;
+
+    struct Hang;
+    impl CredentialBackend for Hang {
+        fn read(&self, _: &str) -> Result<String> {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            Ok(String::new())
+        }
+        fn write(&self, _: &str, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn remove(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn hung_keyring_times_out_and_stays_dead() {
+        let t = TimedCredentials {
+            inner: Arc::new(Hang),
+            timeout: std::time::Duration::from_millis(50),
+            dead: Arc::default(),
+        };
+        let start = std::time::Instant::now();
+        assert!(matches!(t.read("x"), Err(Error::Timeout(_))));
+        assert!(t.read("x").is_err());
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn file_store_round_trips_with_private_permissions() {
+        let dir = std::env::temp_dir().join(format!("nexus-cred-{}", std::process::id()));
+        let path = dir.join("credentials.json");
+        let store = KeyringTokenStore::with_file(&path);
+        assert_eq!(store.load_refresh_token().unwrap(), "");
+        store.save_refresh_token("R").unwrap();
+        assert_eq!(
+            KeyringTokenStore::with_file(&path)
+                .load_refresh_token()
+                .unwrap(),
+            "R"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // An existing file is chosen without touching the keyring.
+        let (_, kind) = select_token_store(&path, std::time::Duration::from_millis(1));
+        assert_eq!(kind, StoreKind::File);
+        store.clear_all().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

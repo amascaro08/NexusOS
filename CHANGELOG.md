@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.1] - 2026-11-28
+
+### Fixed
+- Start-up could stay on the spinning "Starting" screen forever on Bazzite: reading the
+  saved sign-in from KWallet (Secret Service) blocked on a wallet create/unlock prompt that
+  was hidden behind the fullscreen window, or could not be shown in Gaming Mode. NexusOS now
+  checks the keyring once before its window opens, gives every keyring call a deadline, and
+  falls back to a private credential file (`~/.local/share/nexusos/credentials.json`, mode
+  0600) when the keyring does not answer.
+
 ## [0.1.0] - 2026-11-27
 
 First build for real-hardware testing on the ROG Ally (Bazzite). Not yet validated on

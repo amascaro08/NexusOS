@@ -31,7 +31,7 @@ use nexus_webrtc::native::WebRtcTransport;
 use nexus_xbox::auth::{MicrosoftAuthService, StreamTokens};
 use nexus_xbox::catalog::GamePassCatalogClient;
 use nexus_xbox::client::XCloudApiClient;
-use nexus_xbox::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
+use nexus_xbox::token_store::{MemoryTokenStore, TokenStore};
 use nexus_xbox::transport::{HttpTransport, ReqwestTransport};
 use tokio::runtime::Handle;
 
@@ -223,7 +223,33 @@ pub fn token_store_from_env() -> Arc<dyn TokenStore> {
         tracing::info!(target: LOG, "using the in-memory token store");
         Arc::new(MemoryTokenStore::new())
     } else {
-        Arc::new(KeyringTokenStore::new())
+        Arc::clone(selected_store())
+    }
+}
+
+/// NexusOS: how long start-up waits for the desktop keyring (KWallet / GNOME Keyring)
+/// before falling back to a private credential file.
+pub const KEYRING_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+static SELECTED_STORE: std::sync::OnceLock<Arc<dyn TokenStore>> = std::sync::OnceLock::new();
+
+fn selected_store() -> &'static Arc<dyn TokenStore> {
+    SELECTED_STORE.get_or_init(|| {
+        let file = crate::settings::data_dir()
+            .unwrap_or_else(|| std::env::temp_dir().join("nexusos"))
+            .join("credentials.json");
+        let (store, kind) =
+            nexus_xbox::token_store::select_token_store(&file, KEYRING_PROBE_TIMEOUT);
+        tracing::info!(target: LOG, ?kind, "credential store selected");
+        Arc::new(store)
+    })
+}
+
+/// NexusOS: chooses the credential store now. Called before the window opens so a
+/// wallet unlock prompt is visible on the desktop instead of hidden behind fullscreen.
+pub fn preselect_token_store() {
+    if !memory_tokens_requested() {
+        let _ = selected_store();
     }
 }
 
