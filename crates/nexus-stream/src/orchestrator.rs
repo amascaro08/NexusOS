@@ -804,6 +804,15 @@ impl Shared {
         target_id: String,
         msa_user_token: String,
     ) {
+        // NexusOS: where the time of a slow start goes, for the log.
+        let started = std::time::Instant::now();
+        let timing = move |phase: &str| {
+            tracing::info!(
+                target: LOG,
+                "connect timing: {phase} after {:.1} s",
+                started.elapsed().as_secs_f64()
+            );
+        };
         // The service allows one session per account; clear any left behind.
         if let Err(error) = api.cleanup_stale_sessions(kind).await {
             tracing::debug!(target: LOG, "cleanupStaleSessions: {error}");
@@ -897,6 +906,7 @@ impl Shared {
             }
         }
 
+        timing("session provisioned");
         self.set_lifecycle_now(StreamLifecycleState::ConnectingWebRTC);
 
         let native = self.transport.rtcp_sender().is_some();
@@ -923,6 +933,7 @@ impl Shared {
             return;
         }
 
+        timing("local candidates gathered");
         let answer_sdp = match session.exchange_sdp(&processed_sdp).await {
             Ok(answer) => answer,
             Err(error) => {
@@ -950,9 +961,11 @@ impl Shared {
             candidate_kinds(&local_candidates)
         );
 
+        timing("SDP answer received");
         let remote_candidates = session
             .exchange_ice(&local_candidates, preferences.prefer_ipv6)
             .await;
+        timing("ICE candidates exchanged");
 
         // Some backends require candidates before the remote description.
         // The webrtc-rs backend needs the remote description first.
@@ -1014,10 +1027,23 @@ impl Shared {
             if self.cancelled() {
                 return;
             }
+            let reported = *peer_state.borrow_and_update();
             if self.transport.connection_state() == PeerConnectionState::Connected
-                || *peer_state.borrow_and_update() == PeerConnectionState::Connected
+                || reported == PeerConnectionState::Connected
             {
                 break;
+            }
+            // NexusOS: a failed peer connection does not recover; fail now (the attempt is
+            // retried with a fresh session) instead of waiting out the 30 s.
+            if reported == PeerConnectionState::Failed
+                || self.transport.connection_state() == PeerConnectionState::Failed
+            {
+                timing("peer connection failed");
+                self.fail_now(
+                    StreamErrorCode::WebRtc,
+                    "No network path to the console or server (ICE failed)",
+                );
+                return;
             }
             if tokio::time::Instant::now() >= deadline {
                 break;
@@ -1036,6 +1062,8 @@ impl Shared {
                 target: LOG,
                 "Peer connection did not report connected; continuing anyway"
             );
+        } else {
+            timing("peer connected");
         }
 
         let mut state = self.state.lock();

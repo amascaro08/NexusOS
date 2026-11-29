@@ -264,6 +264,8 @@ pub struct StreamSnapshot {
     pub is_home: bool,
     /// NexusOS: the command that started the current stream (to reconnect after sleep).
     pub last_start: Option<StreamCommand>,
+    /// NexusOS: the stream is being reconnected automatically.
+    pub reconnecting: bool,
 }
 
 impl StreamSnapshot {
@@ -417,6 +419,10 @@ pub struct AppSettings {
     pub desktop_via_steam: bool,
     /// Remote Play streams at most 1080p (the handheld's screen), whatever the profile.
     pub remote_play_1080p: bool,
+    /// Reconnect automatically when the stream freezes or the connection drops.
+    pub auto_reconnect: bool,
+    /// Hold one frame back for evenly spaced frames (about one frame of extra delay).
+    pub smooth_playback: bool,
     /// Turn Wi-Fi power saving off while streaming (needs `nexusos --enable-wifi-tuning`).
     pub wifi_tuning: bool,
 }
@@ -463,6 +469,8 @@ impl Default for AppSettings {
             desktop_via_steam: true,
             remote_play_1080p: true,
             wifi_tuning: true,
+            auto_reconnect: true,
+            smooth_playback: false,
         }
     }
 }

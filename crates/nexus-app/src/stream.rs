@@ -40,7 +40,7 @@ use nexus_proto::input::models::ControllerSettings;
 use nexus_proto::input::packet::VibrationReport;
 use nexus_proto::preferences::stream_resolution_to_string;
 use nexus_proto::streaming_config::StreamingConfig;
-use nexus_proto::streaming_types::StreamingStatsSnapshot;
+use nexus_proto::streaming_types::{StreamLifecycleState, StreamingStatsSnapshot};
 use nexus_stream::decode_thread::{DecodeFeedback, DecodeThread, FrameCallback, SubmitOutcome};
 use nexus_stream::orchestrator::{
     OrchestratorEvent, RuntimeSignal, SharedInputQueue, StreamController, StreamSettings,
@@ -401,6 +401,10 @@ struct FrameMeta {
     gpu: AtomicBool,
     /// NexusOS: ambient colour sampling.
     ambient: Arc<AmbientSampler>,
+    /// NexusOS: "Smooth playback" is on ([`crate::frame_pacer`]).
+    smooth: AtomicBool,
+    /// NexusOS: bumped when a stream ends, so paced frames of the old stream are dropped.
+    epoch: AtomicU64,
 }
 
 impl FrameMeta {
@@ -421,6 +425,7 @@ impl FrameMeta {
     }
 
     fn reset(&self) {
+        self.epoch.fetch_add(1, Ordering::Relaxed);
         self.serial.store(0, Ordering::Relaxed);
         self.gpu.store(false, Ordering::Relaxed);
         self.ambient.reset();
@@ -445,6 +450,61 @@ fn observe_frames(mut sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
     Box::new(move |frame| {
         frames.note(&frame);
         sink(frame);
+    })
+}
+
+/// NexusOS "Smooth playback": with the setting on, frames go through a pacer thread that
+/// keeps a one-frame cushion and releases them evenly; with it off they pass straight
+/// through on the decoder's thread.
+fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
+    let sink = Arc::new(Mutex::new(sink));
+    let (tx, rx) = crossbeam_channel::unbounded::<(u64, Frame)>();
+    {
+        let sink = Arc::clone(&sink);
+        let frames = Arc::clone(&frames);
+        let spawned = std::thread::Builder::new()
+            .name("nexus-pacer".into())
+            .spawn(move || {
+                let mut pacer = crate::frame_pacer::Pacer::default();
+                let mut wake: Option<Instant> = None;
+                loop {
+                    let received = match wake {
+                        Some(at) => match rx.recv_deadline(at) {
+                            Ok(f) => Some(f),
+                            Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                        },
+                        None => match rx.recv() {
+                            Ok(f) => Some(f),
+                            Err(_) => break,
+                        },
+                    };
+                    let now = Instant::now();
+                    if let Some(item) = received {
+                        pacer.push(now, item);
+                    }
+                    let (due, next) = pacer.poll(now);
+                    if let Some((epoch, frame)) = due
+                        && epoch == frames.epoch.load(Ordering::Relaxed)
+                    {
+                        (sink.lock())(frame);
+                    }
+                    wake = next;
+                }
+            });
+        if spawned.is_err() {
+            tracing::warn!(target: LOG, "frame pacer unavailable; frames are shown as they arrive");
+        }
+    }
+    Box::new(move |frame| {
+        if frames.smooth.load(Ordering::Relaxed) {
+            let epoch = frames.epoch.load(Ordering::Relaxed);
+            if let Err(err) = tx.send((epoch, frame)) {
+                (sink.lock())(err.into_inner().1);
+            }
+        } else {
+            (sink.lock())(frame);
+        }
     })
 }
 
@@ -788,6 +848,10 @@ struct HostCore {
     audio: Arc<Mutex<AudioOutput>>,
     frames: Arc<FrameMeta>,
     input: InputThread,
+    /// NexusOS: automatic recovery of stalled or lost streams.
+    watchdog: crate::stream_watchdog::Watchdog,
+    /// NexusOS: a reconnect in progress: the start command and when to send it.
+    restart: Option<(StreamCommand, Instant)>,
 }
 
 impl HostCore {
@@ -824,6 +888,9 @@ impl HostCore {
         // Frames: the mailbox lives as long as the app; the reader is the view's source.
         let (writer, reader) = FrameMailbox::open();
         let frames = Arc::new(FrameMeta::default());
+        frames
+            .smooth
+            .store(settings.smooth_playback, Ordering::Relaxed);
         let on_frame: FrameCallback = {
             let frames = Arc::clone(&frames);
             let snapshot = Arc::clone(&snapshot);
@@ -840,7 +907,10 @@ impl HostCore {
         };
         let decode_thread = Arc::new(DecodeThread::spawn(writer, Some(on_frame), {
             let frames = Arc::clone(&frames);
-            move |sink| BoxedDecoder(decoder(observe_frames(sink, frames)))
+            move |sink| {
+                let paced = paced_frames(sink, Arc::clone(&frames));
+                BoxedDecoder(decoder(observe_frames(paced, frames)))
+            }
         }));
 
         // Audio: `nativeAudioFrame` -> `AudioOutput::push`, from the pump thread.
@@ -896,6 +966,8 @@ impl HostCore {
             audio,
             frames,
             input,
+            watchdog: Default::default(),
+            restart: None,
         };
         Ok((core, Arc::new(Mutex::new(reader))))
     }
@@ -928,6 +1000,7 @@ impl HostCore {
                 title_name,
                 hero_image,
             } => {
+                self.watchdog.reset(false);
                 {
                     let mut s = self.snapshot.write();
                     s.is_home = false;
@@ -944,6 +1017,7 @@ impl HostCore {
                 server_id,
                 console_name,
             } => {
+                self.watchdog.reset(false);
                 {
                     let mut s = self.snapshot.write();
                     s.is_home = true;
@@ -954,7 +1028,11 @@ impl HostCore {
                 }
                 self.controller.start_home_stream(&server_id, &console_name);
             }
-            StreamCommand::StopStreaming => self.controller.stop_streaming(),
+            StreamCommand::StopStreaming => {
+                self.restart = None;
+                self.watchdog.reset(false);
+                self.controller.stop_streaming();
+            }
             StreamCommand::SetHudEnabled(enabled) => self.set_hud_enabled(enabled),
             StreamCommand::ApplySettings(settings) => self.apply_settings(&settings),
             StreamCommand::SetKey { name, pressed } => {
@@ -1032,6 +1110,9 @@ impl HostCore {
         };
         self.controller.set_settings(stream);
         self.controller.apply_settings();
+        self.frames
+            .smooth
+            .store(settings.smooth_playback, Ordering::Relaxed);
         self.input
             .send(InputMsg::Settings(controller_settings(settings)));
         self.input
@@ -1084,7 +1165,57 @@ impl HostCore {
         for event in self.pipeline_events.try_iter() {
             Self::forward_pipeline_event(&self.controller, event);
         }
+        self.supervise();
         self.sync_snapshot();
+    }
+
+    /// NexusOS: automatic recovery ([`crate::stream_watchdog`]).
+    fn supervise(&mut self) {
+        use crate::stream_watchdog::Action;
+        let now = Instant::now();
+        if let Some((_, due)) = &self.restart {
+            if now < *due || self.controller.active() {
+                return;
+            }
+            let Some((command, _)) = self.restart.take() else {
+                return;
+            };
+            tracing::info!(target: LOG, "reconnecting the stream");
+            // A start resets the watchdog; keep the attempt count across the reconnect.
+            let attempts = std::mem::take(&mut self.watchdog);
+            self.handle_command(command);
+            self.watchdog = attempts;
+            self.watchdog.reset(true);
+            return;
+        }
+        if !self.controller.active() || !self.settings.read().auto_reconnect {
+            return;
+        }
+        let serial = self.frames.serial.load(Ordering::Relaxed);
+        match self
+            .watchdog
+            .observe(now, self.controller.lifecycle_state(), serial)
+        {
+            Action::None => {}
+            Action::RequestKeyframe => {
+                tracing::info!(target: LOG, "no video for 3 s; asking for a keyframe");
+                self.controller
+                    .orchestrator()
+                    .signal(RuntimeSignal::VideoRecoveryNeeded);
+            }
+            Action::Reconnect(reason) => {
+                let Some(command) = self.snapshot.read().last_start.clone() else {
+                    return;
+                };
+                tracing::warn!(target: LOG, "{reason}; reconnecting automatically");
+                self.controller.stop_streaming();
+                if self.controller.take_stream_ended() {
+                    self.on_stream_ended();
+                }
+                // Give the old session a moment to close on the server.
+                self.restart = Some((command, now + Duration::from_secs(2)));
+            }
+        }
     }
 
     /// Delivers one orchestrator event the way the event bridge would (tests).
@@ -1167,7 +1298,13 @@ impl HostCore {
             snapshot.title_name = controller.title_name();
             snapshot.hero_image = controller.hero_image();
             snapshot.error = controller.error();
-            snapshot.active = controller.active();
+            snapshot.active = controller.active() || self.restart.is_some();
+            snapshot.reconnecting = self.restart.is_some();
+            if self.restart.is_some() {
+                snapshot.lifecycle = StreamLifecycleState::ConnectingWebRTC;
+                snapshot.status_text = "Reconnecting…".to_owned();
+                snapshot.error.clear();
+            }
             snapshot.hud_enabled = controller.hud_enabled();
             snapshot.stats = controller.stats();
             snapshot.native_video = controller.native_video();

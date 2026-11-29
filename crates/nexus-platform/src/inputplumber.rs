@@ -190,7 +190,7 @@ mod imp {
             if devices.is_empty() {
                 return Err("InputPlumber reported no composite devices".into());
             }
-            tracing::info!(target: "Platform", ?devices, "InputPlumber composite devices");
+            tracing::debug!(target: "Platform", ?devices, "InputPlumber composite devices");
             for (path, types) in devices {
                 if types.is_empty() || has_readable_gamepad(&types) {
                     continue;
@@ -228,6 +228,90 @@ mod imp {
         }
     }
 }
+
+/// Calls `on_change` (from a background thread) whenever InputPlumber adds, removes or
+/// re-targets a composite device, or restarts — debounced by a second — and at least
+/// every [`WATCH_FALLBACK`] in case a signal was missed. Input events (the `dbus`
+/// target's per-button signals) are not matched.
+pub const WATCH_FALLBACK: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[cfg(target_os = "linux")]
+pub fn watch(mut on_change: Box<dyn FnMut() + Send>) {
+    use std::time::Duration;
+    use zbus::blocking::{Connection, MessageIterator};
+    use zbus::message::Type;
+
+    const SERVICE: &str = "org.shadowblip.InputPlumber";
+    let conn = match Connection::system() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(target: "Platform", "InputPlumber watch unavailable: {e}");
+            return;
+        }
+    };
+    let rules = [
+        zbus::MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(SERVICE)
+            .and_then(|b| b.interface("org.freedesktop.DBus.ObjectManager"))
+            .map(|b| b.build()),
+        zbus::MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(SERVICE)
+            .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
+            .and_then(|b| b.member("PropertiesChanged"))
+            .and_then(|b| b.arg(0, "org.shadowblip.Input.CompositeDevice"))
+            .map(|b| b.build()),
+        zbus::MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender("org.freedesktop.DBus")
+            .and_then(|b| b.member("NameOwnerChanged"))
+            .and_then(|b| b.arg(0, SERVICE))
+            .map(|b| b.build()),
+    ];
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    for rule in rules.into_iter().flatten() {
+        let Ok(iter) = MessageIterator::for_match_rule(rule, &conn, Some(64)) else {
+            continue;
+        };
+        let tx = tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("ip-watch".into())
+            .spawn(move || {
+                for _ in iter.flatten() {
+                    if tx.send(()).is_err() {
+                        break;
+                    }
+                }
+            });
+    }
+    drop(tx);
+    let _ = std::thread::Builder::new()
+        .name("ip-watch".into())
+        .spawn(move || {
+            // Keep the connection (and with it the match rules) alive.
+            let _conn = conn;
+            loop {
+                match rx.recv_timeout(WATCH_FALLBACK) {
+                    Ok(()) => {
+                        // Let a burst of changes (a device being re-created) settle.
+                        std::thread::sleep(Duration::from_secs(1));
+                        while rx.try_recv().is_ok() {}
+                        tracing::debug!(target: "Platform", "InputPlumber devices changed");
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        // No signal subscription worked: fall back to the periodic check.
+                        std::thread::sleep(WATCH_FALLBACK);
+                    }
+                }
+                on_change();
+            }
+        });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn watch(_on_change: Box<dyn FnMut() + Send>) {}
 
 /// `(composite device path, target types)` for diagnostics.
 #[cfg(target_os = "linux")]

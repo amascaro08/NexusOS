@@ -50,6 +50,8 @@ pub enum PlatformCommand {
     /// Turn Wi-Fi power saving off while streaming (restored by [`PlatformCommand::RestoreWifi`]).
     WifiStreaming,
     RestoreWifi,
+    /// Raise the streaming threads' priority through RealtimeKit ([`crate::priority`]).
+    BoostStreamThreads,
 }
 
 pub struct PlatformMonitor {
@@ -133,6 +135,10 @@ impl PlatformMonitor {
                         }
                         Some(PlatformCommand::RestoreWifi) => {
                             wifi_guard.restore();
+                            None
+                        }
+                        Some(PlatformCommand::BoostStreamThreads) => {
+                            crate::priority::boost_stream_threads();
                             None
                         }
                     };

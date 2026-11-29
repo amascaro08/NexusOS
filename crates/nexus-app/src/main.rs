@@ -550,6 +550,7 @@ fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
         nexus_platform::hw_buttons::status(&nexus_platform::SysRoot::default()),
     );
     report.section("Wi-Fi tuning", nexus_platform::wifi::status());
+    report.section("Thread priority", nexus_platform::priority::status());
     report.section(
         "InputPlumber",
         match nexus_platform::detect::inputplumber_targets() {

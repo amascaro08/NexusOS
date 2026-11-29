@@ -862,6 +862,22 @@ pub fn settings(
             ui,
             "Streams from your Xbox at the screen's 1080p even with a higher profile: half the data of 1440p, so fewer stutters on Wi-Fi. Cloud Gaming keeps the profile's resolution.",
         );
+        if toggle_row(ui, "Reconnect automatically", s.auto_reconnect).clicked() {
+            s.auto_reconnect = !s.auto_reconnect;
+            changed = true;
+        }
+        info(
+            ui,
+            "If the picture freezes, NexusOS first asks for a fresh picture; if it stays frozen for 10 seconds, or the connection drops, it reconnects on its own (up to 3 times in 5 minutes).",
+        );
+        if toggle_row(ui, "Smooth playback", s.smooth_playback).clicked() {
+            s.smooth_playback = !s.smooth_playback;
+            changed = true;
+        }
+        info(
+            ui,
+            "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.",
+        );
         if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
             s.wifi_tuning = !s.wifi_tuning;
             changed = true;
@@ -1155,12 +1171,12 @@ pub fn settings(
         if let Some(path) = cx.log_path {
             info(ui, &format!("Log: {}", path.display()));
         }
-        if row_button(ui, "Export diagnostic report", Icon::External).clicked() {
+        if row_button(ui, "Save logs", Icon::External).clicked() {
             actions.push(DashAction::ExportDiagnostics);
         }
         info(
             ui,
-            "Reports never include tokens, account identifiers or console IDs.",
+            "Saves a system check and the recent logs into one file in your Downloads folder, to send when something goes wrong. Never includes tokens, account identifiers or console IDs.",
         );
         if row_button(ui, "Exit NexusOS", Icon::Close).clicked() {
             actions.push(DashAction::Exit);

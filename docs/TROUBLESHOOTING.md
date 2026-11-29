@@ -54,6 +54,10 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
   automatically after repeated VA-API failures.
 * **Stutter** — prefer 5/6 GHz Wi-Fi close to the router; the *Battery saver* profile lowers
   the requested resolution; check RTT/jitter/loss in the diagnostics overlay.
+* **Judder although the frame rate is fine** — try Settings › Streaming › *Smooth
+  playback* (v0.1.21+): one frame of extra delay for evenly spaced frames.
+* **Sending a report** — Settings › About & diagnostics › *Save logs* writes one sanitised file to
+  your Downloads folder (v0.1.21+).
 * **Stalls of a few seconds on Wi-Fi** — run `nexusos --enable-wifi-tuning` once (v0.1.20+):
   NexusOS then switches Wi-Fi power saving off while streaming and back on afterwards.
   `nexusos --diagnose` shows "Wi-Fi tuning: … power save: off" during a stream.

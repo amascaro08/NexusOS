@@ -42,6 +42,12 @@ pub struct NexusShell {
     seen_diag: u64,
     pub log_path: Option<PathBuf>,
     was_streaming: bool,
+    /// The stream was connected at the last tick (to raise thread priority once connected).
+    was_connected: bool,
+    /// Retrying library / console loads that failed (offline at start): when to try next
+    /// and the current back-off.
+    load_retry: Option<(Instant, std::time::Duration)>,
+    was_online: bool,
     /// The window size (physical pixels) the zoom was last computed for.
     zoom_for: Option<egui::Vec2>,
     last_focus: Option<egui::Id>,
@@ -53,7 +59,7 @@ pub struct NexusShell {
     ip_tried: bool,
     /// Restores InputPlumber's original controller presentation on drop (exit).
     pub ip_guard: Arc<parking_lot::Mutex<Vec<nexus_platform::inputplumber::XboxTargetGuard>>>,
-    /// NexusOS session: how many InputPlumber checks ran (they repeat at start-up).
+    /// NexusOS session: the InputPlumber check and watch were started.
     ip_session_checks: u8,
     /// logind sleep notifications.
     pub sleep: Option<nexus_platform::sleep::SleepWatcher>,
@@ -67,6 +73,8 @@ pub struct NexusShell {
     boot: crate::boot_session::BootSessionStatus,
     boot_read: Option<Instant>,
     boot_job: Option<BootJob>,
+    /// "Save logs" in progress.
+    export_job: Option<BootJob>,
 }
 
 impl NexusShell {
@@ -86,6 +94,9 @@ impl NexusShell {
             seen_diag: 0,
             log_path: None,
             was_streaming: false,
+            was_connected: false,
+            load_retry: None,
+            was_online: true,
             zoom_for: None,
             last_focus: None,
             pending_since: None,
@@ -103,6 +114,7 @@ impl NexusShell {
             boot: Default::default(),
             boot_read: None,
             boot_job: None,
+            export_job: None,
         }
     }
 
@@ -192,7 +204,18 @@ impl App {
             }
         }
 
+        // Connected: the stream's threads all exist now (audio starts with the stream).
+        let connected = self.controllers.stream.with(|s| s.connected());
+        if connected
+            && !self.nexus.was_connected
+            && let Some(platform) = &self.nexus.platform
+        {
+            platform.send(PlatformCommand::BoostStreamThreads);
+        }
+        self.nexus.was_connected = connected;
+
         self.handle_sleep(ctx, &settings, streaming);
+        self.retry_failed_loads(ctx);
         self.update_housekeeping(ctx, &settings, streaming);
 
         // Wake & connect: once the console reports On, start Remote Play.
@@ -287,6 +310,18 @@ impl App {
         } else if self.nexus.boot_job.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        let saved = self
+            .nexus
+            .export_job
+            .as_ref()
+            .and_then(|job| job.lock().take());
+        if let Some(result) = saved {
+            self.nexus.export_job = None;
+            let text = result.unwrap_or_else(|e| format!("Couldn't save the logs: {e}"));
+            self.nexus.dashboard.show_toast(text, now);
+        } else if self.nexus.export_job.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
     }
 
     fn set_boot_session(&mut self, enable: bool) {
@@ -360,6 +395,68 @@ impl App {
         self.controllers.stream.send(command);
     }
 
+    /// The library or console list failed to load (typically: NexusOS started before Wi-Fi
+    /// connected, as at boot into the NexusOS session). Retry when the network comes up,
+    /// then with a growing pause (5 s … 60 s) while it keeps failing.
+    fn retry_failed_loads(&mut self, ctx: &egui::Context) {
+        use std::time::Duration;
+        let library_failed = self
+            .controllers
+            .library
+            .with(|l| !l.is_loading && !l.last_error.is_empty() && !l.authentication_required);
+        let consoles_failed = self
+            .nexus
+            .consoles
+            .with(|c| !c.loading && c.error.starts_with("Couldn't load"));
+        let online = self
+            .nexus
+            .platform
+            .as_ref()
+            .is_none_or(|p| p.with(|s| s.network.as_ref().is_none_or(|n| n.connected)));
+        let back_online = online && !self.nexus.was_online;
+        self.nexus.was_online = online;
+        if !(library_failed || consoles_failed) {
+            self.nexus.load_retry = None;
+            return;
+        }
+        // Not while streaming: the stream needs the bandwidth more.
+        if self.controllers.stream.with(|s| s.active) {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_secs(1));
+        if !online {
+            return;
+        }
+        let now = Instant::now();
+        let (due, delay) = match self.nexus.load_retry {
+            None => (true, Duration::from_secs(5)),
+            Some((at, delay)) => (back_online || now >= at, delay),
+        };
+        if !due {
+            return;
+        }
+        tracing::info!(
+            target: LOG,
+            library = library_failed,
+            consoles = consoles_failed,
+            "retrying what failed to load"
+        );
+        if library_failed {
+            self.controllers
+                .library
+                .send(LibraryCommand::Refresh { force: true });
+        }
+        if consoles_failed {
+            self.nexus.consoles.send(ConsoleCommand::Refresh);
+        }
+        let next = if self.nexus.load_retry.is_none() {
+            delay
+        } else {
+            (delay * 2).min(Duration::from_secs(60))
+        };
+        self.nexus.load_retry = Some((now + next, next));
+    }
+
     /// If no controller (or only Steam's virtual gamepad) is visible 2 s after start and
     /// InputPlumber is presenting a
     /// gamepad only Steam can read (Steam Deck type), ask it to present an Xbox Elite
@@ -375,13 +472,34 @@ impl App {
         // InputPlumber's Steam-only target). Ask for a readable pad 2, 6 and 15 s after
         // start; each request changes nothing when one is already presented.
         if std::env::var_os("NEXUSOS_SESSION").is_some() {
-            const AT: [u64; 3] = [2, 6, 15];
-            let i = usize::from(self.nexus.ip_session_checks);
-            if i >= AT.len() || self.nexus.started.elapsed().as_secs() < AT[i] {
+            if self.nexus.ip_session_checks > 0 || self.nexus.started.elapsed().as_secs() < 2 {
                 return;
             }
-            self.nexus.ip_session_checks += 1;
+            self.nexus.ip_session_checks = 1;
             self.ensure_xbox_target();
+            // From now on, re-check whenever InputPlumber changes its devices (a closing
+            // desktop NexusOS restoring them, a controller re-created after sleep).
+            let slot = Arc::clone(&self.nexus.ip_guard);
+            // Something else switching it back each time must not turn into a tug of war.
+            let mut switches: std::collections::VecDeque<Instant> = Default::default();
+            nexus_platform::inputplumber::watch(Box::new(move || {
+                let now = Instant::now();
+                switches.retain(|t| now.duration_since(*t).as_secs() < 60);
+                if switches.len() >= 5 {
+                    return;
+                }
+                match nexus_platform::inputplumber::XboxTargetGuard::ensure() {
+                    Ok(guard) if guard.changed_anything() => {
+                        switches.push_back(now);
+                        if switches.len() == 5 {
+                            tracing::warn!(target: LOG, "InputPlumber keeps changing back; pausing the controller check for a minute");
+                        }
+                        slot.lock().push(guard);
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(target: LOG, "InputPlumber check failed: {e}"),
+                }
+            }));
             return;
         }
         if self.nexus.ip_tried {
@@ -595,16 +713,7 @@ impl App {
                 self.nexus.consoles.send(ConsoleCommand::Forget);
                 self.controllers.session.send(SessionCommand::SignOut);
             }
-            DashAction::ExportDiagnostics => match self.export_diagnostics() {
-                Ok(path) => self
-                    .nexus
-                    .dashboard
-                    .show_toast(format!("Saved {}", path.display()), now),
-                Err(e) => self
-                    .nexus
-                    .dashboard
-                    .show_toast(format!("Couldn't save the report: {e}"), now),
-            },
+            DashAction::ExportDiagnostics => self.save_logs(now),
             DashAction::ResumeStream => self.resume_stream(ctx),
             DashAction::CheckForUpdate => {
                 if let Some(u) = &self.nexus.updater {
@@ -946,8 +1055,30 @@ impl App {
         }
     }
 
-    /// Writes a sanitised diagnostic report to the user's data directory.
-    pub fn export_diagnostics(&self) -> std::io::Result<PathBuf> {
+    /// "Save logs": the app's view (settings, last stream, log) plus the full system check
+    /// (`--diagnose`, run as a child process off the UI thread), launch log and previous
+    /// run's log, sanitised into one file in ~/Downloads. The toast names the file.
+    fn save_logs(&mut self, now: f64) {
+        if self.nexus.export_job.is_some() {
+            return;
+        }
+        let report = self.diagnostics_report();
+        let log = self.nexus.log_path.clone();
+        let slot: BootJob = Arc::default();
+        self.nexus.export_job = Some(Arc::clone(&slot));
+        self.nexus.dashboard.show_toast("Saving logs…", now);
+        let _ = std::thread::Builder::new()
+            .name("nexus-save-logs".into())
+            .spawn(move || {
+                let result = write_full_report(report, log.as_deref())
+                    .map(|p| format!("Logs saved to {}", p.display()))
+                    .map_err(|e| e.to_string());
+                *slot.lock() = Some(result);
+            });
+    }
+
+    /// The parts of the report only the running app knows.
+    fn diagnostics_report(&self) -> nexus_diagnostics::Report {
         let mut report = nexus_diagnostics::Report::new();
         report.section(
             "Version",
@@ -973,7 +1104,7 @@ impl App {
                 .as_ref()
                 .map_or("not started".into(), |r| r.backend().label().to_owned()),
         );
-        let stream = self.controllers.stream.read();
+        let stream = self.controllers.stream.read().clone();
         report.section(
             "Last stream",
             format!(
@@ -989,17 +1120,98 @@ impl App {
                 stream.controller_name
             ),
         );
-        if let Some(log) = &self.nexus.log_path {
-            report.section("Log (last 400 lines)", nexus_diagnostics::tail(log, 400));
-        }
-        let dir = directories::UserDirs::new()
-            .map(|u| u.home_dir().to_path_buf())
-            .unwrap_or_else(std::env::temp_dir);
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-        let path = report.write_to(&dir, &stamp)?;
-        tracing::info!(target: LOG, "diagnostic report written");
-        Ok(path)
+        report
     }
+}
+
+/// Adds the system check and logs to `report` and writes it (blocking).
+fn write_full_report(
+    mut report: nexus_diagnostics::Report,
+    log: Option<&std::path::Path>,
+) -> std::io::Result<PathBuf> {
+    report.section("System check (--diagnose)", run_diagnose());
+    if let Some(log) = log {
+        report.section(
+            "Log (this run, last 1500 lines)",
+            nexus_diagnostics::tail(log, 1500),
+        );
+        let mut previous = log.as_os_str().to_owned();
+        previous.push(".1");
+        let previous = PathBuf::from(previous);
+        if previous.is_file() {
+            report.section(
+                "Log (earlier, last 400 lines)",
+                nexus_diagnostics::tail(&previous, 400),
+            );
+        }
+    }
+    if let Some(state) = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+    {
+        let launch = state.join("nexusos/launch.log");
+        if launch.is_file() {
+            report.section("Launch log", nexus_diagnostics::tail(&launch, 200));
+        }
+    }
+    let dir = directories::UserDirs::new()
+        .and_then(|u| {
+            u.download_dir()
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| Some(u.home_dir().to_path_buf()))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let path = report.write_to(&dir, &stamp)?;
+    tracing::info!(target: LOG, "diagnostic report written");
+    Ok(path)
+}
+
+/// `nexusos --diagnose` as a child process (at most 30 s).
+fn run_diagnose() -> String {
+    use std::io::Read;
+    let Ok(exe) = std::env::current_exe() else {
+        return "unavailable (no executable path)".into();
+    };
+    let child = std::process::Command::new(exe)
+        .arg("--diagnose")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return format!("could not run: {e}"),
+    };
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        if let Some(s) = stdout.as_mut() {
+            let _ = s.read_to_string(&mut out);
+        }
+        out
+    });
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    let out = reader.join().unwrap_or_default();
+    // The child's own report header is repeated in ours.
+    out.lines()
+        .skip_while(|l| !l.starts_with("=="))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The zoom that fits the dashboard (laid out for about 1200×720 points) into a window of

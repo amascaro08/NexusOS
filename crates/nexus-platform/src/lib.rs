@@ -32,6 +32,7 @@ pub mod inputplumber;
 pub mod network;
 pub mod perf;
 pub mod power;
+pub mod priority;
 pub mod rgb;
 pub mod sleep;
 pub mod status;

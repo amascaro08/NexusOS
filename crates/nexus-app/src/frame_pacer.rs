@@ -1,0 +1,178 @@
+// NexusOS — nexus-app
+// Copyright (C) NexusOS contributors. Licensed under GPL-3.0-only.
+
+//! "Smooth playback": hold one decoded frame back and release frames at an even pace.
+//!
+//! Over Wi-Fi frames often arrive in bursts (two at once, then a gap). Shown as they
+//! arrive, that is visible judder even when the average rate is a perfect 60 fps. The
+//! pacer keeps a one-frame cushion and releases frames one source interval apart. It
+//! never builds up delay: more than [`MAX_QUEUED`] waiting frames are dropped (oldest
+//! first), a frame arriving after its slot is shown at once, and after a pause (no frame
+//! for [`IDLE_RESET`]) the cushion is rebuilt from scratch.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+pub const MAX_QUEUED: usize = 2;
+pub const IDLE_RESET: Duration = Duration::from_millis(200);
+const MIN_INTERVAL: Duration = Duration::from_millis(6);
+const MAX_INTERVAL: Duration = Duration::from_millis(40);
+const DEFAULT_INTERVAL: Duration = Duration::from_micros(16_667);
+
+/// The pacing schedule, independent of threads and frame types (unit-tested).
+#[derive(Debug)]
+pub struct Pacer<T> {
+    interval: Duration,
+    last_arrival: Option<Instant>,
+    next_release: Option<Instant>,
+    queue: VecDeque<T>,
+    dropped: u64,
+}
+
+impl<T> Default for Pacer<T> {
+    fn default() -> Self {
+        Self {
+            interval: DEFAULT_INTERVAL,
+            last_arrival: None,
+            next_release: None,
+            queue: VecDeque::new(),
+            dropped: 0,
+        }
+    }
+}
+
+impl<T> Pacer<T> {
+    pub fn interval(&self) -> Duration {
+        self.interval
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// A frame arrived.
+    pub fn push(&mut self, now: Instant, item: T) {
+        let gap = self.last_arrival.map(|t| now.saturating_duration_since(t));
+        self.last_arrival = Some(now);
+        match gap {
+            Some(gap) if gap < IDLE_RESET => {
+                // Smoothed source interval; bursts (tiny gaps) and stalls average out.
+                let ema = self.interval.as_secs_f64() * 0.95 + gap.as_secs_f64() * 0.05;
+                self.interval = Duration::from_secs_f64(ema).clamp(MIN_INTERVAL, MAX_INTERVAL);
+            }
+            _ => {
+                // First frame, or after a pause: rebuild the one-frame cushion.
+                self.next_release = Some(now + self.interval);
+            }
+        }
+        if self.queue.is_empty()
+            && let Some(at) = self.next_release
+            && at < now
+        {
+            // Late frame: show it now and pace the following ones from here.
+            self.next_release = Some(now);
+        }
+        self.queue.push_back(item);
+        while self.queue.len() > MAX_QUEUED {
+            self.queue.pop_front();
+            self.dropped += 1;
+        }
+    }
+
+    /// Frames due at `now` (at most one, normally) and when to call again.
+    pub fn poll(&mut self, now: Instant) -> (Option<T>, Option<Instant>) {
+        let Some(at) = self.next_release else {
+            return (None, None);
+        };
+        if self.queue.is_empty() {
+            return (None, None);
+        }
+        if at > now {
+            return (None, Some(at));
+        }
+        let item = self.queue.pop_front();
+        let mut next = at + self.interval;
+        if next + self.interval < now {
+            // Far behind (the thread was not scheduled): resynchronise.
+            next = now + self.interval;
+        }
+        self.next_release = Some(next);
+        let wake = (!self.queue.is_empty()).then_some(next);
+        (item, wake)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn bursts_come_out_evenly_spaced() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        // Frames in pairs: 0,0 then 33,33 then 66,66 …  (60 fps on average)
+        let mut out = Vec::new();
+        let mut arrivals: Vec<(Instant, u32)> = Vec::new();
+        for i in 0..20u32 {
+            let pair = u64::from(i / 2);
+            arrivals.push((t0 + ms(pair * 33), i));
+        }
+        let mut t = t0;
+        let end = t0 + ms(400);
+        let mut a = 0;
+        while t < end {
+            while a < arrivals.len() && arrivals[a].0 <= t {
+                p.push(t, arrivals[a].1);
+                a += 1;
+            }
+            if let (Some(i), _) = p.poll(t) {
+                out.push((t, i));
+            }
+            t += ms(1);
+        }
+        assert!(out.len() >= 18, "{}", out.len());
+        // After the start-up, consecutive releases are 14–20 ms apart (not 0 / 33).
+        for w in out[4..].windows(2) {
+            let gap = w[1].0 - w[0].0;
+            assert!(gap >= ms(12) && gap <= ms(22), "gap {gap:?}");
+        }
+    }
+
+    #[test]
+    fn adds_about_one_frame_and_drops_backlog() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        p.push(t0, 1);
+        assert_eq!(p.poll(t0).0, None);
+        let (first, _) = p.poll(t0 + ms(17));
+        assert_eq!(first, Some(1));
+        for i in 0..5 {
+            p.push(t0 + ms(18), 10 + i);
+        }
+        assert_eq!(p.queued(), MAX_QUEUED);
+        assert_eq!(p.dropped(), 3);
+    }
+
+    #[test]
+    fn late_frames_are_shown_at_once_and_pauses_rebuild_the_cushion() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        p.push(t0, 1);
+        assert_eq!(p.poll(t0 + ms(17)).0, Some(1));
+        // Late by 30 ms, but within the idle window: shown at once.
+        p.push(t0 + ms(64), 2);
+        assert_eq!(p.poll(t0 + ms(64)).0, Some(2));
+        // After a pause the cushion comes back.
+        p.push(t0 + ms(500), 3);
+        assert_eq!(p.poll(t0 + ms(500)).0, None);
+        assert!(p.poll(t0 + ms(520)).0.is_some());
+    }
+}

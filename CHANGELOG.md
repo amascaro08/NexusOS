@@ -2,6 +2,35 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.21] - 2026-11-29
+
+### Improved — stability
+- **Automatic stream recovery** (Settings › Streaming › *Reconnect automatically*, on by
+  default): when the picture freezes NexusOS asks for a fresh picture after 3 s; if it
+  stays frozen for 10 s, the connection drops, or a connected stream shows no video for
+  20 s (grey screen), it reconnects on its own with a "Reconnecting…" screen (up to 3
+  times in 5 minutes).
+- **Streaming threads run at higher priority** while a stream is connected (through
+  RealtimeKit, no password), so background jobs such as Steam or Flatpak updates cause
+  fewer hitches.
+- **Starting without internet**: when the library or console list fails to load (NexusOS
+  started before Wi-Fi connected), NexusOS retries when the network comes up, then every
+  5–60 s, instead of staying empty.
+- **Controller in the NexusOS session**: NexusOS now reacts the moment InputPlumber
+  changes its devices (a desktop NexusOS closing, a controller re-created after sleep)
+  instead of checking 2, 6 and 15 s after start.
+- **Faster recovery from a failed connection**: when the connection to the console or
+  server fails, the attempt is retried straight away instead of after a 30 s wait. The
+  log now records how long each connection step took ("connect timing").
+
+### Added
+- **Smooth playback** (Settings › Streaming, off by default): holds one frame back so
+  frames are shown evenly spaced when Wi-Fi delivers them in bursts. Adds about one frame
+  (17 ms at 60 fps) of delay.
+- **Save logs** (Settings › About & diagnostics): one file in Downloads with a full system check and
+  the recent logs, sanitised, to send when something goes wrong. Replaces "Export
+  diagnostic report".
+
 ## [0.1.20] - 2026-11-29
 
 ### Improved — fewer Wi-Fi stutters
