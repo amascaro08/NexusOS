@@ -179,17 +179,23 @@ fn controller_name(pad: &Gamepad<'_>) -> String {
 
 /// NexusOS: which controller to start with before any input arrives (lower is better).
 /// Steam's virtual pads only carry input for games Steam launched itself.
+/// Rank of Steam's virtual gamepad (and anything worse is never preferred).
+pub const STEAM_VIRTUAL_RANK: u8 = 4;
+
 pub fn controller_rank(name: &str) -> u8 {
     let n = name.to_ascii_lowercase();
     if n.contains("steam virtual") || n.contains("steam deck") && n.contains("virtual") {
-        3
-    } else if n.contains("elite") || n.contains("x-box") || n.contains("xbox") || n.contains("ally")
-    {
+        STEAM_VIRTUAL_RANK
+    } else if n.contains("elite") {
+        // InputPlumber's / Handheld Daemon's emulation of the handheld's own controller
+        // (with the paddles): the one to start with.
         0
-    } else if n.contains("keyboard") || n.contains("mouse") {
-        2
-    } else {
+    } else if n.contains("x-box") || n.contains("xbox") || n.contains("ally") {
         1
+    } else if n.contains("keyboard") || n.contains("mouse") {
+        3
+    } else {
+        2
     }
 }
 
@@ -283,7 +289,11 @@ impl GilrsBackend {
             let candidate_rank = rank_of(event.id);
             let better_arrived = matches!(event.event, EventType::Connected)
                 && self.active.is_some_and(|a| candidate_rank < rank_of(a));
-            let used = (used && candidate_rank <= best_connected) || better_arrived;
+            // Any real Xbox-type pad the player uses may take over (e.g. a controller
+            // plugged in next to the handheld); worse pads only when nothing better is
+            // connected.
+            let used = (used && (candidate_rank <= best_connected || candidate_rank <= 1))
+                || better_arrived;
             if used && self.active != Some(event.id) {
                 info!(
                     target: "Controller",
@@ -448,8 +458,10 @@ mod tests {
             controller_rank("Steam Virtual Gamepad")
                 > controller_rank("Microsoft X-Box One Elite 2 pad")
         );
-        assert_eq!(controller_rank("Microsoft X-Box 360 pad"), 0);
-        assert_eq!(controller_rank("Some Pad"), 1);
+        assert_eq!(controller_rank("Microsoft X-Box One Elite 2 pad"), 0);
+        assert_eq!(controller_rank("Microsoft X-Box 360 pad"), 1);
+        assert_eq!(controller_rank("Some Pad"), 2);
+        assert_eq!(controller_rank("Steam Virtual Gamepad"), STEAM_VIRTUAL_RANK);
     }
 
     #[test]

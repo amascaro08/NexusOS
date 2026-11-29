@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.19] - 2026-11-29
+
+### Fixed
+- **No controller in the NexusOS Gaming Mode session after switching from the desktop.**
+  A NexusOS closing on the desktop restores InputPlumber's Steam-only controller while the
+  session's NexusOS starts, which then saw only a silent "Xbox 360 pad" and never asked
+  for a usable one. In the session NexusOS now asks InputPlumber for its Xbox controller
+  2, 6 and 15 s after start (no-ops when it is already there).
+- InputPlumber's "Xbox One Elite 2" pad (the handheld's own controller, with paddles) is
+  preferred over other Xbox-type pads from the start; any real Xbox-type pad the player
+  uses can still take over.
+
 ## [0.1.18] - 2026-11-29
 
 ### Improved — smoother streaming

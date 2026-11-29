@@ -52,7 +52,9 @@ pub struct NexusShell {
     /// The InputPlumber Xbox-controller switch was attempted (once per run).
     ip_tried: bool,
     /// Restores InputPlumber's original controller presentation on drop (exit).
-    pub ip_guard: Arc<parking_lot::Mutex<Option<nexus_platform::inputplumber::XboxTargetGuard>>>,
+    pub ip_guard: Arc<parking_lot::Mutex<Vec<nexus_platform::inputplumber::XboxTargetGuard>>>,
+    /// NexusOS session: how many InputPlumber checks ran (they repeat at start-up).
+    ip_session_checks: u8,
     /// logind sleep notifications.
     pub sleep: Option<nexus_platform::sleep::SleepWatcher>,
     /// The stream ended for sleep, to restart after waking (and when the system woke).
@@ -91,6 +93,7 @@ impl NexusShell {
             no_pad_since: None,
             ip_tried: false,
             ip_guard: Arc::default(),
+            ip_session_checks: 0,
             sleep: None,
             resume: None,
             updater: None,
@@ -358,7 +361,25 @@ impl App {
     /// controller while NexusOS runs. Done once; restored on exit. Disable with
     /// `NEXUSOS_NO_INPUTPLUMBER_SWITCH=1`.
     fn check_controller_visibility(&mut self) {
-        if self.nexus.ip_tried || std::env::var_os("NEXUSOS_NO_INPUTPLUMBER_SWITCH").is_some() {
+        if std::env::var_os("NEXUSOS_NO_INPUTPLUMBER_SWITCH").is_some() {
+            return;
+        }
+        // NexusOS Gaming Mode session (no Steam): only an InputPlumber Xbox target works,
+        // and whether "a controller is visible" says nothing (InputPlumber also exposes
+        // silent pads, and a NexusOS closing on the desktop may still be restoring
+        // InputPlumber's Steam-only target). Ask for a readable pad 2, 6 and 15 s after
+        // start; each request changes nothing when one is already presented.
+        if std::env::var_os("NEXUSOS_SESSION").is_some() {
+            const AT: [u64; 3] = [2, 6, 15];
+            let i = usize::from(self.nexus.ip_session_checks);
+            if i >= AT.len() || self.nexus.started.elapsed().as_secs() < AT[i] {
+                return;
+            }
+            self.nexus.ip_session_checks += 1;
+            self.ensure_xbox_target();
+            return;
+        }
+        if self.nexus.ip_tried {
             return;
         }
         let Some(poller) = &self.pad_poller else {
@@ -371,7 +392,8 @@ impl App {
         // Steam's virtual gamepad doesn't count: it carries the controller with Steam
         // Input's remapping (e.g. its desktop layout), so the controls come out wrong.
         let steam_virtual = sample.connected
-            && nexus_input::native::gilrs_backend::controller_rank(&sample.name) >= 3;
+            && nexus_input::native::gilrs_backend::controller_rank(&sample.name)
+                >= nexus_input::native::gilrs_backend::STEAM_VIRTUAL_RANK;
         if sample.connected && !steam_virtual {
             self.nexus.ip_tried = true;
             return;
@@ -381,15 +403,22 @@ impl App {
             return;
         }
         self.nexus.ip_tried = true;
+        self.ensure_xbox_target();
+    }
+
+    /// Asks InputPlumber (off the UI thread) to present a readable Xbox controller; the
+    /// guard that restores the original targets on exit is kept.
+    fn ensure_xbox_target(&self) {
         let slot = Arc::clone(&self.nexus.ip_guard);
         let _ = std::thread::Builder::new()
             .name("inputplumber".into())
             .spawn(move || match nexus_platform::inputplumber::XboxTargetGuard::ensure() {
                 Ok(guard) => {
-                    if !guard.changed_anything() {
-                        tracing::warn!(target: LOG, "no controller visible, and InputPlumber already presents a readable gamepad");
+                    if guard.changed_anything() {
+                        slot.lock().push(guard);
+                    } else {
+                        tracing::info!(target: LOG, "InputPlumber already presents a readable gamepad");
                     }
-                    *slot.lock() = Some(guard);
                 }
                 Err(e) => tracing::warn!(target: LOG, "cannot switch InputPlumber to an Xbox controller: {e}"),
             });

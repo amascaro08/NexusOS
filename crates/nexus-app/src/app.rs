@@ -751,7 +751,11 @@ impl App {
     pub fn shutdown(&mut self) {
         tracing::info!(target: LOG, "shutting down");
         // Put InputPlumber's controller presentation back (if NexusOS changed it).
-        drop(self.nexus.ip_guard.lock().take());
+        // Restore in reverse order: the earliest guard holds the original targets.
+        let guards: Vec<_> = self.nexus.ip_guard.lock().drain(..).collect();
+        for guard in guards.into_iter().rev() {
+            drop(guard);
+        }
         self.controllers.stream.send(StreamCommand::StopStreaming);
         if let Some(host) = self.stream_host.take() {
             host.shutdown();
