@@ -118,8 +118,15 @@ impl InputChannel {
         if !self.running {
             return actions;
         }
+        // Fixed-rate schedule: the next deadline follows the previous *deadline*, not the
+        // moment this tick ran, so scheduling delay does not accumulate (it used to: 8 ms +
+        // ~1 ms of wake-up latency gave ~110 Hz instead of 125 Hz). After a stall longer
+        // than one interval the schedule restarts from now instead of bursting.
         match self.next_tick_due_ms {
             Some(due) if now_ms < due => return actions,
+            Some(due) if now_ms < due + Self::LOOP_INTERVAL_MS => {
+                self.next_tick_due_ms = Some(due + Self::LOOP_INTERVAL_MS);
+            }
             _ => self.next_tick_due_ms = Some(now_ms + Self::LOOP_INTERVAL_MS),
         }
 
@@ -394,6 +401,22 @@ mod tests {
         // tst_streamcontroller: a second open does not send another metadata packet.
         assert!(channel.on_open(&mut queue, 110).is_empty());
         assert_eq!(queue.metadata_calls, 1);
+    }
+
+    #[test]
+    fn late_ticks_do_not_drift_the_schedule() {
+        let mut queue = FakeQueue::default();
+        let mut channel = InputChannel::new();
+        channel.on_open(&mut queue, 0);
+        channel.on_send_result(true);
+        // Ticks that run 1 ms late keep the 8 ms grid.
+        channel.tick(&mut queue, 9);
+        assert_eq!(channel.next_tick_due_ms(), Some(16));
+        channel.tick(&mut queue, 17);
+        assert_eq!(channel.next_tick_due_ms(), Some(24));
+        // A long stall restarts the grid from now (no burst of catch-up ticks).
+        channel.tick(&mut queue, 100);
+        assert_eq!(channel.next_tick_due_ms(), Some(108));
     }
 
     #[test]
