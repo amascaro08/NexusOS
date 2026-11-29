@@ -854,6 +854,14 @@ pub fn settings(
             ui,
             "Shows hardware-decoded frames without copying them through system memory: lower latency and battery use. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
         );
+        if toggle_row(ui, "Remote Play at 1080p", s.remote_play_1080p).clicked() {
+            s.remote_play_1080p = !s.remote_play_1080p;
+            changed = true;
+        }
+        info(
+            ui,
+            "Streams from your Xbox at the screen's 1080p even with a higher profile: half the data of 1440p, so fewer stutters on Wi-Fi. Cloud Gaming keeps the profile's resolution.",
+        );
         if toggle_row(
             ui,
             "End the stream on sleep, reconnect on wake",

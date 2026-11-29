@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.18] - 2026-11-29
+
+### Improved — smoother streaming
+- **Remote Play at 1080p** (Settings › Streaming, on by default): Remote Play requests at
+  most 1080p, the handheld's screen, even with a higher profile — about half the data of
+  1440p, so fewer network stalls on Wi-Fi. Cloud Gaming keeps the profile's resolution.
+- **Frame-gap readout** in the streaming diagnostics overlay: the longest wait between
+  frames over the last ~5 s ("gap 17 ms" is smooth at 60 fps; amber above 25 ms, red
+  above 45 ms — usually Wi-Fi).
+- **Input sent at a steady 125 Hz** (was drifting to ~110 Hz because each send scheduled
+  the next from when it ran rather than from its deadline).
+
 ## [0.1.17] - 2026-11-29
 
 ### Fixed

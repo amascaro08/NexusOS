@@ -1521,8 +1521,11 @@ mod tests {
             .expect("settings tab")
             .click();
         h.run_steps(2);
+        // The Settings page scrolls and the row can sit below the visible area, so
+        // activate it through accessibility (as a screen reader or controller would)
+        // rather than a pointer click at its position.
         h.get_by_label("Advanced streaming & controller settings")
-            .click();
+            .click_accesskit();
         h.run_steps(2);
         drop(h);
         assert!(app.settings_open());

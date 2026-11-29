@@ -415,6 +415,8 @@ pub struct AppSettings {
     /// Desktop Mode: start through Steam's NexusOS shortcut so Steam applies NexusOS's
     /// controller configuration instead of its Desktop Layout.
     pub desktop_via_steam: bool,
+    /// Remote Play streams at most 1080p (the handheld's screen), whatever the profile.
+    pub remote_play_1080p: bool,
 }
 
 impl Default for AppSettings {
@@ -457,6 +459,7 @@ impl Default for AppSettings {
             zero_copy_video: false,
             update_check: true,
             desktop_via_steam: true,
+            remote_play_1080p: true,
         }
     }
 }

@@ -288,6 +288,11 @@ pub fn stream_settings(settings: &AppSettings) -> StreamSettings {
             .unwrap_or(60)
             .max(1),
         hud_enabled: settings.hud_enabled,
+        home_max_resolution: if settings.remote_play_1080p {
+            "p1080".to_owned()
+        } else {
+            String::new()
+        },
     }
 }
 

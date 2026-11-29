@@ -52,6 +52,18 @@ pub fn latency_color(round_trip_ms: f64) -> Color32 {
     }
 }
 
+/// Colour of the frame-gap readout: at 60 fps a smooth stream stays near 17 ms; gaps
+/// above ~25 ms are visible hitches, above ~45 ms clear stutters (usually Wi-Fi).
+pub fn frame_gap_color(gap_ms: u64) -> Color32 {
+    if gap_ms <= 25 {
+        theme::TEXT_SECONDARY
+    } else if gap_ms <= 45 {
+        theme::WARNING
+    } else {
+        theme::DANGER
+    }
+}
+
 /// The text of the marker shown while the stream view draws through the CPU image path.
 pub const CPU_VIDEO_LABEL: &str = "CPU video";
 
@@ -87,6 +99,11 @@ pub fn hud_items_for_path(s: &StreamSnapshot, cpu_video: bool) -> Vec<HudItem> {
             format!("{} fps", fps.round() as i64),
             theme::TEXT_PRIMARY,
         ));
+    }
+    // NexusOS: worst gap between frames in the last ~5 s: what stutter feels like.
+    let gap = s.decode_stats.max_frame_gap_ms;
+    if gap > 0 && fps > 0.0 {
+        items.push(HudItem::new(format!("gap {gap} ms"), frame_gap_color(gap)));
     }
     let mbps = s.bitrate_mbps();
     if mbps > 0.0 {

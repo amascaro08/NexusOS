@@ -1350,6 +1350,10 @@ pub struct StreamSettings {
     pub preferred_region: String,
     pub preferred_frame_rate: u32,
     pub hud_enabled: bool,
+    /// NexusOS: upper limit for Remote Play (home) streams, same spelling as
+    /// `resolution_profile`; empty = no limit. A 1080p handheld gains nothing from a
+    /// 1440p console stream but pays for it in bandwidth and stutter.
+    pub home_max_resolution: String,
 }
 
 impl Default for StreamSettings {
@@ -1361,6 +1365,7 @@ impl Default for StreamSettings {
             preferred_region: String::new(),
             preferred_frame_rate: 60,
             hud_enabled: false,
+            home_max_resolution: String::new(),
         }
     }
 }
@@ -1567,11 +1572,23 @@ impl StreamController {
     /// `refreshPreferences`.
     fn refresh_preferences(&self) {
         let settings = self.settings.lock().clone();
-        let preferences = StreamPreferences {
-            resolution: stream_resolution_from_string(
-                &settings.resolution_profile,
+        let mut resolution = stream_resolution_from_string(
+            &settings.resolution_profile,
+            StreamResolutionMode::P1080,
+        );
+        let home = self.state.lock().home;
+        if home && !settings.home_max_resolution.is_empty() {
+            let cap = stream_resolution_from_string(
+                &settings.home_max_resolution,
                 StreamResolutionMode::P1080,
-            ),
+            );
+            if quality_tier_profile(resolution).height > quality_tier_profile(cap).height {
+                tracing::info!(target: CONTROLLER_LOG, "Remote Play limited to {} (setting)", settings.home_max_resolution);
+                resolution = cap;
+            }
+        }
+        let preferences = StreamPreferences {
+            resolution,
             locale: settings.locale.clone(),
             prefer_ipv6: settings.prefer_ipv6,
             preferred_region_id: settings.preferred_region.clone(),

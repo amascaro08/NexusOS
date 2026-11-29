@@ -130,6 +130,9 @@ pub struct DecodeStats {
     /// Access units discarded because the decode thread is gone (no usable decoder),
     /// cumulative. These never trigger keyframe recovery.
     pub unavailable: u32,
+    /// NexusOS: longest gap between two received video frames in the last health window
+    /// (~5 s). At 60 fps a smooth stream stays near 17 ms; spikes are network stalls.
+    pub max_frame_gap_ms: u64,
 }
 
 /// Port of `NativeMediaPipeline`.
@@ -508,6 +511,7 @@ impl NativeMediaPipeline {
                     self.video_width,
                     self.video_height,
                 );
+                self.decode_stats.max_frame_gap_ms = self.max_frame_gap_ms;
                 self.max_frame_gap_ms = 0;
                 self.max_decode_ms = 0.0;
             }

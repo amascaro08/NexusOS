@@ -180,6 +180,7 @@ struct NexusGroup {
     zero_copy_video: Option<bool>,
     update_check: Option<bool>,
     desktop_via_steam: Option<bool>,
+    remote_play_1080p: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -236,6 +237,7 @@ impl SettingsFile {
                 zero_copy_video: Some(s.zero_copy_video),
                 update_check: Some(s.update_check),
                 desktop_via_steam: Some(s.desktop_via_steam),
+                remote_play_1080p: Some(s.remote_play_1080p),
             },
         }
     }
@@ -309,6 +311,7 @@ impl SettingsFile {
             zero_copy_video: self.nexus.zero_copy_video.unwrap_or(d.zero_copy_video),
             update_check: self.nexus.update_check.unwrap_or(d.update_check),
             desktop_via_steam: self.nexus.desktop_via_steam.unwrap_or(d.desktop_via_steam),
+            remote_play_1080p: self.nexus.remote_play_1080p.unwrap_or(d.remote_play_1080p),
         }
     }
 }
@@ -612,6 +615,7 @@ mod tests {
             zero_copy_video: true,
             update_check: false,
             desktop_via_steam: false,
+            remote_play_1080p: false,
         };
         let parsed = from_json(&to_json(&settings)).expect("valid json");
         assert_eq!(parsed, settings);
