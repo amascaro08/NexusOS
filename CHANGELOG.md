@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.17] - 2026-11-29
+
+### Fixed
+- **Power and volume buttons did nothing in the NexusOS Gaming Mode session.** Steam
+  normally handles them. In its own session NexusOS now suspends on a short power press
+  and steps the volume (5 %) on the volume keys. The devices are root-only by default:
+  run `nexusos --enable-buttons` once (asks for your password).
+- Quieter logs: duplicate-SRTP and mDNS warnings hidden; InputPlumber's root object is no
+  longer probed as a controller.
+
 ## [0.1.16] - 2026-11-29
 
 ### Fixed

@@ -115,6 +115,10 @@ impl NexusShell {
         );
         let root = nexus_platform::SysRoot::default();
         self.sleep = nexus_platform::sleep::SleepWatcher::spawn(Arc::clone(&repaint));
+        // NexusOS Gaming Mode session: Steam isn't there to handle power and volume keys.
+        if std::env::var_os("NEXUSOS_SESSION").is_some() {
+            nexus_platform::hw_buttons::spawn(&root);
+        }
         self.updater = Some(crate::updater::Updater::new(
             services.runtime.clone(),
             Arc::clone(&repaint),

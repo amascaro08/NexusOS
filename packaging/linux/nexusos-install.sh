@@ -23,6 +23,10 @@
 #   enable-rgb                            OPTIONAL, asks for your password: let NexusOS set
 #                                         the ROG Ally joystick-ring colour (udev rule).
 #   disable-rgb                           Remove that rule again.
+#   enable-buttons                        PRIVILEGED (pkexec): let the desktop user read the
+#                                         power/volume key devices, so the NexusOS Gaming
+#                                         Mode session can handle them without Steam.
+#   disable-buttons                       Remove that rule again.
 set -euo pipefail
 
 REPO="amascaro08/NexusOS"
@@ -297,6 +301,49 @@ udevadm control --reload && udevadm trigger --subsystem-match=leds --action=chan
   say "Done. Restart NexusOS, then pick a mode in Settings › Lighting."
 }
 
+BUTTONS_RULE=/etc/udev/rules.d/99-nexusos-buttons.rules
+BUTTON_NAMES='Power Button|Sleep Button|InputPlumber Keyboard'
+# The same names as a quoted shell case pattern.
+BUTTON_CASE='"Power Button"|"Sleep Button"|"InputPlumber Keyboard"'
+
+cmd_enable_buttons() {
+  command -v pkexec >/dev/null 2>&1 || die "pkexec is not available"
+  say "Installing $BUTTONS_RULE (you will be asked for your password)"
+  # Read access for the 'wheel' group (the Bazzite desktop user) to the devices that carry
+  # the handheld's power, sleep and volume keys, so the NexusOS Gaming Mode session can act
+  # on them when Steam isn't running. External keyboards are not included. The rule takes
+  # effect on the next boot; the matching nodes are also adjusted right away (no udev
+  # re-trigger, which would make InputPlumber re-create its devices).
+  local script
+  script=$(cat <<SCRIPT
+set -e
+cat > '$BUTTONS_RULE' <<'RULE'
+# Installed by nexusos-install enable-buttons: lets the NexusOS Gaming Mode session see
+# power/volume key presses. Remove with: nexusos --disable-buttons
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="$BUTTON_NAMES", GROUP="wheel", MODE="0640"
+RULE
+udevadm control --reload
+for d in /sys/class/input/event*; do
+  n=\$(cat "\$d/device/name" 2>/dev/null || true)
+  case "\$n" in
+    $BUTTON_CASE) chgrp wheel "/dev/input/\${d##*/}" && chmod g+r "/dev/input/\${d##*/}" || true ;;
+  esac
+done
+SCRIPT
+)
+  pkexec /bin/sh -c "$script" || die "cancelled or failed"
+  say "Done. Restart NexusOS."
+}
+
+cmd_disable_buttons() {
+  if [ -f "$BUTTONS_RULE" ]; then
+    pkexec /bin/sh -c "rm -f '$BUTTONS_RULE' && udevadm control --reload" || die "cancelled or failed"
+    say "Removed $BUTTONS_RULE (takes full effect after a reboot)."
+  else
+    say "The buttons rule is not installed."
+  fi
+}
+
 cmd_disable_rgb() {
   [ -f "$RGB_RULE" ] || { say "RGB rule not installed."; return 0; }
   pkexec /bin/sh -c "rm -f '$RGB_RULE' && udevadm control --reload" || die "cancelled or failed"
@@ -334,6 +381,8 @@ main() {
     uninstall|--uninstall) cmd_uninstall "$@" ;;
     steam-shortcut|--steam-shortcut) cmd_steam_shortcut "$@" ;;
     enable-session|--enable-session) cmd_enable_session ;;
+    enable-buttons|--enable-buttons|enable-power-button|--enable-power-button) cmd_enable_buttons ;;
+    disable-buttons|--disable-buttons|disable-power-button|--disable-power-button) cmd_disable_buttons ;;
     disable-session|--disable-session) cmd_disable_session ;;
     session-status|--session-status) cmd_session_status ;;
     enable-rgb|--enable-rgb) cmd_enable_rgb ;;

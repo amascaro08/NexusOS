@@ -27,6 +27,7 @@ pub mod color;
 pub mod detect;
 pub mod display;
 pub mod hhd;
+pub mod hw_buttons;
 pub mod inputplumber;
 pub mod network;
 pub mod perf;

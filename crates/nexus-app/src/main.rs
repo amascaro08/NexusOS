@@ -546,6 +546,10 @@ fn diagnose(log: Option<&std::path::Path>) -> ExitCode {
     );
     report.section("Gamepad device nodes", gamepad_nodes());
     report.section(
+        "Hardware buttons (power, volume)",
+        nexus_platform::hw_buttons::status(&nexus_platform::SysRoot::default()),
+    );
+    report.section(
         "InputPlumber",
         match nexus_platform::detect::inputplumber_targets() {
             Ok(devs) if devs.is_empty() => "no composite devices".to_owned(),

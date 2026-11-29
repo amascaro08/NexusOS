@@ -3,7 +3,7 @@
 HERE="$(dirname "$(readlink -f "$0")")"
 export NEXUSOS_APPIMAGE=1
 case "${1:-}" in
-  --install|--update|--uninstall|--steam-shortcut|--enable-session|--disable-session|--session-status|--steam-once|--enable-rgb|--disable-rgb)
+  --install|--update|--uninstall|--steam-shortcut|--enable-session|--disable-session|--session-status|--steam-once|--enable-rgb|--disable-rgb|--enable-buttons|--disable-buttons|--enable-power-button|--disable-power-button)
     exec bash "$HERE/usr/share/nexusos/nexusos-install.sh" "$@"
     ;;
 esac
