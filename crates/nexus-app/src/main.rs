@@ -52,7 +52,11 @@ const DEFAULT_FILTER: &str = "info,\
     StreamController=debug,WebRTC=debug,Video=debug,Audio=debug,\
     Controller=debug,InputChannel=debug,Settings=debug,\
     wgpu_core=warn,wgpu_hal=warn,naga=warn,\
-    rtc::peer_connection::handler=error,rtc_mdns=error";
+    rtc::peer_connection::handler=error,\
+    rtc::peer_connection::handler::dtls=warn,rtc::peer_connection::handler::sctp=warn,\
+    rtc::peer_connection::handler::datachannel=warn,rtc::peer_connection::handler::ice=warn,\
+    rtc::peer_connection::handler::srtp=warn,rtc::peer_connection::handler::endpoint=warn,\
+    rtc_mdns=error";
 
 /// The filter used when `RUST_LOG` is unset or invalid.
 fn default_env_filter() -> EnvFilter {
