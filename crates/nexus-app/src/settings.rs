@@ -181,6 +181,7 @@ struct NexusGroup {
     update_check: Option<bool>,
     desktop_via_steam: Option<bool>,
     remote_play_1080p: Option<bool>,
+    wifi_tuning: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -238,6 +239,7 @@ impl SettingsFile {
                 update_check: Some(s.update_check),
                 desktop_via_steam: Some(s.desktop_via_steam),
                 remote_play_1080p: Some(s.remote_play_1080p),
+                wifi_tuning: Some(s.wifi_tuning),
             },
         }
     }
@@ -312,6 +314,7 @@ impl SettingsFile {
             update_check: self.nexus.update_check.unwrap_or(d.update_check),
             desktop_via_steam: self.nexus.desktop_via_steam.unwrap_or(d.desktop_via_steam),
             remote_play_1080p: self.nexus.remote_play_1080p.unwrap_or(d.remote_play_1080p),
+            wifi_tuning: self.nexus.wifi_tuning.unwrap_or(d.wifi_tuning),
         }
     }
 }
@@ -616,6 +619,7 @@ mod tests {
             update_check: false,
             desktop_via_steam: false,
             remote_play_1080p: false,
+            wifi_tuning: false,
         };
         let parsed = from_json(&to_json(&settings)).expect("valid json");
         assert_eq!(parsed, settings);

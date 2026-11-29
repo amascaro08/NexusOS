@@ -27,6 +27,10 @@
 #                                         power/volume key devices, so the NexusOS Gaming
 #                                         Mode session can handle them without Steam.
 #   disable-buttons                       Remove that rule again.
+#   enable-wifi-tuning                    PRIVILEGED (pkexec): install a helper that can only
+#                                         switch Wi-Fi power saving on/off, and a polkit
+#                                         rule so NexusOS can run it while streaming.
+#   disable-wifi-tuning                   Remove the helper and rule again.
 set -euo pipefail
 
 REPO="amascaro08/NexusOS"
@@ -344,6 +348,62 @@ cmd_disable_buttons() {
   fi
 }
 
+WIFI_HELPER=/usr/local/libexec/nexusos-wifi-powersave
+WIFI_RULE=/etc/polkit-1/rules.d/49-nexusos-wifi.rules
+
+cmd_enable_wifi_tuning() {
+  command -v pkexec >/dev/null 2>&1 || die "pkexec is not available"
+  command -v iw >/dev/null 2>&1 || [ -x /usr/sbin/iw ] || die "iw is not installed"
+  say "Installing $WIFI_HELPER and $WIFI_RULE (you will be asked for your password)"
+  # The helper accepts exactly "on" or "off" and only runs `iw dev <wifi> set power_save`.
+  # The polkit rule lets a local, active member of 'wheel' run that one program through
+  # pkexec without a password; nothing else is allowed.
+  local script
+  script=$(cat <<SCRIPT
+set -e
+mkdir -p "\$(dirname '$WIFI_HELPER')"
+cat > '$WIFI_HELPER' <<'HELPER'
+#!/bin/sh
+# Installed by nexusos-install enable-wifi-tuning. Remove with: nexusos --disable-wifi-tuning
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "\$1" in on|off) ;; *) echo "usage: \$0 on|off" >&2; exit 2 ;; esac
+status=0
+for d in /sys/class/net/*; do
+  [ -d "\$d/wireless" ] || continue
+  iw dev "\${d##*/}" set power_save "\$1" || status=1
+done
+exit \$status
+HELPER
+chown root:root '$WIFI_HELPER'
+chmod 0755 '$WIFI_HELPER'
+mkdir -p "\$(dirname '$WIFI_RULE')"
+cat > '$WIFI_RULE' <<'RULE'
+// Installed by nexusos-install enable-wifi-tuning: lets NexusOS switch Wi-Fi power
+// saving off while streaming. Remove with: nexusos --disable-wifi-tuning
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.policykit.exec" &&
+      action.lookup("program") == "$WIFI_HELPER" &&
+      subject.isInGroup("wheel") && subject.local && subject.active) {
+    return polkit.Result.YES;
+  }
+});
+RULE
+chmod 0644 '$WIFI_RULE'
+SCRIPT
+)
+  pkexec /bin/sh -c "$script" || die "cancelled or failed"
+  say "Done. NexusOS now turns Wi-Fi power saving off while you stream."
+}
+
+cmd_disable_wifi_tuning() {
+  if [ -e "$WIFI_HELPER" ] || [ -e "$WIFI_RULE" ]; then
+    pkexec /bin/sh -c "rm -f '$WIFI_HELPER' '$WIFI_RULE'" || die "cancelled or failed"
+    say "Removed the Wi-Fi tuning helper and rule."
+  else
+    say "Wi-Fi tuning is not installed."
+  fi
+}
+
 cmd_disable_rgb() {
   [ -f "$RGB_RULE" ] || { say "RGB rule not installed."; return 0; }
   pkexec /bin/sh -c "rm -f '$RGB_RULE' && udevadm control --reload" || die "cancelled or failed"
@@ -383,12 +443,14 @@ main() {
     enable-session|--enable-session) cmd_enable_session ;;
     enable-buttons|--enable-buttons|enable-power-button|--enable-power-button) cmd_enable_buttons ;;
     disable-buttons|--disable-buttons|disable-power-button|--disable-power-button) cmd_disable_buttons ;;
+    enable-wifi-tuning|--enable-wifi-tuning) cmd_enable_wifi_tuning ;;
+    disable-wifi-tuning|--disable-wifi-tuning) cmd_disable_wifi_tuning ;;
     disable-session|--disable-session) cmd_disable_session ;;
     session-status|--session-status) cmd_session_status ;;
     enable-rgb|--enable-rgb) cmd_enable_rgb ;;
     disable-rgb|--disable-rgb) cmd_disable_rgb ;;
     steam-once|--steam-once) mkdir -p "$CONFIG/nexusos" && touch "$CONFIG/nexusos/boot-steam-once" && say "Next Gaming Mode start uses Steam." ;;
-    -h|--help|help) sed -n '2,25p' "${BASH_SOURCE[0]}" ;;
+    -h|--help|help) sed -n '2,33p' "${BASH_SOURCE[0]}" ;;
     *) die "unknown command $cmd (try --help)" ;;
   esac
 }

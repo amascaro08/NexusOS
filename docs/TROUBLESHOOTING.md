@@ -54,6 +54,9 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
   automatically after repeated VA-API failures.
 * **Stutter** — prefer 5/6 GHz Wi-Fi close to the router; the *Battery saver* profile lowers
   the requested resolution; check RTT/jitter/loss in the diagnostics overlay.
+* **Stalls of a few seconds on Wi-Fi** — run `nexusos --enable-wifi-tuning` once (v0.1.20+):
+  NexusOS then switches Wi-Fi power saving off while streaming and back on afterwards.
+  `nexusos --diagnose` shows "Wi-Fi tuning: … power save: off" during a stream.
 * **Zero-copy video shows nothing or garbage** — turn off Settings › Streaming ›
   *Zero-copy video (experimental)* and restart NexusOS; please send the log (it names the
   DMA-BUF import error).

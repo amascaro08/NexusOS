@@ -47,6 +47,9 @@ pub enum PlatformCommand {
     /// Set the power limit in watts (remembering the original for [`PlatformCommand::RestoreTdp`]).
     SetTdp(u32),
     RestoreTdp,
+    /// Turn Wi-Fi power saving off while streaming (restored by [`PlatformCommand::RestoreWifi`]).
+    WifiStreaming,
+    RestoreWifi,
 }
 
 pub struct PlatformMonitor {
@@ -79,6 +82,7 @@ impl PlatformMonitor {
             .spawn(move || {
                 let mut guard = ProfileGuard::default();
                 let mut tdp_guard = TdpGuard::default();
+                let mut wifi_guard = crate::wifi::PowerSaveGuard::default();
                 let refresh = |shared: &RwLock<StatusSnapshot>| {
                     let battery = power::read_battery(&root);
                     let network = network::read_network(&root);
@@ -123,6 +127,14 @@ impl PlatformMonitor {
                             tdp_guard.restore();
                             None
                         }
+                        Some(PlatformCommand::WifiStreaming) => {
+                            wifi_guard.disable();
+                            None
+                        }
+                        Some(PlatformCommand::RestoreWifi) => {
+                            wifi_guard.restore();
+                            None
+                        }
                     };
                     refresh(&shared);
                     if let Some(e) = &error {
@@ -133,6 +145,7 @@ impl PlatformMonitor {
                 }
                 guard.restore();
                 tdp_guard.restore();
+                wifi_guard.restore();
             })
             .ok();
         Self {

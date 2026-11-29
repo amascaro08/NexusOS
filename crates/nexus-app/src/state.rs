@@ -417,6 +417,8 @@ pub struct AppSettings {
     pub desktop_via_steam: bool,
     /// Remote Play streams at most 1080p (the handheld's screen), whatever the profile.
     pub remote_play_1080p: bool,
+    /// Turn Wi-Fi power saving off while streaming (needs `nexusos --enable-wifi-tuning`).
+    pub wifi_tuning: bool,
 }
 
 impl Default for AppSettings {
@@ -460,6 +462,7 @@ impl Default for AppSettings {
             update_check: true,
             desktop_via_steam: true,
             remote_play_1080p: true,
+            wifi_tuning: true,
         }
     }
 }

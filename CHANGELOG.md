@@ -2,6 +2,17 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.20] - 2026-11-29
+
+### Improved — fewer Wi-Fi stutters
+- **Wi-Fi tuning while streaming** (Settings › Streaming, on by default): NexusOS turns
+  Wi-Fi power saving off when a stream starts and back on when it ends (or when NexusOS
+  exits). Power saving makes the adapter doze between packets, which shows up as stutters
+  and multi-second stalls. Needs a one-time `nexusos --enable-wifi-tuning` (asks for your
+  password once): it installs a helper that can only switch Wi-Fi power saving on or off,
+  and a polkit rule letting NexusOS run that one helper. `nexusos --disable-wifi-tuning`
+  removes both. `--diagnose` shows the current state.
+
 ## [0.1.19] - 2026-11-29
 
 ### Fixed

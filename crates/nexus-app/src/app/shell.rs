@@ -180,6 +180,11 @@ impl App {
                 } else if !streaming {
                     platform.send(PlatformCommand::RestoreTdp);
                 }
+                if streaming && settings.wifi_tuning {
+                    platform.send(PlatformCommand::WifiStreaming);
+                } else if !streaming {
+                    platform.send(PlatformCommand::RestoreWifi);
+                }
             }
             if !streaming {
                 self.nexus.guide_open = false;

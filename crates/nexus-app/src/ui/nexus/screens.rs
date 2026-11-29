@@ -862,6 +862,18 @@ pub fn settings(
             ui,
             "Streams from your Xbox at the screen's 1080p even with a higher profile: half the data of 1440p, so fewer stutters on Wi-Fi. Cloud Gaming keeps the profile's resolution.",
         );
+        if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
+            s.wifi_tuning = !s.wifi_tuning;
+            changed = true;
+        }
+        info(
+            ui,
+            if !cfg!(target_os = "linux") || nexus_platform::wifi::helper_installed() {
+                "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Power saving makes the adapter doze between packets, which shows up as stutters."
+            } else {
+                "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Needs a one-time setup: run `nexusos --enable-wifi-tuning` in a terminal (asks for your password once)."
+            },
+        );
         if toggle_row(
             ui,
             "End the stream on sleep, reconnect on wake",
