@@ -51,7 +51,8 @@ const DEFAULT_FILTER: &str = "info,\
     XCloudAPI=debug,Http=debug,StreamSession=debug,Streaming=debug,\
     StreamController=debug,WebRTC=debug,Video=debug,Audio=debug,\
     Controller=debug,InputChannel=debug,Settings=debug,\
-    wgpu_core=warn,wgpu_hal=warn,naga=warn";
+    wgpu_core=warn,wgpu_hal=warn,naga=warn,\
+    rtc::peer_connection::handler=error,rtc_mdns=error";
 
 /// The filter used when `RUST_LOG` is unset or invalid.
 fn default_env_filter() -> EnvFilter {

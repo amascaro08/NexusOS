@@ -121,7 +121,12 @@ mod imp {
             let Ok(xml) = introspect(conn, &path) else {
                 continue;
             };
-            if xml.contains(&format!("interface name=\"{COMPOSITE}\"")) {
+            // Only the CompositeDeviceN objects themselves (the root can mention the
+            // interface name too, but does not implement it).
+            let leaf = path.rsplit('/').next().unwrap_or_default();
+            if leaf.starts_with("CompositeDevice")
+                && xml.contains(&format!("interface name=\"{COMPOSITE}\""))
+            {
                 found.push(path.clone());
             }
             if depth >= 4 {
