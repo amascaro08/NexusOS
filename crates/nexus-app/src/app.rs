@@ -559,6 +559,15 @@ impl App {
             .update(stream_active, std::time::Instant::now());
         if stream_active && !self.nexus.minimised {
             self.stream_was_active = true;
+            if !self.nexus.guide_open
+                && !self.settings_open
+                && !self.controllers.stream.with(|s| s.connected())
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+            {
+                self.controllers.stream.send(StreamCommand::ReleaseAll);
+                self.controllers.stream.send(StreamCommand::StopStreaming);
+                self.pad_nav.suspend();
+            }
             self.stream_view.show(ui, self.artwork.as_ref());
             if self.nexus.guide_open {
                 self.show_guide(ui);
@@ -666,6 +675,12 @@ impl App {
         });
     }
 
+    fn stream_owns_controller(&self) -> bool {
+        self.controllers.stream.with(|s| s.active && s.connected())
+            && !self.nexus.guide_open
+            && !self.nexus.minimised
+    }
+
     /// Translates the controller into the keys egui navigates with (see
     /// [`pad_nav`]). `raw_input` is the frame's input before egui sees it.
     pub fn controller_input(
@@ -676,9 +691,7 @@ impl App {
     ) {
         // A stream reads the controller itself (unless the guide or the dashboard is on
         // top of it); an unfocused window must not react.
-        let stream_owns_pad = self.controllers.stream.with(|s| s.active)
-            && !self.nexus.guide_open
-            && !self.nexus.minimised;
+        let stream_owns_pad = self.stream_owns_controller();
         if stream_owns_pad || !raw_input.focused || !sample.connected {
             self.pad_nav.suspend();
             return;
@@ -810,11 +823,7 @@ impl eframe::App for App {
         self.ally_keys(ctx, raw_input);
         self.keyboard_navigation(ctx, raw_input);
         if let Some(poller) = &self.pad_poller {
-            poller.set_paused(
-                self.controllers.stream.with(|s| s.active)
-                    && !self.nexus.guide_open
-                    && !self.nexus.minimised,
-            );
+            poller.set_paused(self.stream_owns_controller());
             let sample = poller.sample();
             self.controller_input(ctx, raw_input, &sample);
         }
@@ -1339,8 +1348,56 @@ mod tests {
         assert!(feed(&mut app, &pad_sample(B::A), false).is_empty());
         assert!(feed(&mut app, &pad_sample(B::A), true).is_empty());
         feed(&mut app, &rest, true);
-        fixture.stream.write().active = true;
+        {
+            let mut stream = fixture.stream.write();
+            stream.active = true;
+            stream.lifecycle = StreamLifecycleState::Connected;
+        }
         assert!(feed(&mut app, &pad_sample(B::A), true).is_empty());
+    }
+
+    #[test]
+    fn controller_back_cancels_connecting_and_failed_streams_without_game_input() {
+        use nexus_proto::input::models::GamepadButtons as B;
+        for lifecycle in [
+            StreamLifecycleState::Provisioning,
+            StreamLifecycleState::ConnectingWebRTC,
+            StreamLifecycleState::Failed,
+        ] {
+            let (fixture, app) = detached(AuthState::Authenticated);
+            {
+                let mut stream = fixture.stream.write();
+                stream.active = true;
+                stream.lifecycle = lifecycle;
+            }
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(1280.0, 800.0))
+                .with_context_setup(theme::apply)
+                .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+            h.run_steps(2);
+            drain(&fixture.stream_commands);
+            for buttons in [B::NONE, B::B] {
+                let ctx = h.ctx.clone();
+                let mut raw = std::mem::take(h.input_mut());
+                h.state_mut()
+                    .controller_input(&ctx, &mut raw, &pad_sample(buttons));
+                *h.input_mut() = raw;
+                h.run_steps(2);
+            }
+            let commands = drain(&fixture.stream_commands);
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|c| matches!(c, StreamCommand::StopStreaming))
+                    .count(),
+                1
+            );
+            assert!(
+                !commands
+                    .iter()
+                    .any(|c| matches!(c, StreamCommand::SetKey { name, .. } if name == "b"))
+            );
+        }
     }
 
     #[test]

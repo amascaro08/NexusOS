@@ -239,6 +239,7 @@ struct State {
     attempt: u32,
     max_attempts: u32,
     failure_cleaned: bool,
+    browser_ice_retry: bool,
 
     tasks: Tasks,
 }
@@ -274,6 +275,7 @@ impl State {
             attempt: 0,
             max_attempts: MAX_ATTEMPTS,
             failure_cleaned: false,
+            browser_ice_retry: false,
             tasks: Tasks::default(),
         }
     }
@@ -349,6 +351,12 @@ impl Shared {
             StreamErrorCode::WebRtc | StreamErrorCode::Signaling | StreamErrorCode::Network
         );
         if retryable && !state.cancelled && state.attempt < state.max_attempts {
+            if state.kind == StreamKind::Home
+                && state.lifecycle == StreamLifecycleState::ConnectingWebRTC
+                && self.transport.connection_state() != PeerConnectionState::Connected
+            {
+                state.browser_ice_retry = true;
+            }
             tracing::warn!(
                 target: LOG,
                 "attempt {} failed ({}); retrying",
@@ -1066,8 +1074,13 @@ impl Shared {
         );
 
         timing("SDP answer received");
+        let mode = if kind == StreamKind::Home && self.state.lock().browser_ice_retry {
+            nexus_xbox::client::IceExchangeMode::BrowserCompatible
+        } else {
+            nexus_xbox::client::IceExchangeMode::LegacyPreferredFamily
+        };
         let remote_candidates = session
-            .exchange_ice(&local_candidates, preferences.prefer_ipv6)
+            .exchange_ice_with_mode(&local_candidates, preferences.prefer_ipv6, mode)
             .await;
         timing("ICE candidates exchanged");
 
@@ -1322,6 +1335,7 @@ impl SignalingOrchestrator {
             state.target_id = target_id.to_owned();
             state.user_token = msa_user_token.to_owned();
             state.attempt = 0;
+            state.browser_ice_retry = false;
         }
         self.shared.start_attempt();
     }
@@ -2867,6 +2881,102 @@ mod tests {
         assert_eq!(fake.close_count(), closed);
         assert!(o.session().unwrap().keepalive_running());
         assert_eq!(o.last_error(), StreamError::default());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_unconfirmed_home_retry_uses_browser_ice_while_cloud_keeps_legacy() {
+        for kind in [StreamKind::Home, StreamKind::Cloud] {
+            let http = Arc::new(FakeHttp::new());
+            enqueue_happy_session(&http); // First attempt never confirms a peer.
+            http.enqueue_json("/play", PLAY_RESPONSE, 200);
+            http.enqueue_json("/state", r#"{"state":"Provisioned"}"#, 200);
+            http.enqueue_for(
+                "POST",
+                "/sdp",
+                Reply::new(200, br#"{"sdp":"ANSWER"}"#.to_vec()),
+            );
+            http.enqueue_for("POST", "/ice", Reply::new(200, Vec::new()));
+            http.enqueue_for(
+                "GET",
+                "/ice",
+                Reply {
+                    delay_ms: 250,
+                    ..Reply::new(200, ICE_RESPONSE.as_bytes().to_vec())
+                },
+            );
+            let fake = Arc::new(FakeTransport::new());
+            fake.set_local_candidates(vec![
+                IceCandidatePayload::new("candidate:1 1 UDP 1 192.0.2.1 5000 typ host"),
+                IceCandidatePayload::new("candidate:2 1 UDP 1 2001:db8::1 5000 typ host"),
+            ]);
+            let api = api_with(&http);
+            let o = SignalingOrchestrator::new(
+                Some(api.clone()),
+                None,
+                fake.clone() as Arc<dyn Transport>,
+            )
+            .unwrap();
+            o.set_home_api(Some(api));
+            let observed = http.clone();
+            let next_peer = fake.clone();
+            tokio::spawn(async move {
+                loop {
+                    if observed
+                        .requests()
+                        .iter()
+                        .filter(|r| r.method == "POST" && r.url.ends_with("/ice"))
+                        .count()
+                        >= 2
+                    {
+                        next_peer.set_connection_state_silently(PeerConnectionState::Connected);
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            });
+            let mut events = o.subscribe();
+            o.connect_stream(kind, "target", "");
+            wait_for_lifecycle(&mut events, StreamLifecycleState::Connected).await;
+            let posts: Vec<Value> = http
+                .requests()
+                .iter()
+                .filter(|r| r.method == "POST" && r.url.ends_with("/ice"))
+                .map(|r| serde_json::from_slice(&r.body).unwrap())
+                .collect();
+            assert_eq!(posts.len(), 2);
+            assert_eq!(o.attempt(), MAX_ATTEMPTS);
+            assert_eq!(posts[0]["messageType"], "iceCandidate");
+            assert_eq!(posts[0]["candidate"].as_array().unwrap().len(), 2);
+            if kind == StreamKind::Home {
+                let candidates = posts[1]["candidates"].as_array().unwrap();
+                assert_eq!(candidates.len(), 3);
+                assert_eq!(candidates[2], "a=end-of-candidates");
+            } else {
+                assert_eq!(posts[1]["messageType"], "iceCandidate");
+                assert_eq!(posts[1]["candidate"].as_array().unwrap().len(), 2);
+            }
+            o.disconnect(DisconnectIntent::UserInitiated);
+            o.connect_stream(kind, "fresh", "");
+            assert!(
+                !o.shared.state.lock().browser_ice_retry,
+                "a new launch must start with the working baseline"
+            );
+            o.disconnect(DisconnectIntent::UserInitiated);
+        }
+        let fake = Arc::new(FakeTransport::new());
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        let o = orchestrator(&fake);
+        {
+            let mut state = o.shared.state.lock();
+            state.kind = StreamKind::Home;
+            state.lifecycle = StreamLifecycleState::ConnectingWebRTC;
+            state.attempt = 1;
+        }
+        o.shared.fail_now(
+            StreamErrorCode::WebRtc,
+            "late startup error after peer connected",
+        );
+        assert!(!o.shared.state.lock().browser_ice_retry);
     }
 
     /// NexusOS regression: a Remote Play (home) session whose console goes straight to

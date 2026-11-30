@@ -90,9 +90,37 @@ message: the console session started but no network path was confirmed. The issu
 therefore remains unresolved after the first traversal increment; this is a
 peer-establishment failure, not evidence of a decoder or frame-pacing problem.
 A local log export is requested to inspect actual hint counts and candidate types/
-families. A same-Ally website comparison is also requested to distinguish client
-behavior from tethering differences. No router/carrier cause or relay requirement
+families. The owner has not tested the website on the Ally; the same-Ally comparison is
+still unavailable, so client behavior versus tethering differences is not isolated. No router/carrier cause or relay requirement
 is inferred from the phone's direct-cellular success.
+
+## Current web-client ICE comparison and native retry in v0.1.33
+
+The public [WebRTC stream module](https://assets.play.xbox.com/playxbox/static/js/web-rtc-stream.d6f6b903.chunk.js)
+(SHA-256 `0e1d97750113681c7c2d1edfc7910c1b2915055450a7cfde8fc7a0a54fef73d2`)
+collects every local ICE candidate as a serialized RTC candidate object and sends
+those strings under a plural `candidates` key, with a bare `a=end-of-candidates`
+marker. The [session SDK module](https://assets.play.xbox.com/playxbox/static/js/8128.1aca8038.chunk.js)
+passes the resulting string to the session `/ice` POST. Its serialization helper
+preserves string inputs rather than JSON-encoding them again. This is observed
+public source behavior; no authenticated phone/Ally session capture was available.
+
+NexusOS's legacy envelope instead uses `messageType` and a singular `candidate`
+array, with a serialized-object end marker, and prefers one address family.
+Existing comments calling that the current official format were outdated. The
+working legacy path is retained for the first attempt and for cloud. After an
+unconfirmed xHome startup peer fails negotiation, an already-allowed retry can use
+the observed browser envelope and all gathered families, within the same two-attempt
+budget. Each explicit new launch starts with the baseline again. No browser process
+or embedded web player is added, and no TURN credentials are invented.
+
+This is a concrete compatibility improvement, not proof of the Optus failure's
+cause or a claim that an ICE-format difference alone explains it. New local logs
+include exchange mode and ICE gathering/connectivity state transitions (no addresses
+or credentials), since an overall peer timeout can include either unresolved ICE
+or a later encrypted-transport handshake stall. The new native fallback needs
+physical testing. B/Back now cancels connecting and failed views; connected game
+input remains owned by the stream.
 
 ## Failure resource cleanup in v0.1.33
 
@@ -102,8 +130,8 @@ server receives one best-effort DELETE with a five-second deadline. Host audio a
 video are cleared on failure and after peer closure, covering a final callback
 that races with shutdown. Late progress cannot revive a failed session, and a
 completion from an old failure does not clear a newly starting stream. Peer closure
-and creation share a lifecycle guard. Existing startup/reconnect budgets and v0.1.32
-WAN negotiation are retained; no new idle polling is introduced. Tests observe no
+and creation share a lifecycle guard. Existing startup/reconnect budgets are retained;
+no new idle polling is introduced. Tests observe no
 new keepalive/input traffic over three simulated keepalive intervals after failure
 and confirm that a fresh session starts successfully. Hardware power and Optus
 connection acceptance remain unmeasured.

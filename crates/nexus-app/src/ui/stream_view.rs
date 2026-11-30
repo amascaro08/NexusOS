@@ -929,8 +929,10 @@ impl StreamView {
             self.stream
                 .send(StreamCommand::SetHudEnabled(!snapshot.hud_enabled));
         }
-        if self.input_focused() {
+        if connected && self.input_focused() {
             self.handle_keyboard(&ctx);
+        } else if !connected {
+            self.pressed_keys.clear();
         }
 
         // Timer { running: stream.connected && root.showControls }.
