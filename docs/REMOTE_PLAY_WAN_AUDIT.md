@@ -167,3 +167,31 @@ a hotspot traversal fix. Its separate Wi-Fi change tracks the requested activati
 as documented by [NetworkManager](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Connection.Active.html), confirms adapter ownership and SSID, and preserves profiles after unsuccessful
 handover. The owner switches networks using the NexusOS panel. Device acceptance
 for both changes still requires an updated-build retest.
+
+### Supplied v0.1.32 diagnostic evidence
+
+The subsequently supplied `nexusos-diagnostics-20261130-181039.txt` identifies
+v0.1.32, AppImage, Bazzite 45, original ROG Ally, and Gamescope. It is an older
+export, not evidence that the latest build is installed or that v0.1.33 failed.
+No raw owner logs, addresses, or credentials are copied into the repository.
+
+- A successful attempt reaches ICE Connected and peer Connected about 9.8 seconds
+  after startup. The transient “no candidate pairs” warning also appears on this
+  successful attempt; it alone does not establish a failure cause.
+- Both later failed attempts provision successfully, receive an SDP answer and
+  HTTP 200 ICE responses, and gather two local UDP IPv4 candidates (host and srflx).
+  Seven remote candidates expand to eleven. ICE enters Checking, never records
+  Connected, then enters Failed around the peer deadline on each attempt. No
+  media reaches the decoder. This points to candidate connectivity establishment,
+  rather than a decoder or post-ICE DTLS failure for these captured attempts.
+- This export does not contain the subsequently reported signalling HTTP 401.
+  It predates the browser-compatible candidate-envelope retry and terminal cleanup
+  in v0.1.33. A v0.1.33+ retest/export is still needed to assess those changes.
+- Wi-Fi association observations include two brief link interruptions. They do not
+  establish why a later manual switch fails. The Wi-Fi power-saving helper reports
+  exit 127 on both successful and failed streaming attempts, so that warning does
+  not isolate the hotspot cause either.
+
+Do not infer a carrier/NAT, ASUS binding, or firewall root cause from this export.
+The same-Ally website comparison and a current-build diagnostic remain useful
+follow-up evidence; playback in NexusOS remains native.
