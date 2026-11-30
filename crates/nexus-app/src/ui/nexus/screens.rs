@@ -218,7 +218,7 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
                 (
                     Icon::Settings,
                     "Settings",
-                    "Streaming, controller, lights".to_owned(),
+                    "Streaming, controller and app".to_owned(),
                     Tab::Settings,
                 ),
             ];
@@ -1026,7 +1026,7 @@ impl SettingsSection {
             Self::Network => "Wi-Fi connections and saved networks",
             Self::Streaming => "Picture quality, decoding and playback",
             Self::Controller => "Buttons, paddles and guide shortcuts",
-            Self::System => "Streaming power limits, lights and display",
+            Self::System => "Streaming power limits, sounds and fullscreen",
             Self::GamingMode => "Start NexusOS in Bazzite Gaming Mode",
             Self::Updates => "Version, download progress and restart",
             Self::Account => "Your Microsoft account and sign-out",
@@ -1348,7 +1348,7 @@ pub fn settings(
                     }
                     info(
                         ui,
-                        "Set by steamos-manager, the service Steam's Quick Access menu uses; restored when the stream ends. Streaming needs little power: 8–12 W saves battery.",
+                        "This sets the APU power limit, not total battery draw. It is restored when the stream ends. Choose a limit that keeps playback smooth.",
                     );
                 } else if s.stream_tdp_watts > 0 {
                     info(
