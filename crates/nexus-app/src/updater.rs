@@ -13,7 +13,8 @@
 //!    working until restart (its squashfs stays mounted).
 //! 3. If NexusOS is installed (`~/.local/bin/nexusos`), the new AppImage's own installer
 //!    refreshes the launcher and helper files.
-//! 4. [`restart`] starts the new version and the caller exits.
+//! 4. [`restart`] queues a relaunch after teardown. Gaming Mode preserves the supervised
+//!    process with exec, so the session wrapper does not switch to Steam prematurely.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -367,22 +368,101 @@ fn replace_appimage(target: &Path, data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts the updated NexusOS (the installed launcher if present, else the AppImage).
-/// The caller should exit right after.
+// The window requests exit; main consumes this only after on_exit, GPU/window drop
+// and runtime shutdown. Starting earlier races the old app's input/power restoration.
+static RESTART: parking_lot::Mutex<Option<PathBuf>> = parking_lot::Mutex::new(None);
+
+/// Queue the updated executable. The caller closes the window after success.
 pub fn restart() -> Result<(), String> {
     let program = installed_launcher()
         .or_else(|| running_appimage().ok())
         .ok_or("cannot find NexusOS to restart")?;
-    std::process::Command::new(program)
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    if !program.is_file() {
+        return Err("updated executable is missing".into());
+    }
+    *RESTART.lock() = Some(program);
+    Ok(())
+}
+
+/// Called by main after normal app and runtime teardown. In Gaming Mode, the
+/// wrapper must continue waiting for this process until the replacement finishes.
+pub fn complete_restart() -> Result<(), String> {
+    let Some(program) = RESTART.lock().take() else {
+        return Ok(());
+    };
+    let mut command = std::process::Command::new(program);
+    command.stdin(std::process::Stdio::null());
+    launch_replacement(command, std::env::var_os("NEXUSOS_SESSION").is_some())
+}
+
+fn launch_replacement(mut command: std::process::Command, supervised: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    if supervised {
+        use std::os::unix::process::CommandExt;
+        // exec retains the PID supervised by the old AppRun/session wrapper. A
+        // spawn-and-exit lets that wrapper start Steam over the replacement app.
+        return Err(format!("cannot replace NexusOS: {}", command.exec()));
+    }
+    // Other platforms have no NexusOS session wrapper. Desktop launch keeps its
+    // normal independent process lifetime, but starts only after cleanup.
+    let _ = supervised;
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn supervised_restart_replaces_the_waited_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("replacement.sh");
+        let pid_file = dir.path().join("replacement.pid");
+        std::fs::write(&script, "printf '%s' \"$$\" > \"$NEXUSOS_TEST_PID_FILE\"\n").unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "updater::tests::supervised_restart_child",
+                "--nocapture",
+            ])
+            .env("NEXUSOS_TEST_RESTART_SCRIPT", &script)
+            .env("NEXUSOS_TEST_PID_FILE", &pid_file)
+            .spawn()
+            .unwrap();
+        let waited_pid = child.id();
+        assert!(child.wait().unwrap().success());
+        let replacement_pid: u32 = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
+        assert_eq!(
+            replacement_pid, waited_pid,
+            "the session must keep waiting on the replacement's PID"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn supervised_restart_child() {
+        // A subprocess-only helper: never restart the parent test runner.
+        let Some(script) = std::env::var_os("NEXUSOS_TEST_RESTART_SCRIPT") else {
+            return;
+        };
+        let mut command = std::process::Command::new("/bin/sh");
+        command.arg(script);
+        let result = launch_replacement(command, true);
+        panic!("successful exec must not return: {result:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_supervised_restart_returns_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = std::process::Command::new(dir.path().join("missing-executable"));
+        assert!(
+            launch_replacement(command, true)
+                .unwrap_err()
+                .contains("cannot replace NexusOS")
+        );
+    }
 
     #[test]
     fn versions_compare_numerically() {

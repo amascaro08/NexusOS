@@ -4,6 +4,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [0.1.27] - 2026-11-30
 
+### Fixed
+- Gaming Mode update restart now waits for app cleanup, then replaces the supervised
+  process instead of spawning a child and exiting into the session's Steam fallback.
+  Applies to updates initiated from this version onward; updating an older running
+  version may still require reopening NexusOS once.
+
 ### Added
 - Bounded stutter observations: one-Hz samples, 30-sample/16-event limits, retained
   context through three seconds after an event, configurable threshold and controller

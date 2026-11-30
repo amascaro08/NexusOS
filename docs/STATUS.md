@@ -13,6 +13,9 @@ reporting. An upstairs connection recovered after restarting; the cause is uncon
 v0.1.27 adds bounded stutter observations, controller markers and opt-in public GitHub
 issue reports. See [setup and privacy](STUTTER_REPORTING.md). Mock upload and local
 controller tests cover the implementation; Ally/keyring/live-upload validation remains.
+v0.1.27 also fixes update relaunch supervision: after teardown, Gaming Mode uses
+process replacement so the session wrapper keeps waiting instead of starting Steam.
+An update initiated by an older running version can still require one manual reopen.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
 implemented; they must be extended rather than rebuilt.
 
