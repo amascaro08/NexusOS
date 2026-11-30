@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.22] - 2026-11-30
+
+### Fixed
+- **Black screen when the NexusOS Gaming Mode session starts after a reboot** (NexusOS
+  ran — menu sounds played — but gamescope showed nothing). NexusOS told gamescope to show
+  its window only during its first 5 s; it now keeps those settings in place for as long
+  as it runs and puts them back if they are reset (logged as "focus properties were
+  reset"). In the session the window is also always created as an X11 window, which is
+  what gamescope needs for this.
+
 ## [0.1.21] - 2026-11-29
 
 ### Improved — stability

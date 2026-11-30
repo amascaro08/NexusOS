@@ -30,8 +30,13 @@ pub fn x11_window(handle: &impl raw_window_handle::HasWindowHandle) -> Option<u3
     }
 }
 
+/// Keeps the focus properties set for the life of the process. gamescope only shows
+/// NexusOS while they are there, and on a cold boot the window can be mapped late or the
+/// properties reset by the session's start-up, which left the screen black although
+/// NexusOS ran (menu sounds played). Checked every second for the first minute, then every
+/// 3 s; re-applied (and logged) whenever they differ.
 #[cfg(target_os = "linux")]
-fn apply(window: u32) -> Result<(), String> {
+fn keep(window: u32) -> Result<(), String> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
@@ -49,38 +54,64 @@ fn apply(window: u32) -> Result<(), String> {
     let steam_game = atom("STEAM_GAME")?;
     let input_focus = atom("STEAM_INPUT_FOCUS")?;
     let baselayer = atom("GAMESCOPECTRL_BASELAYER_APPID")?;
+    let read = |w: u32, prop: u32| -> Option<Vec<u32>> {
+        let reply = conn
+            .get_property(false, w, prop, AtomEnum::CARDINAL, 0, 16)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(reply.value32()?.collect())
+    };
     let set = |w: u32, prop: u32, values: &[u32]| -> Result<(), String> {
         conn.change_property32(PropMode::REPLACE, w, prop, AtomEnum::CARDINAL, values)
             .map_err(|e| e.to_string())?;
         Ok(())
     };
-    set(window, steam_game, &[APP_ID])?;
-    set(window, input_focus, &[1])?;
-    set(root, baselayer, &[APP_ID])?;
-    conn.flush().map_err(|e| e.to_string())?;
-    Ok(())
+    let started = std::time::Instant::now();
+    let mut first = true;
+    loop {
+        let wanted = [
+            (window, steam_game, APP_ID),
+            (window, input_focus, 1),
+            (root, baselayer, APP_ID),
+        ];
+        let mut fixed = false;
+        for (w, prop, value) in wanted {
+            if read(w, prop).as_deref() != Some(&[value][..]) {
+                set(w, prop, &[value])?;
+                fixed = true;
+            }
+        }
+        if fixed {
+            conn.flush().map_err(|e| e.to_string())?;
+            if first {
+                tracing::info!(target: "Shell", "gamescope: NexusOS announced as the focused app (window {window:#x})");
+            } else {
+                tracing::info!(target: "Shell", "gamescope: focus properties were reset; set them again");
+            }
+        }
+        first = false;
+        let pause = if started.elapsed().as_secs() < 60 {
+            1
+        } else {
+            3
+        };
+        std::thread::sleep(std::time::Duration::from_secs(pause));
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn apply(_: u32) -> Result<(), String> {
+fn keep(_: u32) -> Result<(), String> {
     Err("unsupported".into())
 }
 
-/// Sets the properties now and again shortly after (the window may be mapped late).
+/// Sets the properties now and keeps them set (see [`keep`]).
 pub fn announce(window: u32) {
     let _ = std::thread::Builder::new()
         .name("nexus-gamescope-focus".into())
         .spawn(move || {
-            for (i, delay) in [0u64, 500, 2000, 5000].into_iter().enumerate() {
-                std::thread::sleep(std::time::Duration::from_millis(delay));
-                match apply(window) {
-                    Ok(()) if i == 0 => tracing::info!(target: "Shell", "gamescope: NexusOS announced as the focused app (window {window:#x})"),
-                    Ok(()) => {}
-                    Err(e) => {
-                        tracing::warn!(target: "Shell", "gamescope: cannot set focus properties: {e}");
-                        return;
-                    }
-                }
+            if let Err(e) = keep(window) {
+                tracing::warn!(target: "Shell", "gamescope: cannot set focus properties: {e}");
             }
         });
 }

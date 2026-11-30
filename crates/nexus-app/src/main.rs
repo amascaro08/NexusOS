@@ -318,14 +318,22 @@ fn native_options(present_mode: wgpu::PresentMode, fullscreen: bool) -> eframe::
     // Desktop Mode, launched by Steam: use Xwayland. Steam picks the controller
     // configuration from the focused X11 window; for a native Wayland window it keeps
     // applying its Desktop Layout (wrong buttons). Gaming Mode is X11 already.
+    let steam_desktop = nexus_app::steam_launch::launched_by_steam()
+        && std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_none();
+    // NexusOS Gaming Mode session: gamescope shows the window only through X11 window
+    // properties (`gamescope_focus`), so the window must be an X11 one.
+    let gamescope_own = nexus_app::gamescope_focus::wanted();
     let force_x11 = cfg!(target_os = "linux")
-        && nexus_app::steam_launch::launched_by_steam()
-        && std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_none()
+        && (steam_desktop || gamescope_own)
         && std::env::var_os("DISPLAY").is_some()
         && std::env::var_os("NEXUSOS_WAYLAND").is_none();
     #[cfg(target_os = "linux")]
     let event_loop_builder: Option<eframe::EventLoopBuilderHook> = force_x11.then(|| {
-        tracing::info!(target: LOG, "launched by Steam on the desktop: using X11 so Steam applies NexusOS's controller configuration");
+        if gamescope_own {
+            tracing::info!(target: LOG, "Gaming Mode without Steam: using X11 so gamescope can show NexusOS");
+        } else {
+            tracing::info!(target: LOG, "launched by Steam on the desktop: using X11 so Steam applies NexusOS's controller configuration");
+        }
         Box::new(|builder: &mut winit::event_loop::EventLoopBuilder<eframe::UserEvent>| {
             use winit::platform::x11::EventLoopBuilderExtX11;
             builder.with_x11();
