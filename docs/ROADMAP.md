@@ -47,6 +47,14 @@ Evidence and measurement boundaries: [STREAMING_AUDIT.md](STREAMING_AUDIT.md).
 
 ### Phase one — streaming performance and reliability
 
+v0.1.27 increment: bounded one-Hz stutter observations, retained pre/post-event context,
+configurable thresholds and controller markers; structured, opt-in public GitHub issue
+submission with OS-keyring credentials, gameplay deferral and persistent upload caps.
+See [STUTTER_REPORTING.md](STUTTER_REPORTING.md). Reports distinguish available decoder
+output from delivery after pacing, and preserve Unknown rather than inventing a cause.
+Actual display timing, full RTP identity and measured Ally battery impact remain open.
+Review submitted issues when requested; no scheduled reviewer is configured.
+
 v0.1.26 increment: truthful mesh AP signal/band, current association/IP details,
 saved BSSID-lock warning, explicit Wi-Fi reconnect and bounded identifier-free
 association/address-change history. ASUS upstairs Remote Play behaviour remains a

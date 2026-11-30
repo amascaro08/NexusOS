@@ -225,3 +225,16 @@ navigation/details/reconnect, and the existing platform/streaming/application su
 Local suites pass: application 243 / three ignored, platform 51 and streaming 55;
 formatting and diff checks also pass. Linux CI must validate the D-Bus implementation;
 hardware recurrence remains needed to diagnose the original intermittent issue.
+
+## v0.1.27 reporting increment
+
+Bounded one-Hz pipeline observations and controller markers now retain local event
+context. Opt-in public issue submission uses allowlisted typed fields, a separate
+OS-keyring credential, a bounded background worker, gameplay deferral, persisted
+caps/backoff and no blind retry after an uncertain POST. See
+[setup, privacy and measurement limits](STUTTER_REPORTING.md). Local tests cover
+history retention, stale windows, confidence labels, credential-free opt-out,
+private storage, mock HTTP outcomes and controller modal navigation/rendering.
+No live issue was posted during these tests. Handheld/keyring validation, measured
+power impact and actual display feedback remain outstanding; this increment makes
+future investigation reproducible without claiming a stutter root-cause fix.

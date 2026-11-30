@@ -705,7 +705,8 @@ impl App {
                 | NavAction::View
                 | NavAction::Guide
                 | NavAction::QuickAccess
-                | NavAction::Diagnostics) => match self.nexus_nav(ctx, other) {
+                | NavAction::Diagnostics
+                | NavAction::MarkStutter) => match self.nexus_nav(ctx, other) {
                     Some(key) => key,
                     None => continue,
                 },
@@ -750,6 +751,10 @@ impl App {
     /// save. Called by `eframe::App::on_exit`.
     pub fn shutdown(&mut self) {
         tracing::info!(target: LOG, "shutting down");
+        self.finish_stutter_report();
+        if let Some(reporter) = &self.nexus.reporter {
+            reporter.pause_and_flush();
+        }
         // Put InputPlumber's controller presentation back (if NexusOS changed it).
         // Restore in reverse order: the earliest guard holds the original targets.
         let guards: Vec<_> = self.nexus.ip_guard.lock().drain(..).collect();

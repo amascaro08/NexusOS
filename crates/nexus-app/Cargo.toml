@@ -59,6 +59,7 @@ chrono = { workspace = true }
 image = { workspace = true }
 reqwest = { workspace = true }
 clap = { workspace = true }
+keyring = { workspace = true }
 sha2 = "0.11"
 winit = "0.30"
 raw-window-handle = "0.6"

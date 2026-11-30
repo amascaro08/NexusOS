@@ -15,6 +15,7 @@ pub enum GuideAction {
     Disconnect,
     SendXboxButton,
     ToggleDiagnostics,
+    MarkStutter,
     SetVolume(f32),
     SetBrightness(f32),
     SetPowerProfile(String),
@@ -219,6 +220,15 @@ impl Guide {
                             "Show streaming diagnostics"
                         },
                         GuideAction::ToggleDiagnostics,
+                        &mut action,
+                    );
+                }
+                if streaming {
+                    row(
+                        ui,
+                        Icon::Gauge,
+                        "Mark a stutter",
+                        GuideAction::MarkStutter,
                         &mut action,
                     );
                 }

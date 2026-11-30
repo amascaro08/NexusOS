@@ -925,6 +925,24 @@ pub fn settings(
                 changed = true;
             }
         }
+        if row_button(
+            ui,
+            &format!("Stutter trigger: {} ms", s.stutter_threshold_ms),
+            Icon::Gauge,
+        )
+        .clicked()
+        {
+            s.stutter_threshold_ms = match s.stutter_threshold_ms {
+                50 => 100,
+                100 => 250,
+                _ => 50,
+            };
+            changed = true;
+        }
+        info(
+            ui,
+            "Record pipeline gaps at or above this limit, with a minimum of two requested frame intervals. Actual display timing is unavailable. Mark perceived stutters from the guide or a configured paddle.",
+        );
         if toggle_row(ui, "Show streaming diagnostics", s.hud_enabled).clicked() {
             s.hud_enabled = !s.hud_enabled;
             changed = true;
@@ -1258,6 +1276,29 @@ pub fn settings(
         }
         if let Some(path) = cx.log_path {
             info(ui, &format!("Log: {}", path.display()));
+        }
+        if toggle_row(
+            ui,
+            "Automatically submit stutter reports",
+            s.auto_submit_stutters,
+        )
+        .clicked()
+        {
+            s.auto_submit_stutters = !s.auto_submit_stutters;
+            changed = true;
+        }
+        info(
+            ui,
+            "Opt-in public GitHub issues with structured timing/counter and battery/network-quality measurements, version and OS. No account/network identifiers or gameplay media. Uploads wait until gameplay ends; limited to one per hour and three per day. GitHub setup is required.",
+        );
+        if row_button(ui, "Set up GitHub reporting", Icon::External).clicked() {
+            actions.push(DashAction::ConfigureReporting);
+        }
+        if row_button(ui, "Preview stutter report", Icon::Gauge).clicked() {
+            actions.push(DashAction::PreviewStutterReport);
+        }
+        if row_button(ui, "Submit saved stutter report", Icon::External).clicked() {
+            actions.push(DashAction::SubmitStutterReport);
         }
         if row_button(ui, "Save logs", Icon::External).clicked() {
             actions.push(DashAction::ExportDiagnostics);

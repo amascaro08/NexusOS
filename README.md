@@ -12,6 +12,8 @@ ASUS ROG Ally on Bazzite.
 > by Microsoft, Xbox, ASUS, Valve or the Bazzite project. You need your own Microsoft
 > account and, for Cloud Gaming, a subscription that includes it.
 
+Stutter reporting is available as an opt-in enhancement: [setup, privacy and limits](docs/STUTTER_REPORTING.md).
+
 ## What it does
 
 * **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large

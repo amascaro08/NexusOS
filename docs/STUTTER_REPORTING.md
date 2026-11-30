@@ -1,0 +1,103 @@
+# Stutter reporting
+
+Available in v0.1.27. NexusOS keeps bounded local pipeline observations and can
+submit them as **public GitHub Issues** in `amascaro08/NexusOS`, using your GitHub
+account. Automatic submission is off by default. No scheduled review is configured;
+ask Codex to review the repository's reports when you want investigation and fixes.
+
+## Set up on the Ally
+
+1. Update NexusOS. Open Settings → About → Set up GitHub reporting. Desktop Mode is
+   convenient for the one-time browser and clipboard steps; the setup modal also has
+   controller navigation, paste and an on-screen token keyboard.
+2. Follow **Create a fine-grained GitHub token**. Select only the NexusOS repository,
+   grant **Issues: Read and write**, and choose an expiry. Your account must have
+   permission to select this repository. If GitHub does not offer it, use local
+   export/manual issue submission until an appropriate account can configure it.
+3. Paste the token into the password field and save. It is stored under
+   `nexusos-diagnostics` in the OS credential store, separately from Xbox sign-in.
+   Unlock the credential store in Desktop Mode if necessary. There is no plaintext
+   fallback. Never paste the token into chat, issues, source files or command lines.
+4. Enable **Automatically submit stutter reports** in About after reading the notice.
+   Alternatively leave it off and use **Submit saved stutter report** explicitly.
+   Saving a credential alone does not enable automatic uploads.
+
+A saved credential is not validated until an eligible report is submitted. The
+status in setup reports storage, permission and upload results. The initial
+implementation is tested with a mock HTTP server; live GitHub/keyring and handheld
+operation still need device validation.
+
+GitHub documents the required fine-grained permission under
+[Create an issue](https://docs.github.com/en/rest/issues/issues#create-an-issue).
+NexusOS follows GitHub's [rate-limit/backoff guidance](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api).
+
+## Capture and review
+
+- Play normally. Automatic detection observes decoder-input intervals and mailbox
+  delivery gaps. Settings → Streaming has a stutter threshold (50, 100 or 250 ms);
+  detection also requires at least two requested frame intervals. Requested FPS is
+  labelled as a preference, not a measured source/display rate.
+- Mark a visible problem with **Mark a stutter** in the guide, or map that action to
+  a paddle in controller settings. This records a local marker without forwarding a
+  game button. Initial time waiting for the first video frame is not classified as
+  a playback stutter.
+- End the streaming session to make a report eligible for upload. Streaming pauses
+  new uploads; an HTTP request already started while idle can take up to 15 seconds
+  to finish. No report is synchronously posted by the media/render worker.
+- **Preview stutter report** shows the current session's retained event context or
+  the last report from this app run. **Save logs** includes the structured report in
+  a manual local export, along with the existing sanitised logs. Raw logs are never
+  attached to automatic issues. A successful upload links to repository issues;
+  match the report ID in the issue body when checking for a duplicate.
+
+## Data and measurement limits
+
+The structured schema allows app version, OS/architecture, report ID,
+Remote Play/cloud flag, requested FPS/decode/pacing/vsync options, dimensions,
+relative session seconds, counters and numeric timing/sensor observations. It
+excludes gamertag/account/console identifiers, game titles, IP/MAC/BSSID/SSID,
+credentials, service error strings, screenshots, audio and raw application logs.
+
+A session holds at most 30 one-Hz samples and 16 events. A copy of the bounded
+context is retained through three seconds after the latest detected event, so a
+long healthy tail does not erase it; ending earlier retains the available context.
+Repeated/new events can replace the retained window. Continuous freezes can consume
+several event slots. This is a bounded diagnostic summary, not a full session trace.
+
+Fields separate decoder input, decoded availability before pacing and delivery to
+the mailbox after pacing. GPU execution, frame age and render-completion upper-bound
+estimates are included when available. Actual compositor/display feedback is
+unavailable. Battery power/charge/AC and Wi-Fi signal/change counters reuse existing
+platform snapshots (at most one refresh per five seconds); they can be stale or
+unavailable and do not establish a battery saving or network root cause.
+
+Evidence can indicate decoder rejection/overflow, pacer overflow or packet recovery.
+It is labelled a possible contribution; missing evidence stays Unknown. Recovery
+activity does not prove Wi-Fi congestion. Full RTP identity propagation, precise
+end-to-end timing and Ally battery measurements remain on the evolution roadmap.
+
+## Storage, retries and disabling
+
+Only the latest report is cached in `stutter-reports/latest.json` below the NexusOS
+application data directory, with attempt state and a separate `uploads.json` ledger.
+Files are bounded and created with owner-only permissions on Unix. A new completed
+session with events replaces the previous report, including an unsubmitted report.
+Export anything you want to keep before starting another session. Preview uses
+in-memory reports; **Submit saved stutter report** can use the persisted report after restart.
+
+Attempts are capped at one per hour and three per rolling 24 hours, including manual
+submission, with persisted server cooldowns. Restarting the app does not reset these
+caps. No credential means local capture only. Known authentication/permission
+rejections require correcting setup; throttling can retry after the cooldown.
+
+Before a POST, the attempt is saved. A crash, network timeout or ambiguous server
+failure leaves it marked attempted: NexusOS will not blindly retry and create a
+second public issue. Check GitHub, then use the local export to submit manually if
+needed. Invalid storage fails closed; export/back up local reports and remove the
+`stutter-reports` directory with the app closed to recover from corrupt files.
+
+Turn off automatic reporting to stop new automatic submissions. Use **Remove
+credential** in setup to delete the token and disable automatic uploads. You can
+also revoke it on GitHub. An already-started request can finish; disabling/removing
+credentials does not delete reports already published. Manage those issues on
+GitHub. Local capture remains bounded and available for manual export.

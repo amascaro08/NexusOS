@@ -326,7 +326,7 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             format!("{:.1}", d.assembled_aus_per_second),
         ),
         (
-            "Decoded output FPS",
+            "Delivered output FPS",
             format!("{:.1}", d.decoded_frames_per_second),
         ),
         (

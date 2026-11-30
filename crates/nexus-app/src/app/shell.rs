@@ -40,6 +40,14 @@ pub struct NexusShell {
     seen_guide: u64,
     seen_quick: u64,
     seen_diag: u64,
+    seen_stutter: u64,
+    pub stutter: crate::stutter::Monitor,
+    last_stutter_report: Option<crate::stutter::StutterReport>,
+    pub(super) reporter: Option<crate::reporting::Reporter>,
+    report_setup: bool,
+    report_token: String,
+    report_upper: bool,
+    report_preview: Option<String>,
     pub log_path: Option<PathBuf>,
     was_streaming: bool,
     /// The stream was connected at the last tick (to raise thread priority once connected).
@@ -94,6 +102,14 @@ impl NexusShell {
             seen_guide: 0,
             seen_quick: 0,
             seen_diag: 0,
+            seen_stutter: 0,
+            stutter: Default::default(),
+            last_stutter_report: None,
+            reporter: None,
+            report_setup: false,
+            report_token: String::new(),
+            report_upper: false,
+            report_preview: None,
             log_path: None,
             was_streaming: false,
             was_connected: false,
@@ -142,6 +158,10 @@ impl NexusShell {
             Arc::clone(&repaint),
             &services.app_version,
         ));
+        self.reporter = Some(crate::reporting::Reporter::spawn(
+            services.runtime.clone(),
+            Arc::clone(&repaint),
+        ));
         self.wifi = crate::wifi::spawn(Arc::clone(&repaint));
         self.platform = Some(PlatformMonitor::spawn(root.clone(), repaint));
         // Controller lighting is not offered: on current Bazzite InputPlumber owns the
@@ -169,6 +189,7 @@ impl App {
         self.pad_nav
             .set_system_config(crate::stream::system_button_config(&settings));
         self.apply_zoom(ctx, &settings);
+        self.stutter_tick(ctx, &settings);
 
         // Focus-move sound.
         let focus = ctx.memory(|m| m.focused());
@@ -723,6 +744,25 @@ impl App {
                 self.controllers.session.send(SessionCommand::SignOut);
             }
             DashAction::ExportDiagnostics => self.save_logs(now),
+            DashAction::ConfigureReporting => self.nexus.report_setup = true,
+            DashAction::PreviewStutterReport => {
+                self.nexus.report_preview = self
+                    .nexus
+                    .stutter
+                    .snapshot()
+                    .or_else(|| self.nexus.last_stutter_report.clone())
+                    .and_then(|r| r.markdown().ok());
+                if self.nexus.report_preview.is_none() {
+                    self.nexus
+                        .dashboard
+                        .show_toast("No stutter report captured yet", now);
+                }
+            }
+            DashAction::SubmitStutterReport => {
+                if let Some(r) = &self.nexus.reporter {
+                    r.send(crate::reporting::Command::Submit);
+                }
+            }
             DashAction::Wifi(command) => self.nexus.wifi.send(command),
             DashAction::ResumeStream => self.resume_stream(ctx),
             DashAction::CheckForUpdate => {
@@ -788,14 +828,19 @@ impl App {
     /// Reacts to guide / quick access / diagnostics requests from the stream's input
     /// thread (Command Center, Armoury Crate, M1/M2, View+Menu).
     pub(super) fn poll_stream_requests(&mut self, ctx: &egui::Context) {
-        let (guide, quick, diag, hud) = self.controllers.stream.with(|s| {
+        let (guide, quick, diag, hud, marker) = self.controllers.stream.with(|s| {
             (
                 s.guide_requests,
                 s.quick_requests,
                 s.diagnostics_requests,
                 s.hud_enabled,
+                s.stutter_mark_requests,
             )
         });
+        if marker != self.nexus.seen_stutter {
+            self.nexus.seen_stutter = marker;
+            self.nexus.stutter.mark(ctx.input(|i| i.time));
+        }
         if diag != self.nexus.seen_diag {
             self.nexus.seen_diag = diag;
             self.controllers
@@ -889,6 +934,7 @@ impl App {
                     });
                 });
             }
+            GuideAction::MarkStutter => self.nexus.stutter.mark(ctx.input(|i| i.time)),
             GuideAction::ToggleDiagnostics => self
                 .controllers
                 .stream
@@ -975,6 +1021,10 @@ impl App {
                 }
                 None
             }
+            NavAction::MarkStutter => {
+                self.nexus.stutter.mark(ctx.input(|i| i.time));
+                None
+            }
             NavAction::Diagnostics => {
                 if streaming {
                     let hud = self.controllers.stream.with(|s| s.hud_enabled);
@@ -1031,6 +1081,7 @@ impl App {
                 "guide" => Some(NavAction::Guide),
                 "quick" => Some(NavAction::QuickAccess),
                 "diagnostics" => Some(NavAction::Diagnostics),
+                "stutter" => Some(NavAction::MarkStutter),
                 _ => None,
             };
             let action = match key {
@@ -1116,6 +1167,15 @@ impl App {
                 ),
             );
         }
+        if let Some(stutter) = self
+            .nexus
+            .stutter
+            .snapshot()
+            .or_else(|| self.nexus.last_stutter_report.clone())
+            && let Ok(text) = stutter.markdown()
+        {
+            report.section("Stutter timeline", text);
+        }
         let settings = self.controllers.settings.read().clone();
         report.section("Settings", format!("{settings:#?}"));
         report.section(
@@ -1143,6 +1203,125 @@ impl App {
         );
         report
     }
+}
+
+impl App {
+    pub(super) fn finish_stutter_report(&mut self) {
+        if let Some(report) = self.nexus.stutter.finish() {
+            if let Some(reporter) = &self.nexus.reporter {
+                reporter.send(crate::reporting::Command::Capture(Box::new(report.clone())));
+            }
+            self.nexus.last_stutter_report = Some(report);
+        }
+    }
+
+    fn stutter_tick(&mut self, ctx: &egui::Context, settings: &AppSettings) {
+        use std::sync::atomic::Ordering;
+        let now = ctx.input(|i| i.time);
+        let (active, home) = self.controllers.stream.with(|s| (s.active, s.is_home));
+        if let Some(reporter) = &self.nexus.reporter {
+            reporter
+                .enabled
+                .store(settings.auto_submit_stutters, Ordering::Relaxed);
+            reporter.streaming.store(active, Ordering::Relaxed);
+        }
+        if active && self.nexus.stutter.report().is_none() {
+            self.nexus.stutter.begin(
+                now,
+                &self.controllers.app_version,
+                home,
+                settings.stutter_threshold_ms,
+                settings.preferred_frame_rate,
+            );
+        }
+        if active && self.nexus.stutter.due(now) {
+            let platform = self.nexus.platform.as_ref().map(|p| p.snapshot());
+            self.nexus.stutter.preferences(settings);
+            self.nexus.stutter.observe_with_platform(
+                now,
+                &self.controllers.stream.read(),
+                platform.as_ref(),
+            );
+        } else if !active {
+            self.finish_stutter_report();
+        }
+        self.reporting_windows(ctx);
+    }
+
+    fn reporting_windows(&mut self, ctx: &egui::Context) {
+        if let Some(preview) = &self.nexus.report_preview {
+            let mut close = false;
+            let modal = egui::Modal::new(egui::Id::unique("stutter-report-preview")).show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 80.0).clamp(240.0, 720.0));
+                ui.heading("Stutter report preview");
+                ui.label("Only structured measurements in this preview are eligible for automatic public upload.");
+                egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| { ui.monospace(preview); });
+                close = reporting_button(ui, "Close preview").clicked();
+            });
+            if close || modal.should_close() {
+                self.nexus.report_preview = None;
+            }
+        }
+        if !self.nexus.report_setup {
+            return;
+        }
+        let status = self
+            .nexus
+            .reporter
+            .as_ref()
+            .map_or("Reporting unavailable in this build".into(), |r| r.status());
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("github-report-setup")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 80.0).clamp(240.0, 720.0));
+            let height = (ctx.content_rect().height() - 120.0).max(240.0);
+            ui.set_height(height);
+            ui.heading("GitHub stutter reporting");
+            egui::ScrollArea::vertical().max_height(height - 40.0).show(ui, |ui| {
+            ui.label("Reports are PUBLIC issues in amascaro08/NexusOS, submitted using your GitHub account. They contain structured timing/counter and battery/network-quality measurements, app version and OS. Automatic uploads are off until you enable them in Settings.");
+            ui.label(status);
+            if reporting_button(ui, "Create a fine-grained GitHub token").clicked() {
+                let _ = open::that_in_background("https://github.com/settings/personal-access-tokens/new");
+            }
+            ui.small("Select only the NexusOS repository and grant Issues: Read and write. Use an expiry. The token is stored in the OS credential store, separate from Xbox sign-in.");
+            let edit = ui.add(egui::TextEdit::singleline(&mut self.nexus.report_token).password(true).char_limit(256).hint_text("Fine-grained token (github_pat_…)"));
+            crate::ui::focus_nav::register(ui, &edit);
+            ui.horizontal(|ui| {
+                if reporting_button(ui, "Paste token").clicked() { edit.request_focus(); ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste); }
+                if reporting_button(ui, "Backspace").clicked() { self.nexus.report_token.pop(); }
+                if reporting_button(ui, "Upper / lower case").clicked() { self.nexus.report_upper = !self.nexus.report_upper; }
+            });
+            let rows = if self.nexus.report_upper { ["1234567890", "QWERTYUIOP", "ASDFGHJKL_", "ZXCVBNM"] } else { ["1234567890", "qwertyuiop", "asdfghjkl_", "zxcvbnm"] };
+            for row in rows {
+                ui.horizontal(|ui| { for ch in row.chars() {
+                    ui.push_id(ch, |ui| { if reporting_button(ui, &ch.to_string()).clicked() && self.nexus.report_token.len() < 256 { self.nexus.report_token.push(ch); } });
+                } });
+            }
+            ui.horizontal(|ui| {
+                if reporting_button(ui, "Save credential").clicked()
+                    && let Some(r) = &self.nexus.reporter {
+                    r.send(crate::reporting::Command::Configure(std::mem::take(&mut self.nexus.report_token)));
+                }
+                if reporting_button(ui, "Remove credential").clicked() {
+                    let mut settings = self.controllers.settings.read().clone();
+                    settings.auto_submit_stutters = false;
+                    self.apply_settings(settings);
+                    if let Some(r) = &self.nexus.reporter { r.send(crate::reporting::Command::Forget); }
+                }
+                close = reporting_button(ui, "Close reporting setup").clicked();
+            });
+            });
+        });
+        if close || modal.should_close() {
+            self.nexus.report_setup = false;
+            self.nexus.report_token.clear();
+        }
+    }
+}
+
+fn reporting_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let response = ui.button(label);
+    crate::ui::focus_nav::register(ui, &response);
+    response
 }
 
 /// Adds the system check and logs to `report` and writes it (blocking).
@@ -1260,5 +1439,40 @@ mod zoom_tests {
         assert_eq!(ui_zoom(3840.0, 2160.0, 2.0), 1.25);
         // gamescope Xwayland: winit guesses a scale factor of 3 → 1.5 effective.
         assert_eq!(ui_zoom(1920.0, 1080.0, 3.0), 0.5);
+    }
+
+    #[test]
+    fn reporting_modal_is_controller_reachable_and_clears_token_on_close() {
+        use egui_kittest::kittest::Queryable;
+        let settings = crate::state::AppSettings::default();
+        let fixture = crate::app::Detached::new(settings.clone());
+        let mut app = super::App::detached(
+            fixture.controllers,
+            crate::settings::SettingsStore::in_memory(settings),
+        );
+        app.nexus.report_setup = true;
+        app.nexus.report_token = "github_pat_privateDraft".into();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_context_setup(crate::theme::apply)
+            .build_ui(|ui| {
+                app.reporting_windows(ui.ctx());
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(3);
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        h.get_by_label("Paste token");
+        h.get_by_label("Save credential");
+        if let Ok(dir) = std::env::var("NEXUSOS_SHOT_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            h.render()
+                .unwrap()
+                .save(std::path::Path::new(&dir).join("github-reporting.png"))
+                .unwrap();
+        }
+        h.get_by_label("Close reporting setup").click();
+        h.run_steps(2);
+        drop(h);
+        assert!(!app.nexus.report_setup && app.nexus.report_token.is_empty());
     }
 }
