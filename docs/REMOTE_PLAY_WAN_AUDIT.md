@@ -161,7 +161,8 @@ The same-Ally Xbox website comparison remains untested; no new log export was
 received at this point. The root cause of the hotspot failure remains unconfirmed.
 
 v0.1.34 adds bounded xHome token recovery on HTTP 401, serializes refresh-token
-rotation, preserves existing session hosts, and classifies persistent rejection as
+rotation (including Passport transfer-token acquisition), preserves existing session
+hosts and the /connect transfer token, and classifies persistent rejection as
 authentication failure rather than retryable signalling. This is not evidence of
 a hotspot traversal fix. Its separate Wi-Fi change tracks the requested activation
 as documented by [NetworkManager](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Connection.Active.html), confirms adapter ownership and SSID, and preserves profiles after unsuccessful
@@ -195,3 +196,35 @@ No raw owner logs, addresses, or credentials are copied into the repository.
 Do not infer a carrier/NAT, ASUS binding, or firewall root cause from this export.
 The same-Ally website comparison and a current-build diagnostic remain useful
 follow-up evidence; playback in NexusOS remains native.
+
+### Supplied current v0.1.33 diagnostic evidence
+
+The later `nexusos-diagnostics-20261201-074622.txt` identifies v0.1.33 in Desktop
+Mode on the AppImage install. Unlike the earlier export, it captures the reported
+HTTP 401 errors and the compatibility retry:
+
+- Multiple /play attempts fail with HTTP 401 before provisioning. A later startup
+  renews stream tokens, after which /play, SDP and ICE exchange succeed. That supports
+  keeping authentication recovery separate from the unresolved traversal failure.
+- The later streaming attempt tries LegacyPreferredFamily, then BrowserCompatible.
+  Both gather two local IPv4 candidates and receive seven remote candidates, expand
+  them to eleven, and remain in ICE Checking until the peer deadline. The compatibility
+  retry ran and did not establish a path in this captured hotspot test. No successful
+  native hotspot playback is claimed. Failure remains before ICE Connected/video.
+- NetworkManager explicitly rejects the selected saved Wi-Fi profile because its
+  interface name does not match the current adapter. The old selector chose the first
+  same-SSID profile regardless of compatibility. v0.1.34 instead intersects same-SSID
+  profiles with Device.AvailableConnections, retains profiles belonging to other
+  adapters, and provides repair guidance if none is compatible.
+- Console discovery repeats HTTP 401 requests at sub-second intervals while launch
+  authentication is still renewing. The shell discarded its retry deadline whenever
+  a controller temporarily cleared its error during an in-flight request. v0.1.34
+  retains that deadline until loading finishes, restoring the existing 5–60 second
+  backoff and avoiding unnecessary requests/UI wakeups. No measured battery gain is
+  claimed. xHome requests also use the one-shot credential recovery path.
+
+This evidence supersedes the earlier “current-build export pending” status. There
+is no need to ask for another identical hotspot retry to establish that v0.1.33's
+compatibility fallback failed. A same-Ally Xbox website test on the same hotspot
+would distinguish native-client differences from the additional hotspot path;
+that comparison is still untested. It is diagnostic only, not a browser handoff.

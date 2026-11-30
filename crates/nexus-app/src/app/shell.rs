@@ -457,7 +457,13 @@ impl App {
         let back_online = online && !self.nexus.was_online;
         self.nexus.was_online = online;
         if !(library_failed || consoles_failed) {
-            self.nexus.load_retry = None;
+            // Controllers clear the error while loading. Keep the deadline during
+            // that in-flight request, otherwise every failed response resets backoff.
+            let loading = self.controllers.library.with(|l| l.is_loading)
+                || self.nexus.consoles.with(|c| c.loading);
+            if !loading {
+                self.nexus.load_retry = None;
+            }
             return;
         }
         // Not while streaming: the stream needs the bandwidth more.
@@ -1512,6 +1518,33 @@ pub(super) fn ui_zoom(w: f32, h: f32, native: f32) -> f32 {
 #[cfg(test)]
 mod zoom_tests {
     use super::*;
+
+    #[test]
+    fn failed_console_load_keeps_backoff_across_in_flight_refresh() {
+        use std::time::Duration;
+        let (_fixture, mut app, snapshot, commands) = connection_fixture();
+        let ctx = egui::Context::default();
+        snapshot.write().error = "Couldn't load consoles".into();
+        app.retry_failed_loads(&ctx);
+        assert_eq!(commands.try_recv().unwrap(), ConsoleCommand::Refresh);
+        let scheduled = app.nexus.load_retry.unwrap();
+        assert_eq!(scheduled.1, Duration::from_secs(5));
+        snapshot.write().loading = true;
+        snapshot.write().error.clear();
+        app.retry_failed_loads(&ctx);
+        assert_eq!(app.nexus.load_retry, Some(scheduled));
+        snapshot.write().loading = false;
+        snapshot.write().error = "Couldn't load consoles".into();
+        app.retry_failed_loads(&ctx);
+        assert!(commands.try_recv().is_err());
+        app.nexus.load_retry = Some((Instant::now() - Duration::from_secs(1), scheduled.1));
+        app.retry_failed_loads(&ctx);
+        assert_eq!(commands.try_recv().unwrap(), ConsoleCommand::Refresh);
+        assert_eq!(app.nexus.load_retry.unwrap().1, Duration::from_secs(10));
+        snapshot.write().error.clear();
+        app.retry_failed_loads(&ctx);
+        assert_eq!(app.nexus.load_retry, None);
+    }
 
     #[test]
     fn zoom_follows_the_window() {

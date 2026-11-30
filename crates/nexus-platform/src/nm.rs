@@ -39,6 +39,22 @@ fn activation_result(
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn compatible_saved_connection(
+    known: &[(String, String)],
+    available: &[String],
+    ssid: &str,
+) -> Result<Option<String>, String> {
+    let matching: Vec<_> = known.iter().filter(|(s, _)| s == ssid).collect();
+    if let Some((_, path)) = matching.iter().find(|(_, path)| available.contains(path)) {
+        return Ok(Some(path.clone()));
+    }
+    if !matching.is_empty() {
+        return Err("The saved profile for this network doesn't match this Wi-Fi adapter. Forget this network and reconnect, or repair its profile in Desktop Mode.".into());
+    }
+    Ok(None)
+}
+
 impl Security {
     pub fn needs_password(self) -> bool {
         matches!(self, Security::Psk | Security::Sae)
@@ -482,10 +498,17 @@ mod imp {
             }
             let root = self.root()?;
             let known = self.known()?;
-            let saved = known
-                .iter()
-                .find(|(s, _)| s == ssid)
-                .map(|(_, p)| p.clone());
+            let available: Vec<OwnedObjectPath> = proxy(&self.conn, &dev, DEVICE)?
+                .get_property("AvailableConnections")
+                .map_err(e)?;
+            let available: Vec<String> = available.iter().map(ToString::to_string).collect();
+            let saved = match compatible_saved_connection(&known, &available, ssid) {
+                Ok(saved) => saved,
+                // A newly supplied password can create a profile for this adapter
+                // without changing profiles tied to another adapter.
+                Err(_) if password.is_some() => None,
+                Err(error) => return Err(error),
+            };
             let active: OwnedObjectPath = match (&saved, password) {
                 (Some(path), None) => {
                     let conn = OwnedObjectPath::try_from(path.as_str()).map_err(e)?;
@@ -495,9 +518,15 @@ mod imp {
                         .map_err(e)?
                 }
                 _ => {
-                    // A new password for a saved network replaces the saved one.
-                    if saved.is_some() {
-                        self.forget(ssid)?;
+                    if security.needs_password() && password.unwrap_or_default().len() < 8 {
+                        return Err("Wi-Fi passwords are at least 8 characters".into());
+                    }
+                    // Replace only the selected compatible profile, never every
+                    // same-SSID profile (some may belong to another adapter).
+                    if let Some(path) = &saved {
+                        proxy(&self.conn, path, CONNECTION)?
+                            .call_method("Delete", &())
+                            .map_err(e)?;
                     }
                     let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
                     let mut conn_s: HashMap<&str, Value<'_>> = HashMap::new();
@@ -606,6 +635,30 @@ impl Nm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_ssid_selects_profile_available_on_the_current_adapter() {
+        let profiles = vec![
+            ("Home".into(), "/wrong-interface".into()),
+            ("Home".into(), "/current-interface".into()),
+            ("Hotspot".into(), "/hotspot".into()),
+        ];
+        let available = vec!["/current-interface".into(), "/hotspot".into()];
+        assert_eq!(
+            compatible_saved_connection(&profiles, &available, "Home").unwrap(),
+            Some("/current-interface".into())
+        );
+        assert_eq!(
+            compatible_saved_connection(&profiles, &[], "New").unwrap(),
+            None
+        );
+        assert!(
+            compatible_saved_connection(&profiles, &[], "Home")
+                .unwrap_err()
+                .contains("doesn't match")
+        );
+        assert!(compatible_saved_connection(&profiles, &["/hotspot".into()], "Home").is_err());
+    }
 
     #[test]
     fn handover_tracks_requested_activation_and_confirms_association() {

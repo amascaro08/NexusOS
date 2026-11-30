@@ -339,6 +339,9 @@ impl MicrosoftAuthService {
 
     /// Exchange the stored refresh token for the Passport console-transfer token.
     pub async fn fetch_lpt_for_cloud_connect(&self) -> Result<String> {
+        // This exchange also rotates the refresh token. Keep it out of a concurrent
+        // launch renewal or xHome 401 recovery using that same stored credential.
+        let _renewal = self.renewal.lock().await;
         let refresh_token = self.store.load_refresh_token()?;
         if refresh_token.is_empty() {
             return Err(Error::Auth("No stream token available.".to_owned()));

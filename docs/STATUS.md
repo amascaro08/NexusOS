@@ -8,8 +8,11 @@ Mock HTTP/state regressions cover these paths; physical Ally retesting is pendin
 On December 1 the owner reported normal connection after reconnecting in Desktop
 Mode, while the hotspot still times out before peer confirmation. A subsequently supplied export is from v0.1.32: both failed attempts receive
 SDP/ICE responses but remain in ICE Checking until Failed; an earlier successful
-stream reaches ICE Connected. No v0.1.33+ diagnostic export or successful hotspot
-playback has been verified; the compatibility retry and hotspot issue remain open.
+stream reaches ICE Connected. A newer v0.1.33 export subsequently confirmed that both LegacyPreferredFamily and
+BrowserCompatible attempts stall in ICE Checking. It also captured the 401 errors,
+an adapter-incompatible saved Wi-Fi profile, and rapid console-list retries.
+v0.1.34 filters saved profiles by the adapter’s AvailableConnections and preserves
+retry backoff across in-flight loads. Successful hotspot playback remains unverified.
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation

@@ -974,14 +974,6 @@ impl Shared {
                 }
                 Ok(SessionState::ReadyToConnect) => {
                     self.set_lifecycle_now(StreamLifecycleState::ReadyToConnect);
-                    // A preceding xHome 401 recovery may have replaced the MSA token
-                    // after this attempt captured it. /connect must use that renewal.
-                    let msa_user_token = self
-                        .auth
-                        .as_ref()
-                        .and_then(|auth| auth.token_store().load_msa_token().ok())
-                        .filter(|token| !token.is_empty())
-                        .unwrap_or(msa_user_token);
                     if msa_user_token.is_empty() {
                         self.fail_now(
                             StreamErrorCode::Authentication,
@@ -3210,7 +3202,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn connect_step_uses_the_latest_msa_token_after_home_renewal() {
+    async fn connect_step_preserves_transfer_token_when_msa_login_renews() {
         use nexus_xbox::token_store::{MemoryTokenStore, TokenStore};
         let http = Arc::new(FakeHttp::new());
         http.enqueue_json("/play", PLAY_RESPONSE, 200);
@@ -3227,15 +3219,15 @@ mod tests {
         orchestrator.set_home_api(Some(api_with(&http)));
         orchestrator.shared.state.lock().max_attempts = 1;
         let mut events = orchestrator.subscribe();
-        orchestrator.connect_stream(StreamKind::Home, "CONSOLE", "stale-msa");
+        orchestrator.connect_stream(StreamKind::Home, "CONSOLE", "captured-transfer-token");
         wait_for_lifecycle(&mut events, StreamLifecycleState::Failed).await;
         let connect = http
             .requests()
             .into_iter()
             .find(|r| r.url.ends_with("/connect"))
             .unwrap();
-        assert!(connect.body_text().contains("renewed-msa"));
-        assert!(!connect.body_text().contains("stale-msa"));
+        assert!(connect.body_text().contains("captured-transfer-token"));
+        assert!(!connect.body_text().contains("renewed-msa"));
     }
 
     #[tokio::test(start_paused = true)]
