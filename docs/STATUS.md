@@ -41,6 +41,8 @@ transport coverage validate the implementation; live Ally/hotspot acceptance is 
 v0.1.33 stops real failed sessions' keepalive, statistics/input timers, peer and
 host media without replacing their errors with Disconnected. Tests cover idle
 traffic after failure, late callbacks/progress, stale cleanup and fresh sessions.
+The owner subsequently retested v0.1.32 on the hotspot and reached a peer timeout
+(session started, no confirmed network path); the WAN issue remains unresolved.
 The sign-in cancellation fixture now avoids its virtual-clock/OS-thread race;
 authentication behavior is unchanged. No hardware battery-life gain is claimed.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already

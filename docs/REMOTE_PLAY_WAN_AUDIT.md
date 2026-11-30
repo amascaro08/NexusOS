@@ -83,6 +83,17 @@ HTTP configuration, privacy-safe errors, real streamed-response size limits,
 configuration before offer creation, preserved original remote candidates, cloud
 isolation/reset, cancellation during configuration, and peer timeout state.
 
+## Owner retest after v0.1.32
+
+The owner retried the Ally through the phone hotspot and received the peer-timeout
+message: the console session started but no network path was confirmed. The issue
+therefore remains unresolved after the first traversal increment; this is a
+peer-establishment failure, not evidence of a decoder or frame-pacing problem.
+A local log export is requested to inspect actual hint counts and candidate types/
+families. A same-Ally website comparison is also requested to distinguish client
+behavior from tethering differences. No router/carrier cause or relay requirement
+is inferred from the phone's direct-cellular success.
+
 ## Failure resource cleanup in v0.1.33
 
 After terminal failure, the existing error view remains available while the peer,
