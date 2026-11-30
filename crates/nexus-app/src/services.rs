@@ -122,7 +122,8 @@ impl Services {
     ) -> Self {
         let auth = Arc::new(MicrosoftAuthService::new(Arc::clone(&http), store));
         let api = Arc::new(XCloudApiClient::new(Arc::clone(&http)));
-        let home_api = Arc::new(XCloudApiClient::new(Arc::clone(&http)));
+        let home_api =
+            Arc::new(XCloudApiClient::new(Arc::clone(&http)).with_home_auth(Arc::clone(&auth)));
         let xbl = Arc::new(nexus_xbox::xbl::XboxLiveClient::new(Arc::clone(&http)));
         let catalog = Arc::new(GamePassCatalogClient::new(http));
         let streaming_available = transport.is_available();

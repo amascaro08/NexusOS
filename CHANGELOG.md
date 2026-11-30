@@ -2,6 +2,36 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.34] - 2026-12-01
+
+### Fixed
+- Remote Play requests can renew a rejected xHome login and replay the rejected
+  request once. Concurrent renewals share a refresh-token lock and reuse a newer
+  saved bundle. A second rejection stops with sign-in guidance instead of spending
+  the media/network retry budget on the same credentials. Renewal failures retain
+  the saved login; cloud offering selection and non-401 responses are unchanged.
+- Existing session requests retain their regional host during token recovery;
+  the /connect step retains its Passport transfer token. Transfer-token acquisition
+  shares the renewal lock, avoiding concurrent refresh-token rotation.
+- Wi-Fi switching selects saved profiles from the current adapter’s available
+  connections, avoiding an incompatible same-SSID profile bound to another interface.
+  A new password replaces only a compatible profile and preserves other adapters’
+  profiles. Invalid short passwords are rejected before changing saved profiles.
+- Wi-Fi switching tracks the requested NetworkManager ActiveConnection, rather than
+  interpreting the departing connection's adapter transitions as failure. Success
+  requires that activation to own the adapter and match the selected SSID. A failed
+  or timed-out switch no longer deletes a newly saved network profile.
+
+- Library/console retry backoff survives the loading state of an in-flight request,
+  avoiding the rapid repeated console-list requests captured in the owner’s logs.
+
+The owner reports normal connection after a Desktop Mode reconnect, but the Optus
+hotspot still reaches “console session started, but no network path was confirmed”.
+The new v0.1.33 export confirms both the baseline and compatibility retry stay in
+ICE Checking until timeout. This release addresses authentication recovery and
+Wi-Fi profile selection/handover; a successful
+hotspot stream and physical Wi-Fi switching validation remain unconfirmed.
+
 ## [0.1.33] - 2026-11-30
 
 ### Added
