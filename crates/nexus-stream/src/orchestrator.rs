@@ -1047,17 +1047,16 @@ impl Shared {
             if self.cancelled() {
                 return;
             }
-            let reported = *peer_state.borrow_and_update();
-            if self.transport.connection_state() == PeerConnectionState::Connected
-                || reported == PeerConnectionState::Connected
-            {
+            // Notifications wake this wait, but may still describe the previous peer.
+            // Only the currently active transport can confirm this attempt's path.
+            let _ = peer_state.borrow_and_update();
+            let current = self.transport.connection_state();
+            if current == PeerConnectionState::Connected {
                 break true;
             }
             // NexusOS: a failed peer connection does not recover; fail now (the attempt is
             // retried with a fresh session) instead of waiting out the 30 s.
-            if reported == PeerConnectionState::Failed
-                || self.transport.connection_state() == PeerConnectionState::Failed
-            {
+            if current == PeerConnectionState::Failed {
                 timing("peer connection failed");
                 self.fail_now(
                     StreamErrorCode::WebRtc,
@@ -2650,6 +2649,10 @@ mod tests {
         let fake = Arc::new(FakeTransport::new());
         let o = SignalingOrchestrator::new(Some(api_with(&http)), None, fake as Arc<dyn Transport>)
             .unwrap();
+        // A delayed notification from a previous session must not confirm this peer.
+        o.shared
+            .peer_state
+            .send_replace(PeerConnectionState::Connected);
         let mut events = o.subscribe();
         o.connect_stream(StreamKind::Cloud, "target", "");
         let seen = wait_for_lifecycle(&mut events, StreamLifecycleState::Failed).await;

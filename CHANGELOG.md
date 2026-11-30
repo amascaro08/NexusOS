@@ -18,7 +18,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - A peer-connection timeout now reports that no network path was confirmed, instead
   of proceeding into Connected and then waiting through a blank first-video timeout.
   The existing 30-second peer wait per attempt and startup retry budget are unchanged. ICE failure guidance now covers
-  both local and internet connections without presuming a mesh problem.
+  both local and internet connections without presuming a mesh problem. Delayed
+  state notifications from an older peer no longer confirm a new connection.
 
 No browser handoff, embedded web client, invented TURN relay, bitrate/codec or pacing
 change is included. Traversal work runs at session startup with no new idle polling.
