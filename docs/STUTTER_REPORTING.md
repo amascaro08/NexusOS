@@ -87,7 +87,8 @@ in-memory reports; **Submit saved stutter report** can use the persisted report 
 
 Attempts are capped at one per hour and three per rolling 24 hours, including manual
 submission, with persisted server cooldowns. Restarting the app does not reset these
-caps. No credential means local capture only. Known authentication/permission
+caps. From v0.1.28, the worker sleeps until commands or the actual retry deadline;
+there is no periodic timer when no eligible report exists. No credential means local capture only. Known authentication/permission
 rejections require correcting setup; throttling can retry after the cooldown.
 
 Before a POST, the attempt is saved. A crash, network timeout or ambiguous server

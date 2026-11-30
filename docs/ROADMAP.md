@@ -150,6 +150,11 @@ do not limit this work to a lower-resolution preset.
   This removes unnecessary wakeups; battery-life savings still need measurement.
 - [x] Stop the disconnected streaming-input worker's no-op 125 Hz timer. Commands
   wake it immediately; connected gameplay retains its fixed 125 Hz schedule.
+- [x] Park the paused dashboard controller worker on resume/shutdown signals instead
+  of its 100 ms timer; preserve active UI and 125 Hz gameplay sampling. Reporting
+  waits for commands when idle and real persisted retry deadlines when eligible.
+  v0.1.28 adds deterministic pause/resume and deadline regressions; device power
+  measurements remain outstanding.
 - [ ] Extend the existing Battery Saver profile with supported streaming-only power
   preferences and learned safe limits. Use service-supported profiles/TDP with
   restoration and rollback; reject reductions that cause sustained frame misses,

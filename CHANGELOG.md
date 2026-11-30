@@ -2,6 +2,21 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.28] - 2026-11-30
+
+### Improved
+- Paused dashboard controller sampling now waits for resume/shutdown commands instead
+  of waking ten times per second while streaming owns input. Active UI sampling and
+  the separate 125 Hz gameplay input worker keep their existing cadence.
+- The reporting worker no longer wakes every 30 seconds without eligible work. State
+  changes wake it immediately; pending retries wait for the persisted hourly/daily
+  or GitHub cooldown deadline. Upload caps and gameplay deferral remain enforced.
+- Invalid saved report metadata blocks submission before credential access, avoiding
+  repeated validation/keyring work until setup is corrected.
+
+These remove known idle wakeups. Total device power and battery-life differences
+still need measurement on the Ally.
+
 ## [0.1.27] - 2026-11-30
 
 ### Fixed

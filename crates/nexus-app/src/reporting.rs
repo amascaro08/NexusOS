@@ -18,6 +18,7 @@ const DAY: u64 = 86400;
 const KEY: &str = "github_issue_token";
 
 pub enum Command {
+    Wake,
     Configure(String),
     Forget,
     Capture(Box<StutterReport>),
@@ -48,13 +49,28 @@ impl Ledger {
                 .last()
                 .is_none_or(|at| now.saturating_sub(*at) >= HOUR)
     }
+    fn retry_wait(&mut self, now: u64) -> Duration {
+        self.attempts.retain(|at| now.saturating_sub(*at) < DAY);
+        let mut deadline = self.not_before;
+        if let Some(last) = self.attempts.last() {
+            deadline = deadline.max(last.saturating_add(HOUR));
+        }
+        if self.attempts.len() >= 3 {
+            // Counts can exceed three in a corrupt-but-valid ledger. Wait until
+            // enough entries expire; never reduce the cap to a periodic retry.
+            let mut attempts = self.attempts.clone();
+            attempts.sort_unstable();
+            deadline = deadline.max(attempts[attempts.len() - 3].saturating_add(DAY));
+        }
+        Duration::from_secs(deadline.saturating_sub(now).clamp(1, DAY))
+    }
 }
 
 pub struct Reporter {
     tx: Sender<Command>,
     status: Arc<RwLock<String>>,
-    pub enabled: Arc<AtomicBool>,
-    pub streaming: Arc<AtomicBool>,
+    enabled: Arc<AtomicBool>,
+    streaming: Arc<AtomicBool>,
 }
 impl Reporter {
     pub fn spawn(runtime: tokio::runtime::Handle, repaint: Repaint) -> Self {
@@ -92,6 +108,17 @@ impl Reporter {
     pub fn send(&self, command: Command) {
         if self.tx.try_send(command).is_err() {
             *self.status.write() = "Reporting worker is busy; request was not queued.".into();
+        }
+    }
+    /// State changes interrupt the worker's command/deadline wait. If the bounded
+    /// queue is full, an already queued command will wake it and read these flags.
+    pub fn set_activity(&self, enabled: bool, streaming: bool) {
+        let changed_enabled = self.enabled.swap(enabled, Ordering::Relaxed) != enabled;
+        let changed_streaming = self.streaming.swap(streaming, Ordering::Relaxed) != streaming;
+        if changed_enabled || changed_streaming {
+            // A wake is advisory; dropping it when commands are queued is safe and
+            // must not overwrite the useful upload status with a "busy" message.
+            let _ = self.tx.try_send(Command::Wake);
         }
     }
     pub fn pause_and_flush(&self) {
@@ -213,7 +240,19 @@ fn run(
         };
     let mut manual = false;
     loop {
-        match rx.recv_timeout(Duration::from_secs(30)) {
+        let may_retry = enabled.load(Ordering::Relaxed)
+            && !streaming.load(Ordering::Relaxed)
+            && pending.as_ref().is_some_and(|p| !p.attempted && !p.blocked);
+        let command = if may_retry {
+            rx.recv_timeout(ledger.retry_wait(now()))
+        } else {
+            // No work: sleep until a command/state change. In particular, opt-out,
+            // gameplay and already-attempted reports need no periodic timer.
+            rx.recv()
+                .map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected)
+        };
+        match command {
+            Ok(Command::Wake) => {}
             Ok(Command::Configure(token)) => {
                 if !valid_token(&token) {
                     status("Enter a fine-grained GitHub token for this repository with Issues read/write permission.".into());
@@ -280,6 +319,15 @@ fn run(
             );
             continue;
         }
+        let body = match p.report.markdown() {
+            Ok(b) => b,
+            Err(e) => {
+                p.blocked = true;
+                let _ = write(&pending_path, p);
+                status(e);
+                continue;
+            }
+        };
         let token = match credentials.load() {
             Ok(t) if valid_token(&t) => t,
             _ => {
@@ -288,13 +336,6 @@ fn run(
                 status(
                     "Stutter report is local only. Configure GitHub reporting to upload it.".into(),
                 );
-                continue;
-            }
-        };
-        let body = match p.report.markdown() {
-            Ok(b) => b,
-            Err(e) => {
-                status(e);
                 continue;
             }
         };
@@ -401,6 +442,82 @@ mod tests {
         assert!(restored.allowed(110000));
     }
     #[test]
+    fn retry_wait_tracks_real_caps_server_backoff_and_clock_rollback() {
+        let mut ledger = Ledger {
+            attempts: vec![10_000],
+            not_before: 0,
+        };
+        assert_eq!(ledger.retry_wait(10_100), Duration::from_secs(3500));
+        assert_eq!(ledger.retry_wait(9999), Duration::from_secs(3601));
+        ledger.attempts = vec![100, 4000, 8000];
+        assert_eq!(
+            ledger.retry_wait(12_000),
+            Duration::from_secs(100 + DAY - 12_000)
+        );
+        ledger.not_before = 120_000;
+        assert_eq!(ledger.retry_wait(50_000), Duration::from_secs(70_000));
+        ledger.not_before = 0;
+        assert_eq!(ledger.retry_wait(100_000), Duration::from_secs(1));
+        assert!(ledger.allowed(100_000));
+    }
+
+    #[test]
+    fn activity_changes_wake_an_idle_reporter_without_a_periodic_timer() {
+        struct MissingCredentials;
+        impl Credentials for MissingCredentials {
+            fn load(&self) -> Result<String, String> {
+                Err("missing".into())
+            }
+            fn save(&self, _: &str) -> Result<(), String> {
+                panic!("not requested")
+            }
+            fn remove(&self) -> Result<(), String> {
+                panic!("not requested")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let handle = runtime.handle().clone();
+        let path = dir.path().to_owned();
+        let (tx, rx) = crossbeam_channel::bounded(4);
+        let enabled = Arc::new(AtomicBool::new(false));
+        let streaming = Arc::new(AtomicBool::new(true));
+        let reporter = Reporter {
+            tx,
+            status: Arc::default(),
+            enabled: enabled.clone(),
+            streaming: streaming.clone(),
+        };
+        let (status_tx, status_rx) = crossbeam_channel::unbounded();
+        let worker = std::thread::spawn(move || {
+            run(
+                rx,
+                &path,
+                &handle,
+                &enabled,
+                &streaming,
+                &|status| {
+                    let _ = status_tx.send(status);
+                },
+                &MissingCredentials,
+            )
+        });
+        let mut monitor = crate::stutter::Monitor::default();
+        monitor.begin(0.0, "0.1.28", true, 50, 60);
+        monitor.mark(1.0);
+        reporter.send(Command::Capture(Box::new(monitor.finish().unwrap())));
+        let first = status_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(first.contains("saved locally"));
+        reporter.set_activity(true, true);
+        assert!(status_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        reporter.set_activity(true, false);
+        let status = status_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(status.contains("Configure GitHub"), "{status}");
+        drop(reporter);
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn only_accepts_bounded_fine_grained_credentials() {
         assert!(!valid_token("ghp_do_not_use_broad_credentials"));
         assert!(!valid_token(&format!("github_pat_{}\n", "x".repeat(80))));
@@ -495,6 +612,48 @@ mod tests {
             assert!(pending.attempted);
             assert!(!dir.path().join("uploads.json").exists());
         }
+    }
+
+    #[test]
+    fn invalid_saved_metadata_blocks_before_keyring_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut monitor = crate::stutter::Monitor::default();
+        monitor.begin(0.0, "invalid-metadata", true, 50, 60);
+        monitor.mark(1.0);
+        write(
+            &dir.path().join("latest.json"),
+            &Pending {
+                report: monitor.finish().unwrap(),
+                attempted: false,
+                blocked: false,
+            },
+        )
+        .unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let handle = runtime.handle().clone();
+        let path = dir.path().to_owned();
+        let (tx, rx) = crossbeam_channel::bounded(4);
+        let worker = std::thread::spawn(move || {
+            run(
+                rx,
+                &path,
+                &handle,
+                &AtomicBool::new(true),
+                &AtomicBool::new(false),
+                &|_| {},
+                &NoCredentials,
+            )
+        });
+        tx.send(Command::Submit).unwrap();
+        let (flushed, reply) = crossbeam_channel::bounded(1);
+        tx.send(Command::Flush(flushed)).unwrap();
+        reply.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let pending: Pending = read(&dir.path().join("latest.json")).unwrap().unwrap();
+        assert!(pending.blocked);
+        assert!(!pending.attempted);
+        assert!(!dir.path().join("uploads.json").exists());
     }
 
     #[tokio::test]

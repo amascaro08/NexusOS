@@ -1216,14 +1216,10 @@ impl App {
     }
 
     fn stutter_tick(&mut self, ctx: &egui::Context, settings: &AppSettings) {
-        use std::sync::atomic::Ordering;
         let now = ctx.input(|i| i.time);
         let (active, home) = self.controllers.stream.with(|s| (s.active, s.is_home));
         if let Some(reporter) = &self.nexus.reporter {
-            reporter
-                .enabled
-                .store(settings.auto_submit_stutters, Ordering::Relaxed);
-            reporter.streaming.store(active, Ordering::Relaxed);
+            reporter.set_activity(settings.auto_submit_stutters, active);
         }
         if active && self.nexus.stutter.report().is_none() {
             self.nexus.stutter.begin(
