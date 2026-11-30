@@ -1,5 +1,51 @@
 # Troubleshooting
 
+## Remote Play works downstairs but fails upstairs on mesh Wi-Fi
+
+Internet access does not prove the Ally can reach the Xbox across mesh nodes. First
+identify the actual association; a network name or a strong visible signal alone
+does not identify which access point is carrying traffic.
+
+1. In the ASUS Router app's AiMesh client list, check the node used by the Ally and
+   Xbox while downstairs, then upstairs. The portable Ally should normally be free
+   to roam. A stationary Xbox can remain bound to the downstairs node if its signal
+   is good; that binding alone does not establish the cause of a cross-node failure.
+2. Keep both devices on the same trusted main network. Check the relevant network/
+   bands for **Set AP Isolated** and guest/SDN intranet restrictions. ASUS documents
+   that these settings can prevent wireless devices from communicating even when
+   internet access works. Record current settings before changing anything.
+3. In NexusOS, open Settings › Network › Wi-Fi and select the connected network.
+   Compare **Access point**, actual signal/band, **Local IPv4** and **Gateway** on
+   each floor. The access-point identifier is a radio BSSID, which may differ from a
+   mesh node's displayed chassis MAC. The connected row now uses the actual active
+   AP; earlier versions could incorrectly show a stronger sibling's signal/band.
+4. A **saved BSSID lock** warning refers to the Ally's NetworkManager profile, not
+   an ASUS router-side binding. Review that profile in Desktop Mode if unintended;
+   NexusOS does not silently remove restrictions. Router-side bindings must be
+   checked in the ASUS app separately.
+5. For a controlled comparison, stop gameplay and use **Reconnect Wi-Fi** upstairs.
+   It briefly interrupts networking and reactivates the saved connection using the
+   strongest visible AP known to NetworkManager, subject to saved settings and
+   driver/router policy. It does not promise the nearest node or force roaming.
+6. Try Remote Play and save logs after one successful downstairs attempt and one
+   failed upstairs attempt. Reports include identifier-free association/address-change
+   history sampled at most once per five seconds. Brief roams can be missed. History
+   is evidence to correlate with connection stages, not automatic proof of causation.
+
+An unchanged BSSID upstairs can indicate that roaming has not occurred; a changed
+IPv4 subnet/gateway suggests a network-boundary change that needs investigation.
+If the Ally is on the upstairs node, addresses remain on the intended LAN and
+NexusOS still cannot form an ICE path, investigate local client isolation, node
+backhaul/forwarding and the Xbox's connectivity. Do not assume packet loss is the
+cause or change STUN, address-family defaults, port forwarding or router security
+settings indiscriminately. No Ethernet connection is required for these checks.
+
+Sources checked 2026-11-30:
+[ASUS node binding](https://www.asus.com/us/support/faq/1046957/),
+[ASUS AP isolation](https://www.asus.com/us/support/faq/1044821/),
+[ASUS guest intranet access](https://www.asus.com/support/faq/1009857/),
+[NetworkManager BSSID locking](https://networkmanager.dev/docs/api/latest/settings-802-11-wireless.html).
+
 Start with **Settings › About & diagnostics › Export diagnostic report** (or
 `nexusos --diagnose` in a terminal). Reports are sanitised: no tokens, account ids, console
 ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`–`.3`).

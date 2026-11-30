@@ -184,3 +184,44 @@ changes in this increment.
   decoded frames while its output is blocked. The initial protocol and Python baseline
   remain 192 and five passing tests. Linux CI and release validation are required
   before publication; hardware battery/performance acceptance remains outstanding.
+
+## v0.1.26 mesh-network diagnostics increment
+
+Reported case: internet continued to work upstairs on an ASUS mesh while Remote Play
+would not connect; the Wi-Fi Xbox was bound downstairs. A later upstairs attempt
+worked after restarting NexusOS. This supports investigating transient connection/
+handoff state but does not identify a root cause or prove client isolation. Keep
+the known-working transport configuration; no automatic router/node changes.
+
+Source finding: the Wi-Fi list merged every same-name AP's strongest signal/band into
+one row and marked that row connected if *any* sibling was active. The displayed
+signal and band could therefore belong to a node the Ally was not using. Connected
+rows now retain the actual active AP's values independent of scan ordering.
+
+The new local association view uses NetworkManager's ActiveAccessPoint, AP HwAddress,
+Strength/Frequency, device IPv4 configuration and active connection GetSettings to
+identify a saved BSSID lock. It reads no password and changes no saved restrictions.
+NetworkManager locks and ASUS router-side bindings are distinct. Unknown properties
+are not evidence of a failed link or a measured zero signal.
+
+The platform monitor reuses one NetworkManager connection and its existing poll:
+association reads run at most once per five seconds, including while controls are
+being adjusted. There are no new background scans or high-frequency timers. A
+16-event history records observed AP/address changes and link interruptions/recovery.
+Raw identifiers remain in local UI state; exported history/summaries contain no SSID,
+BSSID, local IP or gateway. Failed diagnostic reads do not generate link-loss events.
+Sampling can miss brief roams, and observations do not establish causation.
+
+The connected-network options offer an explicit saved-connection reconnect. It can
+briefly interrupt networking, respects existing NetworkManager/driver/router policy
+and does not guarantee attachment to a particular mesh node. The existing connection
+path, STUN server, address family, stream settings and automatic recovery policy stay
+unchanged. Detailed ASUS checks and primary-source links are in
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md#remote-play-works-downstairs-but-fails-upstairs-on-mesh-wi-fi).
+
+Local regression targets: actual weaker active AP versus stronger sibling (both
+arrival orders), bounded roaming history and identifier-free exports, controller
+navigation/details/reconnect, and the existing platform/streaming/application suites.
+Local suites pass: application 243 / three ignored, platform 51 and streaming 55;
+formatting and diff checks also pass. Linux CI must validate the D-Bus implementation;
+hardware recurrence remains needed to diagnose the original intermittent issue.

@@ -38,14 +38,19 @@ Evidence and measurement boundaries: [STREAMING_AUDIT.md](STREAMING_AUDIT.md).
 - [x] Verify current published release and successful baseline GitHub workflow runs.
 - [x] Correct misleading submission/presentation labels in the first working change.
 - [x] Record existing functionality and documentation drift.
-- [ ] Complete a reproducible Linux build, clippy, test and headless-render baseline
-  for the changed branch using the pinned toolchain.
+- [x] Complete Linux CI (clippy, tests, packaging and headless rendering) and
+  validated AppImage/Flatpak release builds for v0.1.25 with the pinned toolchain.
 - [ ] Capture original ROG Ally baseline: 60/120 Hz, power/thermal state, network
   type, negotiated stream settings, input latency and long-session frame timing.
 - [ ] Refresh upstream research per implementation slice: record current commit,
   licence, relevant pattern and compatibility before incorporating any code.
 
 ### Phase one — streaming performance and reliability
+
+v0.1.26 increment: truthful mesh AP signal/band, current association/IP details,
+saved BSSID-lock warning, explicit Wi-Fi reconnect and bounded identifier-free
+association/address-change history. ASUS upstairs Remote Play behaviour remains a
+hardware/network validation item; no speculative transport defaults are changed.
 
 v0.1.25 increment: bounded 256-interval assembly/submission cadence statistics,
 independent assembly/decoded-output rates, paired queue-wait/decode-call timings,

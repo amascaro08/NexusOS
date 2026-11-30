@@ -2,6 +2,29 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.26] - 2026-11-30
+
+### Fixed
+- **Mesh Wi-Fi signal/band reporting:** the connected network now reflects its
+  actual associated access point, even if a stronger sibling broadcasts the same
+  name. Previously a stronger nearby node could appear to be the one in use.
+
+### Added
+- Connected Wi-Fi details show the current access point (BSSID), signal/frequency,
+  local IPv4 addresses and gateway, with a warning for a saved NetworkManager BSSID
+  lock that can prevent roaming. Router-side AiMesh bindings remain managed by ASUS.
+- **Reconnect Wi-Fi** uses the saved connection and strongest visible AP known to
+  NetworkManager. This explicit action briefly interrupts networking; it respects
+  existing profile restrictions and does not force automatic node changes.
+- Identifier-free association/address-change history in Save logs, bounded to 16
+  events and sampled at most once per five seconds without extra scans or timers.
+  Brief roams can be missed; these observations do not prove a streaming failure cause.
+- Remote Play ICE failures give mesh-network troubleshooting guidance. The working
+  connection protocol, STUN server and address-family defaults are preserved.
+- ASUS mesh troubleshooting instructions for comparing downstairs/upstairs attempts.
+  An upstairs attempt recovered after restarting NexusOS; the underlying cause is
+  unconfirmed. This release improves diagnostics without claiming a root-cause fix.
+
 ## [0.1.25] - 2026-11-30
 
 ### Added

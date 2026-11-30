@@ -17,6 +17,7 @@ pub struct WifiSnapshot {
     pub available: bool,
     pub enabled: bool,
     pub networks: Vec<WifiNetwork>,
+    pub link: Option<nexus_platform::nm::WifiLink>,
     pub scanning: bool,
     /// The network a connection attempt is running for.
     pub connecting: Option<String>,
@@ -88,18 +89,22 @@ pub fn spawn(repaint: Repaint) -> WifiHandle {
                     return;
                 }
             };
-            let list = |update: Update<'_>| match nm.list() {
-                Ok(l) => update(&mut |s| {
-                    s.available = l.has_device;
-                    s.enabled = l.enabled;
-                    s.networks = l.networks.clone();
-                    s.scanning = false;
-                    s.generation += 1;
-                }),
-                Err(e) => update(&mut |s| {
-                    s.scanning = false;
-                    s.error = e.clone();
-                }),
+            let list = |update: Update<'_>| {
+                let link = nm.link().ok().flatten();
+                match nm.list() {
+                    Ok(l) => update(&mut |s| {
+                        s.available = l.has_device;
+                        s.enabled = l.enabled;
+                        s.networks = l.networks.clone();
+                        s.link = link.clone();
+                        s.scanning = false;
+                        s.generation += 1;
+                    }),
+                    Err(e) => update(&mut |s| {
+                        s.scanning = false;
+                        s.error = e.clone();
+                    }),
+                };
             };
             while let Ok(command) = commands.recv() {
                 tracing::debug!(target: LOG, ?command, "Wi-Fi command");

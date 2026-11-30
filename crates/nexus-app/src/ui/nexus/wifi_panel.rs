@@ -370,7 +370,8 @@ impl WifiPanel {
         let sub = network.map(|n| subtitle(n, false)).unwrap_or_default();
         Self::header(ui, left, top, ssid, &sub);
         Self::status_line(ui, pos2(left, top + 70.0), wifi);
-        let body = Rect::from_min_size(pos2(left, top + 110.0), vec2(520.0, 300.0));
+        let height = (ui.max_rect().bottom() - top - 160.0).max(120.0);
+        let body = Rect::from_min_size(pos2(left, top + 110.0), vec2(520.0, height));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(body)
@@ -379,15 +380,25 @@ impl WifiPanel {
         let mut out = None;
         let mut first = None;
         child.spacing_mut().item_spacing.y = 12.0;
+        egui::ScrollArea::vertical().max_height(height).show(&mut child, |child| {
         if active {
-            let b = style::button(&mut child, "Disconnect", None, false, 50.0);
+            association_details(child, wifi.link.as_ref());
+            child.small("Mesh Wi-Fi: compare this access point downstairs and upstairs. A stronger visible node does not mean you are connected to it.");
+            child.small("Reconnect briefly interrupts networking and uses your saved connection.");
+            let b = style::button(child, "Reconnect Wi-Fi", None, true, 50.0);
+            first.get_or_insert(b.id);
+            if b.clicked() && wifi.connecting.is_none() {
+                out = Some(WifiOut::Command(WifiCommand::Connect { ssid: ssid.to_owned(), password: None }));
+                self.go(Stage::List);
+            }
+            let b = style::button(child, "Disconnect", None, false, 50.0);
             first.get_or_insert(b.id);
             if b.clicked() {
                 out = Some(WifiOut::Command(WifiCommand::Disconnect));
                 self.go(Stage::List);
             }
         } else {
-            let b = style::button(&mut child, "Connect", None, true, 50.0);
+            let b = style::button(child, "Connect", None, true, 50.0);
             first.get_or_insert(b.id);
             if b.clicked() {
                 out = Some(WifiOut::Command(WifiCommand::Connect {
@@ -398,7 +409,7 @@ impl WifiPanel {
             }
         }
         if network.is_some_and(|n| n.security.needs_password()) {
-            let b = style::button(&mut child, "Change password", None, false, 50.0);
+            let b = style::button(child, "Change password", None, false, 50.0);
             if b.clicked() {
                 self.go(Stage::Password {
                     ssid: ssid.to_owned(),
@@ -408,11 +419,12 @@ impl WifiPanel {
                 });
             }
         }
-        let b = style::button(&mut child, "Forget this network", None, false, 50.0);
+        let b = style::button(child, "Forget this network", None, false, 50.0);
         if b.clicked() {
             out = Some(WifiOut::Command(WifiCommand::Forget(ssid.to_owned())));
             self.go(Stage::List);
         }
+        });
         if !self.focus_set
             && let Some(id) = first
         {
@@ -584,6 +596,40 @@ impl WifiPanel {
     }
 }
 
+fn association_details(ui: &mut Ui, link: Option<&nexus_platform::nm::WifiLink>) {
+    if let Some(link) = link {
+        ui.label(format!(
+            "Access point: {}",
+            if link.bssid.is_empty() {
+                "Unknown"
+            } else {
+                &link.bssid
+            }
+        ));
+        ui.label(format!(
+            "Current signal: {} · {}",
+            link.strength.map_or("Unknown".into(), |v| format!("{v}%")),
+            link.frequency
+                .map_or("Unknown".into(), |v| format!("{v} MHz"))
+        ));
+        ui.label(format!(
+            "Local IPv4: {}",
+            if link.ipv4.is_empty() {
+                "Unknown".into()
+            } else {
+                link.ipv4.join(", ")
+            }
+        ));
+        ui.label(format!(
+            "Gateway: {}",
+            link.gateway.as_deref().unwrap_or("Unknown")
+        ));
+        if link.bssid_locked == Some(true) {
+            ui.colored_label(style::DANGER, "Saved connection is locked to one access point. Check its BSSID setting in Desktop Mode to allow roaming.");
+        }
+    }
+}
+
 fn key_button(ui: &mut Ui, rect: Rect, id: &str, label: &str) -> egui::Response {
     let response = ui.interact(rect, style::id(id), egui::Sense::click());
     let name = label.to_owned();
@@ -655,6 +701,47 @@ mod tests {
             generation: 1,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn connected_mesh_details_expose_association_and_saved_reconnect() {
+        use egui_kittest::kittest::Queryable;
+        let mut wifi = snapshot();
+        wifi.link = Some(nexus_platform::nm::WifiLink {
+            bssid: "aa:bb:cc:dd:ee:ff".into(),
+            strength: Some(30),
+            frequency: Some(2412),
+            ipv4: vec!["192.168.1.25/24".into()],
+            gateway: Some("192.168.1.1".into()),
+            bssid_locked: Some(true),
+            ..Default::default()
+        });
+        let mut panel = WifiPanel {
+            stage: Stage::Options {
+                ssid: "Home".into(),
+            },
+            ..Default::default()
+        };
+        let out = std::cell::RefCell::new(Vec::new());
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(1280.0, 800.0))
+            .with_context_setup(crate::theme::apply)
+            .build_ui(|ui| {
+                if let WifiOut::Command(command) = panel.show(ui, &wifi) {
+                    out.borrow_mut().push(command);
+                }
+            });
+        h.run_steps(3);
+        h.get_by_label("Access point: aa:bb:cc:dd:ee:ff");
+        h.get_by_label("Current signal: 30% · 2412 MHz");
+        h.get_by_label_contains("Saved connection is locked to one access point");
+        h.get_by_label("Reconnect Wi-Fi").click();
+        h.run_steps(2);
+        drop(h);
+        assert!(out.into_inner().contains(&WifiCommand::Connect {
+            ssid: "Home".into(),
+            password: None
+        }));
     }
 
     fn save(h: &mut egui_kittest::Harness<'_>, name: &str) {

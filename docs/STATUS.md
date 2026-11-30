@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-11-30 · version 0.1.25 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-11-30 · version 0.1.26 (hardware baseline: 0.1.24)_
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation
@@ -8,6 +8,8 @@ inventory; its validation markers are not a new hardware acceptance report. See 
 [current audit](STREAMING_AUDIT.md) and [evolution plan](ROADMAP.md#evolution-plan).
 v0.1.25 adds bounded stage cadence/decoder timings and idle-worker improvements;
 these are incremental enhancements, with no measured battery-life claim.
+v0.1.26 adds mesh association diagnostics and corrects connected AP signal/band
+reporting. An upstairs connection recovered after restarting; the cause is unconfirmed.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
 implemented; they must be extended rather than rebuilt.
 

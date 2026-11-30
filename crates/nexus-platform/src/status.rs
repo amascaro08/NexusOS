@@ -25,6 +25,10 @@ pub struct StatusSnapshot {
     pub system: SystemInfo,
     pub battery: Option<BatteryStatus>,
     pub network: Option<NetworkStatus>,
+    /// Raw association details stay local; exported history contains no identifiers.
+    #[serde(skip)]
+    pub wifi_link: Option<crate::nm::WifiLink>,
+    pub wifi_history: crate::network::WifiHistory,
     pub volume: Option<Volume>,
     pub backlight: Option<Backlight>,
     pub profiles: Option<PowerProfiles>,
@@ -70,6 +74,8 @@ impl PlatformMonitor {
             system,
             battery: power::read_battery(&root),
             network: network::read_network(&root),
+            wifi_link: None,
+            wifi_history: Default::default(),
             volume: None,
             backlight: display::read_backlight(&root),
             profiles: None,
@@ -85,14 +91,43 @@ impl PlatformMonitor {
                 let mut guard = ProfileGuard::default();
                 let mut tdp_guard = TdpGuard::default();
                 let mut wifi_guard = crate::wifi::PowerSaveGuard::default();
-                let refresh = |shared: &RwLock<StatusSnapshot>| {
+                // Reuse one connection and the existing slow poll. Never scan the radio
+                // or run a subprocess on the render/transport threads for diagnostics.
+                let nm = crate::nm::Nm::connect().ok();
+                let mut observer = crate::network::WifiObserver::default();
+                let started = std::time::Instant::now();
+                let mut last_wifi_observation: Option<std::time::Instant> = None;
+                let mut refresh = |shared: &RwLock<StatusSnapshot>| {
                     let battery = power::read_battery(&root);
                     let network = network::read_network(&root);
                     let volume = audio::get_volume(mixer);
                     let backlight = display::read_backlight(&root);
                     let profiles = perf::read_profiles();
                     let tdp = perf::read_tdp();
+                    let observation = if last_wifi_observation.is_none_or(|at| at.elapsed() >= POLL)
+                    {
+                        last_wifi_observation = Some(std::time::Instant::now());
+                        nm.as_ref().map(|nm| nm.link())
+                    } else {
+                        None
+                    };
                     let mut s = shared.write();
+                    if let Some(Ok(link)) = &observation {
+                        let before = s.wifi_history.clone();
+                        s.wifi_history = observer
+                            .observe(started.elapsed().as_secs(), link.as_ref())
+                            .clone();
+                        if s.wifi_history != before {
+                            tracing::info!(target: LOG,
+                                ap_changes = s.wifi_history.access_point_changes,
+                                ipv4_changes = s.wifi_history.ipv4_changes,
+                                interruptions = s.wifi_history.interruptions,
+                                "Wi-Fi association observation changed (sampled every 5 s)");
+                        }
+                        s.wifi_link = link.clone();
+                    } else if observation.is_some() {
+                        s.wifi_link = None; // D-Bus failure is unknown, not a link-loss event.
+                    }
                     s.tdp = tdp;
                     s.battery = battery;
                     s.network = network;
