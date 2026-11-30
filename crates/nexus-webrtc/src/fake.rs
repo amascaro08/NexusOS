@@ -117,6 +117,8 @@ struct Script {
     candidates_before_description: usize,
     close_count: usize,
     offers_created: usize,
+    stun_servers: Vec<String>,
+    offer_stun_servers: Vec<Vec<String>>,
     runtime_stats: Vec<(DataChannelKind, DataChannelRuntimeStats)>,
 }
 
@@ -364,6 +366,12 @@ impl FakeTransport {
     }
 }
 
+impl FakeTransport {
+    pub fn offer_stun_servers(&self) -> Vec<Vec<String>> {
+        self.script.lock().offer_stun_servers.clone()
+    }
+}
+
 impl Transport for FakeTransport {
     fn is_available(&self) -> bool {
         self.available.load(Ordering::SeqCst)
@@ -385,9 +393,15 @@ impl Transport for FakeTransport {
         self.events_rx.clone()
     }
 
+    fn configure_stun_servers(&self, servers: &[String]) {
+        self.script.lock().stun_servers = servers.to_vec();
+    }
+
     fn create_offer(&self, _config: &StreamingConfig) -> Result<SessionDescription> {
         let mut script = self.script.lock();
         script.offers_created += 1;
+        let servers = script.stun_servers.clone();
+        script.offer_stun_servers.push(servers);
         if let Some(message) = &script.offer_error {
             return Err(Error::Other(message.clone()));
         }

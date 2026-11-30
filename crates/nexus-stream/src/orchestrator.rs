@@ -906,6 +906,24 @@ impl Shared {
             }
         }
 
+        let traversal = if kind == StreamKind::Home {
+            // This envelope contains SRTP secrets. Do not log the response or its errors.
+            match session.traversal().await {
+                Ok(hints) => hints,
+                Err(_) => {
+                    tracing::info!(target: LOG, "Session traversal hints unavailable; retaining baseline ICE configuration");
+                    Default::default()
+                }
+            }
+        } else {
+            nexus_proto::traversal::SessionTraversal::default()
+        };
+        if self.cancelled() {
+            return;
+        }
+        self.transport
+            .configure_stun_servers(&traversal.stun_servers);
+        tracing::info!(target: LOG, stun_servers = traversal.stun_servers.len(), console_endpoints = traversal.console_endpoints.len(), "Session traversal hints applied");
         timing("session provisioned");
         self.set_lifecycle_now(StreamLifecycleState::ConnectingWebRTC);
 
@@ -981,7 +999,9 @@ impl Shared {
 
         match remote_candidates {
             Ok(candidates) if !candidates.is_empty() => {
-                let expanded = IceProcessor.expand_candidates(&candidates);
+                let mut expanded = IceProcessor.expand_candidates(&candidates);
+                let supplemental = traversal.supplement_candidates(&mut expanded);
+                tracing::info!(target: LOG, supplemental, "Service console candidate alternatives added");
                 tracing::info!(
                     target: LOG,
                     "Remote ICE candidates: {} (expanded {}) [{}]",
@@ -1023,26 +1043,25 @@ impl Shared {
         // Wait for the peer connection to report connected.
         let deadline = tokio::time::Instant::now() + CONNECT_WAIT_TIMEOUT;
         let mut peer_state = self.peer_state.subscribe();
-        loop {
+        let connected = loop {
             if self.cancelled() {
                 return;
             }
-            let reported = *peer_state.borrow_and_update();
-            if self.transport.connection_state() == PeerConnectionState::Connected
-                || reported == PeerConnectionState::Connected
-            {
-                break;
+            // Notifications wake this wait, but may still describe the previous peer.
+            // Only the currently active transport can confirm this attempt's path.
+            let _ = peer_state.borrow_and_update();
+            let current = self.transport.connection_state();
+            if current == PeerConnectionState::Connected {
+                break true;
             }
             // NexusOS: a failed peer connection does not recover; fail now (the attempt is
             // retried with a fresh session) instead of waiting out the 30 s.
-            if reported == PeerConnectionState::Failed
-                || self.transport.connection_state() == PeerConnectionState::Failed
-            {
+            if current == PeerConnectionState::Failed {
                 timing("peer connection failed");
                 self.fail_now(
                     StreamErrorCode::WebRtc,
                     if kind == StreamKind::Home {
-                        "No network path to your Xbox (ICE failed). On mesh Wi-Fi, check both devices use the main network and can communicate between nodes. Wi-Fi details are in Settings > Network."
+                        "No network path to your Xbox was established (ICE failed). Reconnect and check Network diagnostics. When away from home, the client and console must establish an internet media path; Open NAT on the console alone does not confirm it."
                     } else {
                         "No network path to the console or server (ICE failed)"
                     },
@@ -1050,25 +1069,22 @@ impl Shared {
                 return;
             }
             if tokio::time::Instant::now() >= deadline {
-                break;
+                break false;
             }
             tokio::select! {
                 _ = tokio::time::sleep(CONNECT_WAIT_STEP) => {}
                 changed = peer_state.changed() => {
                     if changed.is_err() {
-                        break;
+                        break false;
                     }
                 }
             }
+        };
+        if !connected {
+            self.fail_now(StreamErrorCode::WebRtc, "Could not establish the streaming network connection within 30 seconds. The console session started, but no network path was confirmed. Try reconnecting; connection logs can help identify the failed stage.");
+            return;
         }
-        if self.transport.connection_state() != PeerConnectionState::Connected {
-            tracing::warn!(
-                target: LOG,
-                "Peer connection did not report connected; continuing anyway"
-            );
-        } else {
-            timing("peer connected");
-        }
+        timing("peer connected");
 
         let mut state = self.state.lock();
         state.disconnect_intent = DisconnectIntent::Reconnectable;
@@ -2517,6 +2533,138 @@ mod tests {
                 _ => panic!("lifecycle {wanted:?} not reached; saw {seen:?}"),
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn home_traversal_applies_before_offer_and_supplements_original_candidates() {
+        let http = Arc::new(FakeHttp::new());
+        enqueue_happy_session(&http);
+        http.enqueue_json("/configuration", r#"{"serverDetails":{"stunServerAddresses":["stun:example.test:3478"],"ipV4Address":"192.0.2.45","ipV4Port":9002}}"#, 200);
+        let fake = Arc::new(FakeTransport::new());
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        let o = SignalingOrchestrator::new(
+            Some(api_with(&http)),
+            None,
+            fake.clone() as Arc<dyn Transport>,
+        )
+        .unwrap();
+        o.set_home_api(Some(api_with(&http)));
+        let mut events = o.subscribe();
+        o.connect_stream(StreamKind::Home, "console", "");
+        wait_for_lifecycle(&mut events, StreamLifecycleState::Connected).await;
+        assert_eq!(
+            fake.offer_stun_servers(),
+            [vec!["stun:example.test:3478".to_owned()]]
+        );
+        let candidates = fake.remote_candidates();
+        assert_eq!(candidates.len(), 2);
+        assert!(candidates[0].candidate.contains("10.0.0.1"));
+        assert!(candidates[1].candidate.contains("192.0.2.45 9002"));
+        o.disconnect(DisconnectIntent::UserInitiated);
+        enqueue_happy_session(&http);
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        let mut next = o.subscribe();
+        o.connect_stream(StreamKind::Cloud, "cloud", "");
+        wait_for_lifecycle(&mut next, StreamLifecycleState::Connected).await;
+        assert_eq!(
+            fake.offer_stun_servers(),
+            [
+                vec!["stun:example.test:3478".to_owned()],
+                Vec::<String>::new()
+            ]
+        );
+        assert_eq!(
+            http.requests()
+                .iter()
+                .filter(|r| r.url.ends_with("/configuration"))
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn missing_or_slow_home_configuration_preserves_baseline_and_cloud_skips_fetch() {
+        for (kind, delay) in [
+            (StreamKind::Home, 0),
+            (StreamKind::Home, 10000),
+            (StreamKind::Cloud, 0),
+        ] {
+            let http = Arc::new(FakeHttp::new());
+            enqueue_happy_session(&http);
+            if delay > 0 {
+                http.enqueue_json_delayed("/configuration", "{}", delay);
+            }
+            let fake = Arc::new(FakeTransport::new());
+            fake.set_connection_state_silently(PeerConnectionState::Connected);
+            let api = api_with(&http);
+            let o = SignalingOrchestrator::new(
+                Some(api.clone()),
+                None,
+                fake.clone() as Arc<dyn Transport>,
+            )
+            .unwrap();
+            o.set_home_api(Some(api));
+            let mut events = o.subscribe();
+            o.connect_stream(kind, "target", "");
+            wait_for_lifecycle(&mut events, StreamLifecycleState::Connected).await;
+            assert_eq!(fake.offer_stun_servers(), [Vec::<String>::new()]);
+            assert_eq!(fake.remote_candidates().len(), 1);
+            assert_eq!(
+                http.requests()
+                    .iter()
+                    .any(|r| r.url.ends_with("/configuration")),
+                kind == StreamKind::Home
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_during_configuration_does_not_create_a_peer() {
+        let http = Arc::new(FakeHttp::new());
+        enqueue_happy_session(&http);
+        http.enqueue_json_delayed("/configuration", "{}", 10000);
+        let fake = Arc::new(FakeTransport::new());
+        let o = SignalingOrchestrator::new(None, None, fake.clone() as Arc<dyn Transport>).unwrap();
+        o.set_home_api(Some(api_with(&http)));
+        o.connect_stream(StreamKind::Home, "console", "");
+        assert!(
+            try_until(|| http
+                .requests()
+                .iter()
+                .any(|r| r.url.ends_with("/configuration")))
+            .await
+        );
+        o.disconnect(DisconnectIntent::UserInitiated);
+        tokio::time::advance(Duration::from_secs(3)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(fake.offers_created(), 0);
+        assert_eq!(o.lifecycle(), StreamLifecycleState::Disconnected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn peer_timeout_never_claims_connected_or_video_available() {
+        let http = Arc::new(FakeHttp::new());
+        enqueue_happy_session(&http);
+        enqueue_happy_session(&http);
+        let fake = Arc::new(FakeTransport::new());
+        let o = SignalingOrchestrator::new(Some(api_with(&http)), None, fake as Arc<dyn Transport>)
+            .unwrap();
+        // A delayed notification from a previous session must not confirm this peer.
+        o.shared
+            .peer_state
+            .send_replace(PeerConnectionState::Connected);
+        let mut events = o.subscribe();
+        o.connect_stream(StreamKind::Cloud, "target", "");
+        let seen = wait_for_lifecycle(&mut events, StreamLifecycleState::Failed).await;
+        assert!(!seen.contains(&OrchestratorEvent::Lifecycle(
+            StreamLifecycleState::Connected
+        )));
+        assert!(!seen.contains(&OrchestratorEvent::VideoTrackAvailable));
+        assert!(
+            o.last_error()
+                .message
+                .contains("no network path was confirmed")
+        );
     }
 
     /// NexusOS regression: a Remote Play (home) session whose console goes straight to

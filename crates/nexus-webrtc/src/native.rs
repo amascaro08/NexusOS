@@ -311,7 +311,7 @@ pub struct WebRtcTransport {
     config: Mutex<StreamingConfig>,
     events_tx: Sender<TransportEvent>,
     events_rx: Receiver<TransportEvent>,
-    ice_servers: Vec<RTCIceServer>,
+    ice_servers: Mutex<Vec<RTCIceServer>>,
 }
 impl Default for WebRtcTransport {
     fn default() -> Self {
@@ -332,10 +332,10 @@ impl WebRtcTransport {
             config: Mutex::new(StreamingConfig::defaults()),
             events_tx,
             events_rx,
-            ice_servers: vec![RTCIceServer {
+            ice_servers: Mutex::new(vec![RTCIceServer {
                 urls: vec!["stun:stun.l.google.com:19302".into()],
                 ..Default::default()
-            }],
+            }]),
         })
     }
     pub fn set_configurable_media_sink(&self, mut sink: Box<dyn ConfigurableMediaSink>) {
@@ -393,6 +393,24 @@ impl Transport for WebRtcTransport {
     fn events(&self) -> Receiver<TransportEvent> {
         self.events_rx.clone()
     }
+    fn configure_stun_servers(&self, servers: &[String]) {
+        let mut urls: Vec<String> = servers
+            .iter()
+            .filter(|s| nexus_proto::traversal::valid_stun_url(s))
+            .take(4)
+            .cloned()
+            .collect();
+        // Retain the known working baseline as an alternative, including after cloud starts.
+        let fallback = "stun:stun.l.google.com:19302".to_owned();
+        if !urls.contains(&fallback) {
+            urls.push(fallback);
+        }
+        *self.ice_servers.lock() = vec![RTCIceServer {
+            urls,
+            ..Default::default()
+        }];
+    }
+
     fn create_offer(&self, config: &StreamingConfig) -> Result<SessionDescription> {
         let _guard = self.signaling.lock();
         self.close_session();
@@ -417,7 +435,7 @@ impl Transport for WebRtcTransport {
             sink: self.sink.clone(),
             events: self.events_tx.clone(),
         });
-        let servers = self.ice_servers.clone();
+        let servers = self.ice_servers.lock().clone();
         let config = config.clone();
         let slot = self.session.clone();
         let result = self.worker.call(async move {
@@ -713,9 +731,27 @@ mod tests {
     }
 
     fn transport() -> WebRtcTransport {
-        let mut transport = WebRtcTransport::new();
-        transport.ice_servers.clear(); // Deterministic host-only ICE; no external STUN.
+        let transport = WebRtcTransport::new();
+        transport.ice_servers.lock().clear(); // Deterministic host-only ICE; no external STUN.
         transport
+    }
+
+    #[test]
+    fn per_session_stun_configuration_resets_and_filters_unsupported_urls() {
+        let transport = transport();
+        transport.configure_stun_servers(&[
+            "stun:example.test:3478".into(),
+            "turn:secret@example.test".into(),
+        ]);
+        assert_eq!(
+            transport.ice_servers.lock()[0].urls,
+            ["stun:example.test:3478", "stun:stun.l.google.com:19302"]
+        );
+        transport.configure_stun_servers(&[]);
+        assert_eq!(
+            transport.ice_servers.lock()[0].urls,
+            ["stun:stun.l.google.com:19302"]
+        );
     }
 
     #[test]

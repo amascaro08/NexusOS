@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-11-30 · version 0.1.31 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-11-30 · version 0.1.32 (hardware baseline: 0.1.24)_
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation
@@ -34,6 +34,10 @@ and an opt-in private device token copy for Desktop/Gaming Mode wallet differenc
 plus visible first-video status and bounded Remote Play startup keyframe requests.
 The owner reports no Xbox picture over an iPhone/Optus hotspot (Xbox NAT Open);
 root cause remains unconfirmed pending local logs and physical retesting.
+v0.1.32 implements optional bounded session traversal hints in the native Remote
+Play pipeline, preserves baseline fallback/cloud settings, and stops falsely
+reporting Connected after the peer wait expires. Cancellation and fake/local
+transport coverage validate the implementation; live Ally/hotspot acceptance is pending.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
 implemented; they must be extended rather than rebuilt.
 

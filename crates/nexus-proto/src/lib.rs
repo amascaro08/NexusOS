@@ -15,6 +15,7 @@ pub mod models;
 pub mod preferences;
 pub mod streaming_config;
 pub mod streaming_types;
+pub mod traversal;
 
 pub mod audio_jitter;
 pub mod channels;

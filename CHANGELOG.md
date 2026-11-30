@@ -2,6 +2,30 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.32] - 2026-11-30
+
+### Added
+- Native Remote Play reads the session's optional traversal configuration after
+  provisioning, applies validated service STUN addresses before peer creation, and
+  adds advertised console IPv4/IPv6 endpoints alongside existing ICE/Teredo candidates.
+  Playback remains entirely inside NexusOS's native streaming and UI pipeline.
+- Configuration has a two-second total deadline and 64 KB response limit. Only
+  traversal fields are retained; raw configuration/media keys and service error
+  bodies are never logged or reported. Missing or malformed hints preserve the
+  existing fallback. Cloud connections reset the traversal settings to baseline.
+
+### Fixed
+- A peer-connection timeout now reports that no network path was confirmed, instead
+  of proceeding into Connected and then waiting through a blank first-video timeout.
+  The existing 30-second peer wait per attempt and startup retry budget are unchanged. ICE failure guidance now covers
+  both local and internet connections without presuming a mesh problem. Delayed
+  state notifications from an older peer no longer confirm a new connection.
+
+No browser handoff, embedded web client, invented TURN relay, bitrate/codec or pacing
+change is included. Traversal work runs at session startup with no new idle polling.
+The iPhone/Optus hotspot issue still needs physical Ally retesting; the owner's
+successful phone/browser session does not establish which path the tethered Ally uses.
+
 ## [0.1.31] - 2026-11-30
 
 ### Added

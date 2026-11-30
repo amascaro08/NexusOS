@@ -41,9 +41,9 @@ session selected. Lazy-loaded modules were not exhaustively inspected. The
 comparisons below include primary open-source implementation observations. No
 authenticated website capture from the owner's phone/Ally was available.
 
-## Verified differences and existing coverage
+## Verified v0.1.31 baseline differences and coverage
 
-| Area | NexusOS today | Evidence and implication |
+| Area | NexusOS v0.1.31 | Evidence and implication |
 | --- | --- | --- |
 | Native transport | Rust WebRTC plus native H.264/Opus pipeline | Browser transport concepts can be implemented here; no browser architecture is required. |
 | STUN configuration | `WebRtcTransport::try_new` fixes Google STUN; no session override | iGreenLight reads `serverDetails.stunServerAddresses` before peer creation. Session-provided traversal configuration is a concrete missing capability, not yet a diagnosed cause. |
@@ -61,25 +61,39 @@ Primary source comparisons, pinned for reproducibility:
 
 These projects were studied for behavior only; no implementation was copied.
 
-## Next native increment and acceptance
+## Implemented in v0.1.32
 
-1. Add a bounded, optional xHome `/configuration` fetch after provisioning. Parse
-   only traversal fields into a typed allowlist. The response may contain media
-   secrets: never log, persist or attach the raw response. Missing/unsupported
-   configuration must preserve the existing LAN fallback.
-2. Configure native ICE before peer creation from supported validated STUN entries,
-   and supplement console candidates with valid service-returned endpoints without
-   removing the original `/ice` list. Do not invent TURN credentials or change cloud
-   defaults as a side effect. Preserve cancellation and total startup bounds.
-3. Record stage and candidate-type/family counts and selected-path characteristics
-   without public IPs, credentials or raw SDP. A timeout must not claim that ICE
-   succeeded. Keep startup failure distinct from a playback stutter report.
-4. Compare the Xbox website and NexusOS on the **same Ally hotspot connection**,
+NexusOS now requests optional xHome configuration after provisioning with a two-second
+total deadline and a 64 KB response cap. A typed allowlist retains up to four valid
+unauthenticated UDP STUN URLs and at most three explicit console endpoints; raw
+configuration, SRTP keys and service errors never enter logs or reports. Unsupported
+or unavailable hints use the known baseline. Cloud sessions skip the request and
+reset native STUN to baseline, preventing a home session's settings from leaking
+into the next cloud connection. Advertised console endpoints supplement existing
+remote ICE/Teredo entries, preserve their media sections, and are deduplicated.
+The native transport keeps its existing STUN server as an additional fallback.
+
+The peer wait now fails honestly on timeout instead of emitting Connected or
+VideoTrackAvailable without a confirmed peer. It retains its 30-second bound. No
+codec, bitrate, pacing, browser architecture, TURN credentials, recurring polls or
+idle workers are added. No claim of a successful Optus/Ally connection is made yet.
+
+Tests exercise hint validation/deduplication and bounds; optional/malformed/slow
+HTTP configuration, privacy-safe errors, real streamed-response size limits,
+configuration before offer creation, preserved original remote candidates, cloud
+isolation/reset, cancellation during configuration, and peer timeout state.
+
+## Acceptance and remaining evidence
+
+1. Retest working downstairs/upstairs mesh Remote Play, cloud streaming, cancelled
+   attempts, credential expiry, ICE timeout, first video and repeated reconnect caps.
+   Retest on the actual Ally/Optus hotspot before claiming the owner's issue fixed.
+2. Compare the Xbox website and NexusOS on the **same Ally hotspot connection**,
    sequentially with the previous session closed. This is a diagnostic comparison
    only; shipped play remains native. If the website also fails on the Ally, the
    phone's direct-cellular success does not isolate a NexusOS-specific failure.
-5. Retest working downstairs/upstairs mesh Remote Play, cloud streaming, cancelled
-   attempts, missing/malformed configuration, credential expiry, ICE timeout, first
-   video and repeated reconnect caps. Retest on the actual Ally/Optus hotspot before
-   claiming the user's issue fixed. Test network/route and codec evidence rather
-   than treating Open NAT as an end-to-end guarantee.
+3. Candidate type/family summaries and numeric hint counts are logged without
+   addresses. Selected-pair characteristics still need a native stats increment;
+   do not infer relay use, symmetric NAT or a codec cause from Open NAT or a
+   successful signaling request alone. Initial connection failure remains distinct
+   from playback stutter capture.

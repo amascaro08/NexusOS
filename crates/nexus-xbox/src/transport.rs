@@ -89,6 +89,8 @@ pub struct HttpRequest {
     pub headers: Headers,
     pub body: Vec<u8>,
     pub timeout: Duration,
+    /// Optional response-body cap, checked before retaining each incoming chunk.
+    pub response_limit: Option<usize>,
 }
 
 impl Default for HttpRequest {
@@ -99,6 +101,7 @@ impl Default for HttpRequest {
             headers: Headers::new(),
             body: Vec::new(),
             timeout: DEFAULT_TIMEOUT,
+            response_limit: None,
         }
     }
 }
@@ -341,6 +344,12 @@ impl HttpTransport for ReqwestTransport {
         let status = response.status().as_u16();
         let mut body = Vec::new();
         while let Some(chunk) = progress_within(inactivity, response.chunk()).await? {
+            if request
+                .response_limit
+                .is_some_and(|limit| chunk.len() > limit.saturating_sub(body.len()))
+            {
+                return Err(Error::Other("Response exceeded its size limit".into()));
+            }
             body.extend_from_slice(&chunk);
         }
         Ok(HttpResponse {
@@ -911,6 +920,22 @@ mod tests {
             header_values(&request, "Accept-Language"),
             vec!["fr-FR".to_owned()]
         );
+    }
+
+    #[tokio::test]
+    async fn reqwest_transport_enforces_response_cap_before_retaining_chunk() {
+        let (url, server) = scripted_server(vec![Step::Write(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nabcdefgh",
+        )]);
+        let result = local_transport()
+            .send(HttpRequest {
+                url,
+                response_limit: Some(4),
+                ..Default::default()
+            })
+            .await;
+        assert!(result.err().unwrap().to_string().contains("size limit"));
+        server.join().unwrap();
     }
 
     #[tokio::test]
