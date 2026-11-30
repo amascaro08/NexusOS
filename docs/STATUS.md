@@ -1,6 +1,15 @@
 # Development status
 
-_Last updated: 2026-11-27 · version 0.1.0 (pre-hardware-validation)_
+_Last reviewed: 2026-11-30 · version 0.1.25 (hardware baseline: 0.1.24)_
+
+The owner reports working Remote Play on physical original ROG Ally hardware, with
+occasional video stutters. The feature table below is the original implementation
+inventory; its validation markers are not a new hardware acceptance report. See the
+[current audit](STREAMING_AUDIT.md) and [evolution plan](ROADMAP.md#evolution-plan).
+v0.1.25 adds bounded stage cadence/decoder timings and idle-worker improvements;
+these are incremental enhancements, with no measured battery-life claim.
+Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
+implemented; they must be extended rather than rebuilt.
 
 Legend: ✅ implemented and covered by automated tests · 🧪 implemented, needs real-hardware /
 live-service validation · 🚧 in progress · ⏳ planned
@@ -33,7 +42,9 @@ live-service validation · 🚧 in progress · ⏳ planned
 
 ## Known limitations
 
-* Not yet run against live Xbox services or on a ROG Ally by the maintainers.
+* Remote Play has owner-reported hardware validation; repeatable timing, battery,
+  thermal and compositor measurements are still needed. Cloud and experimental paths
+  require their own validation.
 * DMA-BUF zero-copy video is experimental and off by default (Settings › Streaming); not
   yet verified on the Ally. The default path copies VA-API frames through system memory.
 * Remote Play cannot start a specific game on the console (not a Remote Play capability).

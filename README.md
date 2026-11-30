@@ -55,10 +55,10 @@ Details, the Flatpak, updating, uninstalling and the optional Gaming Mode sessio
 
 ## Status
 
-Version 0.1.0 is the first build intended for **real-hardware testing**. It builds, passes
-its automated tests and runs headless smoke tests in CI; it has **not yet been validated on
-a ROG Ally or against live Xbox services by the maintainers**. Please report results with
-the diagnostic report (Settings › About & diagnostics). Current state:
+NexusOS is evolving from its working v0.1.24 baseline. The project owner reports
+successful Xbox Remote Play on a physical original ROG Ally, with occasional video
+stutters remaining. This does not validate every feature or experimental decoding path.
+Save logs from Settings › About & diagnostics when reporting problems. Current state:
 [docs/STATUS.md](docs/STATUS.md) · plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Documentation

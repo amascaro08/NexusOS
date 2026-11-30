@@ -236,6 +236,7 @@ pub struct StreamingStatsSnapshot {
     /// The bitrate ceiling asked of the sender while packet loss holds it below the
     /// configured maximum; 0 when the maximum is requested.
     pub bitrate_limit_kbps: i32,
+    /// Native pipeline: accepted decoder submissions per second, not displayed FPS.
     pub frames_per_second: f64,
     pub round_trip_time_ms: f64,
     pub jitter_ms: f64,
@@ -248,7 +249,9 @@ pub struct StreamingStatsSnapshot {
     pub negotiated_width: i32,
     pub negotiated_height: i32,
     pub renderer_mode: String,
+    /// Legacy wire name; native pipeline counts jitter-buffer-emitted access units.
     pub renderer_frames_received: i32,
+    /// Legacy wire name; native pipeline counts accepted decoder submissions, not draws.
     pub renderer_frames_drawn: i32,
     pub renderer_frames_dropped: i32,
     pub render_latency_ms: f64,

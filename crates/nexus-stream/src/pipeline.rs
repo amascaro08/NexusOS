@@ -36,6 +36,7 @@ use nexus_proto::video_jitter::{Stats as VideoStats, VideoJitterBuffer};
 use nexus_webrtc::{MediaSink, RtcpSender};
 
 use crate::bitrate::{BitrateController, Interval};
+use crate::cadence::{Cadence, CadenceStats};
 use crate::decode_thread::{DecodeFeedback, DecodeLatency, DecodeThread, SubmitOutcome};
 
 const LOG: &str = "Video";
@@ -114,6 +115,17 @@ pub struct DecodeStats {
     pub decode: DecodeLatency,
     /// Latest window's queue wait plus synchronous decode call.
     pub queue: DecodeLatency,
+    /// Independent queue wait and synchronous decode-call duration (not GPU execution).
+    pub queue_wait: DecodeLatency,
+    pub decode_call: DecodeLatency,
+    /// Timing samples omitted when the bounded diagnostics channel was full.
+    pub timing_samples_dropped: u32,
+    /// Observed per-second rates in the latest bitrate window.
+    pub assembled_aus_per_second: f64,
+    pub decoded_frames_per_second: f64,
+    /// Last 256 stage intervals, in transport-clock milliseconds; not display timing.
+    pub assembly_intervals: CadenceStats,
+    pub submit_intervals: CadenceStats,
     /// Latest window's jitter wait: first RTP packet of an access unit seen by the
     /// `VideoJitterBuffer` → access unit emitted (PORTING_PLAN §4 "jitter wait"). Counted
     /// for every emitted access unit, gated or not; refreshed with the bitrate window.
@@ -130,9 +142,10 @@ pub struct DecodeStats {
     /// Access units discarded because the decode thread is gone (no usable decoder),
     /// cumulative. These never trigger keyframe recovery.
     pub unavailable: u32,
-    /// NexusOS: longest gap between two received video frames in the last health window
-    /// (~5 s). At 60 fps a smooth stream stays near 17 ms; spikes are network stalls.
-    pub max_frame_gap_ms: u64,
+    /// Longest interval between accepted decoder submissions in the last health window
+    /// (~5 s). Includes recovery gating and local queue backpressure; this is neither
+    /// decoded-frame cadence nor compositor/display feedback. It cannot identify a cause.
+    pub max_submit_gap_ms: u64,
 }
 
 /// Port of `NativeMediaPipeline`.
@@ -163,8 +176,11 @@ pub struct NativeMediaPipeline {
     gate_until_idr: bool,
     last_control_recovery_ms: Option<u64>,
     last_keyframe_request_ms: Option<u64>,
-    last_frame_ms: Option<u64>,
-    max_frame_gap_ms: u64,
+    assembly_cadence: Cadence,
+    submit_cadence: Cadence,
+    decoded_this_window: u32,
+    last_submit_ms: Option<u64>,
+    max_submit_gap_ms: u64,
     max_decode_ms: f64,
     last_health_log_ms: Option<u64>,
     last_remb_ms: Option<u64>,
@@ -209,8 +225,11 @@ impl NativeMediaPipeline {
             gate_until_idr: false,
             last_control_recovery_ms: None,
             last_keyframe_request_ms: None,
-            last_frame_ms: None,
-            max_frame_gap_ms: 0,
+            assembly_cadence: Cadence::default(),
+            submit_cadence: Cadence::default(),
+            decoded_this_window: 0,
+            last_submit_ms: None,
+            max_submit_gap_ms: 0,
             max_decode_ms: 0.0,
             last_health_log_ms: None,
             last_remb_ms: None,
@@ -252,8 +271,11 @@ impl NativeMediaPipeline {
         self.gate_until_idr = false;
         self.last_keyframe_request_ms = None;
         self.last_control_recovery_ms = None;
-        self.last_frame_ms = None;
-        self.max_frame_gap_ms = 0;
+        self.assembly_cadence = Cadence::default();
+        self.submit_cadence = Cadence::default();
+        self.decoded_this_window = 0;
+        self.last_submit_ms = None;
+        self.max_submit_gap_ms = 0;
         self.max_decode_ms = 0.0;
         self.last_health_log_ms = None;
         self.video_width = 0;
@@ -313,8 +335,10 @@ impl NativeMediaPipeline {
             sender,
             gate_until_idr,
             decode_stats,
-            last_frame_ms,
-            max_frame_gap_ms,
+            assembly_cadence,
+            submit_cadence,
+            last_submit_ms,
+            max_submit_gap_ms,
             frames_this_window,
             frames_submitted,
             jitter_samples,
@@ -327,6 +351,7 @@ impl NativeMediaPipeline {
             packet,
             now_ms,
             |au, wait_ms| {
+                assembly_cadence.record(now_ms);
                 *jitter_samples += 1;
                 *jitter_sum_ms += wait_ms;
                 *jitter_max_ms = (*jitter_max_ms).max(wait_ms);
@@ -348,11 +373,12 @@ impl NativeMediaPipeline {
                 }
                 match video_sink.submit(au, now_ms) {
                     SubmitOutcome::Accepted => {
-                        if let Some(last) = *last_frame_ms {
-                            *max_frame_gap_ms =
-                                (*max_frame_gap_ms).max(now_ms.saturating_sub(last));
+                        submit_cadence.record(now_ms);
+                        if let Some(last) = *last_submit_ms {
+                            *max_submit_gap_ms =
+                                (*max_submit_gap_ms).max(now_ms.saturating_sub(last));
                         }
-                        *last_frame_ms = Some(now_ms);
+                        *last_submit_ms = Some(now_ms);
                         *frames_this_window += 1;
                         *frames_submitted += 1;
                     }
@@ -453,6 +479,13 @@ impl NativeMediaPipeline {
             self.stats.bitrate_kbps = ((self.bitrate_window_bytes * 8) / window_ms) as i32;
             self.stats.frames_per_second =
                 f64::from(self.frames_this_window) * 1000.0 / window_ms as f64;
+            self.decode_stats.assembled_aus_per_second =
+                f64::from(self.jitter_samples) * 1000.0 / window_ms as f64;
+            self.decode_stats.decoded_frames_per_second =
+                f64::from(self.decoded_this_window) * 1000.0 / window_ms as f64;
+            self.decode_stats.assembly_intervals = self.assembly_cadence.snapshot();
+            self.decode_stats.submit_intervals = self.submit_cadence.snapshot();
+            self.decoded_this_window = 0;
             self.stats.packets_lost = self.video_stats.dropped as i32;
             self.stats.frames_lost = self.video_stats.dropped as i32;
             self.stats.renderer_frames_received = self.video_stats.frames as i32;
@@ -487,10 +520,16 @@ impl NativeMediaPipeline {
                 self.last_health_log_ms = Some(now_ms);
                 tracing::info!(
                     target: LOG,
-                    fps = format_args!("{:.1}", self.stats.frames_per_second),
+                    decoder_input_fps = format_args!("{:.1}", self.stats.frames_per_second),
                     bitrate_kbps = self.stats.bitrate_kbps,
                     bitrate_limit_kbps = self.stats.bitrate_limit_kbps,
-                    max_frame_gap_ms = self.max_frame_gap_ms,
+                    max_submit_gap_ms = self.max_submit_gap_ms,
+                    submit_p50_ms = self.decode_stats.submit_intervals.p50_ms,
+                    submit_p95_ms = self.decode_stats.submit_intervals.p95_ms,
+                    submit_p99_ms = self.decode_stats.submit_intervals.p99_ms,
+                    decoded_fps = self.decode_stats.decoded_frames_per_second,
+                    queue_wait_ms = self.decode_stats.queue_wait.avg_ms,
+                    decode_call_ms = self.decode_stats.decode_call.avg_ms,
                     max_decode_ms = format_args!("{:.1}", self.max_decode_ms),
                     dropped = self.video_stats.dropped,
                     nacks = self.video_stats.nacks,
@@ -499,10 +538,10 @@ impl NativeMediaPipeline {
                     decode_queue_drops = self.decode_stats.dropped_full,
                     decode_errors = self.decode_stats.decode_errors,
                     resolution = format_args!("{}x{}", self.video_width, self.video_height),
-                    "fps={:.1} bitrate={}kbps maxFrameGap={}ms maxDecode={:.1}ms dropped={} nacks={} resyncs={} waitingKeyframe={} resolution={}x{}",
+                    "decoderInputFps={:.1} bitrate={}kbps maxSubmitGap={}ms maxDecode={:.1}ms dropped={} nacks={} resyncs={} waitingKeyframe={} resolution={}x{}",
                     self.stats.frames_per_second,
                     self.stats.bitrate_kbps,
-                    self.max_frame_gap_ms,
+                    self.max_submit_gap_ms,
                     self.max_decode_ms,
                     self.video_stats.dropped,
                     self.video_stats.nacks,
@@ -511,8 +550,8 @@ impl NativeMediaPipeline {
                     self.video_width,
                     self.video_height,
                 );
-                self.decode_stats.max_frame_gap_ms = self.max_frame_gap_ms;
-                self.max_frame_gap_ms = 0;
+                self.decode_stats.max_submit_gap_ms = self.max_submit_gap_ms;
+                self.max_submit_gap_ms = 0;
                 self.max_decode_ms = 0.0;
             }
         }
@@ -581,6 +620,12 @@ impl NativeMediaPipeline {
             self.gate_until_idr = true;
         }
         self.decode_stats.frames_decoded += feedback.frames;
+        self.decoded_this_window += feedback.frames;
+        self.decode_stats.timing_samples_dropped += feedback.timing_samples_dropped;
+        if feedback.queue_wait.samples > 0 {
+            self.decode_stats.queue_wait = feedback.queue_wait;
+            self.decode_stats.decode_call = feedback.decode_call;
+        }
         self.decode_stats.decode_errors += feedback.errors;
         if feedback.decode.samples > 0 {
             self.decode_stats.decode = feedback.decode;
@@ -1286,21 +1331,54 @@ mod tests {
         h.pipeline.push_video_rtp(&p, t);
         let (p, t) = idr(1, 500);
         h.pipeline.push_video_rtp(&p, t);
-        assert_eq!(h.pipeline.max_frame_gap_ms, 500);
+        assert_eq!(h.pipeline.max_submit_gap_ms, 500);
         h.pipeline.tick(1000);
         assert_eq!(
-            h.pipeline.max_frame_gap_ms, 0,
+            h.pipeline.max_submit_gap_ms, 0,
             "first window logs and resets"
         );
         let (p, t) = idr(2, 1100);
         h.pipeline.push_video_rtp(&p, t);
         h.pipeline.tick(2100);
         assert_eq!(
-            h.pipeline.max_frame_gap_ms, 600,
+            h.pipeline.max_submit_gap_ms, 600,
             "kept until the next 5 s log"
         );
         h.pipeline.tick(6000);
-        assert_eq!(h.pipeline.max_frame_gap_ms, 0);
+        assert_eq!(h.pipeline.max_submit_gap_ms, 0);
+    }
+
+    #[test]
+    fn submission_gap_includes_local_backpressure_without_decoder_output() {
+        let mut s = scripted();
+        s.pipeline.tick(0);
+        for (seq, time, drop) in [(0, 0, false), (1, 16, true), (2, 32, false)] {
+            *s.drop_next.lock() = drop;
+            let (packet, now) = idr(seq, time);
+            s.pipeline.push_video_rtp(&packet, now);
+        }
+        s.pipeline.tick(1000);
+        let stats = s.pipeline.decode_stats();
+        // Packets arrived every 16 ms, but a full local queue rejected the middle AU.
+        // The scripted decoder delivered no output, let alone a displayed frame.
+        assert_eq!(stats.max_submit_gap_ms, 32);
+        assert_eq!(stats.dropped_full, 1);
+        assert_eq!(stats.frames_decoded, 0);
+        assert_eq!(stats.assembled_aus_per_second, 3.0);
+        assert_eq!(stats.decoded_frames_per_second, 0.0);
+        assert_eq!(stats.assembly_intervals.max_ms, 16);
+        assert_eq!(stats.submit_intervals.max_ms, 32);
+        assert_eq!(stats.submit_intervals.samples, 1);
+        assert_eq!(s.pipeline.stats().frames_per_second, 2.0);
+        s.pipeline.reset();
+        assert_eq!(s.pipeline.decode_stats().max_submit_gap_ms, 0);
+        assert_eq!(s.pipeline.decode_stats().submit_intervals.samples, 0);
+        let (packet, now) = idr(0, 2000);
+        s.pipeline.push_video_rtp(&packet, now);
+        assert_eq!(
+            s.pipeline.max_submit_gap_ms, 0,
+            "new session has no prior gap"
+        );
     }
 
     #[test]

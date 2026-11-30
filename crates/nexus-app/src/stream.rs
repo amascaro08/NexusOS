@@ -403,6 +403,8 @@ struct FrameMeta {
     ambient: Arc<AmbientSampler>,
     /// NexusOS: "Smooth playback" is on ([`crate::frame_pacer`]).
     smooth: AtomicBool,
+    /// Decoded frames omitted when the bounded pacer input was full (app lifetime).
+    pacer_input_drops: AtomicU64,
     /// NexusOS: bumped when a stream ends, so paced frames of the old stream are dropped.
     epoch: AtomicU64,
 }
@@ -458,7 +460,7 @@ fn observe_frames(mut sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
 /// through on the decoder's thread.
 fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
     let sink = Arc::new(Mutex::new(sink));
-    let (tx, rx) = crossbeam_channel::unbounded::<(u64, Frame)>();
+    let (tx, rx) = crossbeam_channel::bounded::<(u64, Frame)>(2);
     {
         let sink = Arc::clone(&sink);
         let frames = Arc::clone(&frames);
@@ -499,8 +501,16 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
     Box::new(move |frame| {
         if frames.smooth.load(Ordering::Relaxed) {
             let epoch = frames.epoch.load(Ordering::Relaxed);
-            if let Err(err) = tx.send((epoch, frame)) {
-                (sink.lock())(err.into_inner().1);
+            match tx.try_send((epoch, frame)) {
+                Ok(()) => {}
+                Err(crossbeam_channel::TrySendError::Full(_)) => {
+                    // Already-decoded output can be omitted safely; never block the
+                    // decoder or grow a second unbounded queue ahead of the pacer.
+                    frames.pacer_input_drops.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(crossbeam_channel::TrySendError::Disconnected((_, frame))) => {
+                    (sink.lock())(frame);
+                }
             }
         } else {
             (sink.lock())(frame);
@@ -643,6 +653,8 @@ enum InputMsg {
         value: f64,
     },
     ReleaseAll,
+    /// Wake the idle worker after its shared activity flag changes.
+    ActivityChanged,
     Focus(bool),
     Settings(ControllerSettings),
     Guide(nexus_input::system_buttons::SystemButtonConfig),
@@ -716,7 +728,9 @@ impl InputThread {
     }
 
     fn set_active(&self, active: bool) {
-        self.active.store(active, Ordering::Relaxed);
+        if self.active.swap(active, Ordering::Relaxed) != active {
+            self.send(InputMsg::ActivityChanged);
+        }
     }
 
     /// Closes the channel (the thread releases every input and exits) and joins.
@@ -754,6 +768,9 @@ impl InputWorker {
             InputMsg::RightStick { x, y } => self.source.set_right_stick(x, y),
             InputMsg::Trigger { side, value } => self.source.set_trigger(side, value),
             InputMsg::ReleaseAll => self.source.release_all(),
+            InputMsg::ActivityChanged => {
+                self.source.set_active(self.active.load(Ordering::Relaxed));
+            }
             InputMsg::Focus(focused) => self.source.set_input_focused(focused),
             InputMsg::Guide(config) => self.source.set_system_buttons(config),
             InputMsg::Settings(settings) => {
@@ -813,8 +830,21 @@ fn input_loop(mut worker: InputWorker, rx: &Receiver<InputMsg>) {
     let period = Duration::from_millis(POLL_INTERVAL_MS);
     let mut next = Instant::now() + period;
     loop {
-        match rx.recv_deadline(next) {
-            Ok(message) => worker.handle(message),
+        // Inactive ticks are no-ops in GamepadInputSource. Sleep until a command;
+        // activation wakes us immediately and starts a fresh 125 Hz schedule.
+        let was_active = worker.active.load(Ordering::Relaxed);
+        let message = if was_active {
+            rx.recv_deadline(next)
+        } else {
+            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        match message {
+            Ok(message) => {
+                worker.handle(message);
+                if !was_active && worker.active.load(Ordering::Relaxed) {
+                    next = Instant::now() + period;
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {
                 worker.tick();
                 next += period;
@@ -1311,6 +1341,7 @@ impl HostCore {
             snapshot.pipeline_stats_ready = report.generation > 0;
             snapshot.decode_stats = report.decode;
             snapshot.video_stats = report.video;
+            snapshot.pacer_input_drops = self.frames.pacer_input_drops.load(Ordering::Relaxed);
             snapshot.decode_ms_avg = report.decode.decode.avg_ms;
             snapshot.decode_ms_max = report.decode.decode.max_ms;
             snapshot.jitter_ms_avg = report.decode.jitter.avg_ms;
@@ -1506,6 +1537,36 @@ mod tests {
         fn flush(&mut self) {
             self.flushes.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    #[test]
+    fn stalled_pacer_output_keeps_decoder_input_bounded_and_nonblocking() {
+        let frames = Arc::new(FrameMeta::default());
+        frames.smooth.store(true, Ordering::Relaxed);
+        let (entered, ready) = crossbeam_channel::bounded(1);
+        let (release, resume) = crossbeam_channel::bounded(1);
+        let mut first = true;
+        let sink: FrameSink = Box::new(move |_| {
+            if first {
+                first = false;
+                entered.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        });
+        let mut decoder = FakeDecoder {
+            sink: paced_frames(sink, Arc::clone(&frames)),
+            flushes: Arc::new(AtomicUsize::new(0)),
+        };
+        decoder.decode(&[1, 1], Instant::now()).unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The output thread is deliberately held. Only two decoded frames may wait
+        // ahead of it; the rest are omitted without blocking this decoder caller.
+        for _ in 0..32 {
+            decoder.decode(&[1, 1], Instant::now()).unwrap();
+        }
+        let dropped = frames.pacer_input_drops.load(Ordering::Relaxed);
+        release.send(()).unwrap();
+        assert_eq!(dropped, 30);
     }
 
     /// The scripted physical controller plus every rumble it received.
