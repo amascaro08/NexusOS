@@ -29,10 +29,17 @@ See [ICE, RFC 8445](https://www.rfc-editor.org/rfc/rfc8445).
 
 Microsoft documents the browser Remote Play product in its
 [April 2025 announcement](https://news.xbox.com/en-us/2025/04/16/xbox-april-update-buy-games-xbx-app-stream-your-own-game-console/).
-It does not document the proprietary xHome handshake there. The implementation
-comparisons below are primary open-source observations, not a guarantee of the
-current Xbox website's exact wire behavior. No authenticated website capture from
-the owner's phone/Ally was available for this audit.
+It does not document the proprietary xHome handshake there. The public Xbox
+`play/consoles` page was also inspected without signing in: 39 initial script URLs
+were checked. Its [8128.1aca8038 client chunk](https://assets.play.xbox.com/playxbox/static/js/8128.1aca8038.chunk.js)
+passes session `serverDetails` as connection `serverInfo` and contains IPv4/IPv6
+endpoint and `stunServerAddresses` fields. Retrieved bytes had SHA-256
+`b8f69c5f1c14e589eb665b84ad36dcff54f25e82cbac2640998a8766b32e50d2`.
+This verifies the fields exist in a current public client bundle; it does not prove
+which runtime route/relay or candidate wire representation the owner's successful
+session selected. Lazy-loaded modules were not exhaustively inspected. The
+comparisons below include primary open-source implementation observations. No
+authenticated website capture from the owner's phone/Ally was available.
 
 ## Verified differences and existing coverage
 
