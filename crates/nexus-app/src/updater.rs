@@ -44,6 +44,12 @@ pub enum UpdateStatus {
         done: u64,
         total: u64,
     },
+    Verifying {
+        version: String,
+    },
+    Installing {
+        version: String,
+    },
     /// Installed; takes effect after restart.
     Ready {
         version: String,
@@ -152,7 +158,10 @@ impl Updater {
     fn busy(&self) -> bool {
         matches!(
             *self.status.read(),
-            UpdateStatus::Checking | UpdateStatus::Downloading { .. }
+            UpdateStatus::Checking
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Verifying { .. }
+                | UpdateStatus::Installing { .. }
         )
     }
 
@@ -311,6 +320,10 @@ async fn install(
             repaint();
         }
     }
+    *status.write() = UpdateStatus::Verifying {
+        version: version.clone(),
+    };
+    repaint();
     let actual = hex(&Sha256::digest(&data));
     if actual != expected {
         return Err(format!(
@@ -319,6 +332,10 @@ async fn install(
         ));
     }
 
+    *status.write() = UpdateStatus::Installing {
+        version: version.clone(),
+    };
+    repaint();
     let target = target.to_owned();
     tokio::task::spawn_blocking(move || replace_appimage(&target, &data))
         .await

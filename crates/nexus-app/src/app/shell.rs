@@ -655,6 +655,10 @@ impl App {
         let library_handle = self.controllers.library.clone();
         let user_handle = self.user_data.handle();
         let wifi = self.nexus.wifi.read();
+        let reporting_status = self.nexus.reporter.as_ref().map_or_else(
+            || "Reporting is unavailable in this build.".to_owned(),
+            |r| r.status(),
+        );
         let actions = library_handle.with(|library| {
             let user = user_handle.read();
             let cx = DashCtx {
@@ -673,6 +677,7 @@ impl App {
                 boot_session: &self.nexus.boot,
                 boot_session_busy: self.nexus.boot_job.is_some(),
                 wifi: &wifi,
+                reporting_status: &reporting_status,
             };
             self.nexus.dashboard.show(ui, &cx)
         });
@@ -778,6 +783,11 @@ impl App {
                 } else if let Some(u) = &self.nexus.updater {
                     u.install();
                 }
+            }
+            DashAction::RestartForUpdate if self.controllers.stream.with(|s| s.active) => {
+                self.nexus
+                    .dashboard
+                    .show_toast("Finish your game first, then restart to update.", now);
             }
             DashAction::RestartForUpdate => match crate::updater::restart() {
                 Ok(()) => self.nexus.exit = true,
@@ -1435,6 +1445,31 @@ mod zoom_tests {
         assert_eq!(ui_zoom(3840.0, 2160.0, 2.0), 1.25);
         // gamescope Xwayland: winit guesses a scale factor of 3 → 1.5 effective.
         assert_eq!(ui_zoom(1920.0, 1080.0, 3.0), 0.5);
+    }
+
+    #[test]
+    fn update_restart_is_deferred_while_a_stream_is_active() {
+        let settings = crate::state::AppSettings::default();
+        let fixture = crate::app::Detached::new(settings.clone());
+        fixture.stream.write().active = true;
+        let mut app = super::App::detached(
+            fixture.controllers,
+            crate::settings::SettingsStore::in_memory(settings),
+        );
+        app.dash_action(
+            &egui::Context::default(),
+            crate::ui::nexus::DashAction::RestartForUpdate,
+        );
+        assert!(!app.nexus.exit);
+        assert!(
+            app.nexus
+                .dashboard
+                .toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Finish your game")
+        );
     }
 
     #[test]

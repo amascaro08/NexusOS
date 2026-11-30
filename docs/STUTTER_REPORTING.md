@@ -7,7 +7,7 @@ ask Codex to review the repository's reports when you want investigation and fix
 
 ## Set up on the Ally
 
-1. Update NexusOS. Open Settings → About → Set up GitHub reporting. Desktop Mode is
+1. Update NexusOS. Open Settings → About & diagnostics → Set up GitHub reporting. Desktop Mode is
    convenient for the one-time browser and clipboard steps; the setup modal also has
    controller navigation, paste and an on-screen token keyboard.
 2. Follow **Create a fine-grained GitHub token**. Select only the NexusOS repository,
@@ -18,7 +18,7 @@ ask Codex to review the repository's reports when you want investigation and fix
    `nexusos-diagnostics` in the OS credential store, separately from Xbox sign-in.
    Unlock the credential store in Desktop Mode if necessary. There is no plaintext
    fallback. Never paste the token into chat, issues, source files or command lines.
-4. Enable **Automatically submit stutter reports** in About after reading the notice.
+4. Enable **Automatically submit stutter reports** in About & diagnostics after reading the notice.
    Alternatively leave it off and use **Submit saved stutter report** explicitly.
    Saving a credential alone does not enable automatic uploads.
 
@@ -34,7 +34,7 @@ NexusOS follows GitHub's [rate-limit/backoff guidance](https://docs.github.com/e
 ## Capture and review
 
 - Play normally. Automatic detection observes decoder-input intervals and mailbox
-  delivery gaps. Settings → Streaming has a stutter threshold (50, 100 or 250 ms);
+  delivery gaps. Settings → About & diagnostics has a stutter threshold (50, 100 or 250 ms);
   detection also requires at least two requested frame intervals. Requested FPS is
   labelled as a preference, not a measured source/display rate.
 - Mark a visible problem with **Mark a stutter** in the guide, or map that action to

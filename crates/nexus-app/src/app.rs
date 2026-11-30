@@ -1530,7 +1530,9 @@ mod tests {
             .expect("settings tab")
             .click();
         h.run_steps(2);
-        // The Settings page scrolls and the row can sit below the visible area, so
+        h.get_by_label("Streaming").click();
+        h.run_steps(2);
+        // The Streaming category scrolls and the row can sit below the visible area, so
         // activate it through accessibility (as a screen reader or controller would)
         // rather than a pointer click at its position.
         h.get_by_label("Advanced streaming & controller settings")
@@ -1538,6 +1540,79 @@ mod tests {
         h.run_steps(2);
         drop(h);
         assert!(app.settings_open());
+    }
+
+    #[test]
+    fn settings_categories_are_reachable_and_back_returns_to_hub() {
+        use crate::ui::nexus::screens::SettingsSection;
+        use crate::ui::nexus::{DashNav, Tab};
+        for section in SettingsSection::ALL {
+            let (_fixture, mut app) = detached(AuthState::Authenticated);
+            app.nexus
+                .dashboard
+                .set_tab(&egui::Context::default(), Tab::Settings);
+            let mut h = harness(&mut app);
+            h.run_steps(3);
+            h.get_by_label(section.title()).click_accesskit();
+            h.run_steps(3);
+            h.get_by_label("All settings");
+            assert!(
+                focus_nav::unreachable_by_controller(&h).is_empty(),
+                "{section:?}"
+            );
+            drop(h);
+            assert_eq!(app.nexus.dashboard.settings_section, Some(section));
+            app.nexus
+                .dashboard
+                .on_nav(&egui::Context::default(), DashNav::Back);
+            assert_eq!(app.nexus.dashboard.tab(), Tab::Settings);
+            assert!(app.nexus.dashboard.settings_section.is_none());
+            let mut h = harness(&mut app);
+            h.run_steps(2);
+            h.get_by_label("Network");
+            h.get_by_label("Controller");
+        }
+    }
+
+    #[test]
+    fn empty_browsing_offers_recovery_and_library_filter_reset() {
+        use crate::ui::nexus::Tab;
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Cloud);
+        fixture.library.write().last_error = "offline".into();
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Try again").click();
+        h.run_steps(2);
+        assert!(
+            drain(&fixture.library_commands)
+                .iter()
+                .any(|c| matches!(c, LibraryCommand::Refresh { force: true }))
+        );
+        h.get_by_label("Network settings").click();
+        h.run_steps(2);
+        h.get_by_label("All settings");
+        drop(h);
+        assert_eq!(
+            app.nexus.dashboard.settings_section,
+            Some(crate::ui::nexus::screens::SettingsSection::Network)
+        );
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Library);
+        app.nexus.dashboard.library_filter =
+            crate::ui::nexus::screens::LibraryFilterKind::Favourites;
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Show full library").click();
+        h.run_steps(2);
+        drop(h);
+        assert_eq!(
+            app.nexus.dashboard.library_filter,
+            crate::ui::nexus::screens::LibraryFilterKind::All
+        );
     }
 
     #[test]
@@ -1857,6 +1932,24 @@ mod tests {
                 Ok(image) => image.save(out.join(format!("{name}.png"))).unwrap(),
                 Err(e) => panic!("render failed: {e}"),
             }
+        }
+        for section in crate::ui::nexus::screens::SettingsSection::ALL {
+            app.nexus.guide_open = false;
+            app.nexus
+                .dashboard
+                .set_tab(&egui::Context::default(), Tab::Settings);
+            app.nexus.dashboard.settings_section = Some(section);
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .wgpu()
+                .build_ui(|ui| app.show_in(ui));
+            h.run_steps(5);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("settings-{section:?}.png")))
+                .unwrap();
         }
     }
 

@@ -221,3 +221,13 @@ The supplied attachment ends during section 29's interpolation research list. No
 additional requirements beyond that text have been inferred. AppImage delivery,
 GPL-3.0-only compliance, native egui/wgpu and recovery to Steam remain requirements
 through every phase. Existing working components stay unless an ADR justifies a change.
+
+## UX evolution — v0.1.29
+
+- [x] Replace the long Settings page with a controller-friendly category hub and Back navigation.
+- [x] Separate guide Game/Quick Settings actions; retain return-to-play and direct quick-access entry.
+- [x] Show truthful download, verification and installation states; defer restart during gameplay.
+- [x] Add actionable browsing empty/error states, filter reset and Remote Play diagnostic actions.
+- [x] Display report status beside setup; show feedback after a controller stutter marker.
+- [ ] Validate controller flow and text at original Ally scale, including device brightness/volume controls.
+- [ ] Continue frame identity propagation and separation of packet assembly from ordered release wait.
