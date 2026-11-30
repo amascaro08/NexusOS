@@ -10,7 +10,7 @@
 //! gates on the next IDR exactly as it does after a jitter-buffer drop.
 //!
 //! Decoder feedback (bad data, decode latency, frame size) flows back to the pipeline
-//! through shared atomics that the pipeline polls with [`DecodeThread::take_feedback`],
+//! through bounded timing samples and shared atomics that the pipeline polls with [`DecodeThread::take_feedback`],
 //! so the decode thread never calls into the pipeline either.
 
 use std::sync::Arc;
@@ -83,14 +83,71 @@ pub struct DecodeFeedback {
     pub decode: DecodeLatency,
     /// Time an access unit waited in the queue plus the synchronous `decode()` call.
     pub queue: DecodeLatency,
+    /// Complete paired samples; queue wait excludes the synchronous decoder call.
+    pub queue_wait: DecodeLatency,
+    pub decode_call: DecodeLatency,
+    pub timing_samples_dropped: u32,
     /// Size of the latest decoded frame, when one arrived.
     pub resolution: Option<(u32, u32)>,
 }
 
+/// A bounded channel keeps wait/call measurements paired even when feedback is read
+/// concurrently. Overflow discards diagnostics, never video or transport work.
+const TIMING_CAPACITY: usize = 64;
+
+struct Timings {
+    tx: Sender<(u32, u64, u64)>,
+    rx: Receiver<(u32, u64, u64)>,
+    dropped: AtomicU32,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        let (tx, rx) = crossbeam_channel::bounded(TIMING_CAPACITY);
+        Self {
+            tx,
+            rx,
+            dropped: AtomicU32::new(0),
+        }
+    }
+}
+
+impl Timings {
+    fn record(&self, generation: u32, wait: Duration, call: Duration) {
+        if self
+            .tx
+            .try_send((generation, wait.as_micros() as u64, call.as_micros() as u64))
+            .is_err()
+        {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn take(&self, generation: u32) -> (DecodeLatency, DecodeLatency, u32) {
+        let (mut count, mut wait_sum, mut wait_max, mut call_sum, mut call_max) = (0, 0, 0, 0, 0);
+        for (sample_generation, wait, call) in self.rx.try_iter().take(TIMING_CAPACITY) {
+            if sample_generation != generation {
+                continue;
+            }
+            count += 1;
+            wait_sum += wait;
+            wait_max = wait_max.max(wait);
+            call_sum += call;
+            call_max = call_max.max(call);
+        }
+        (
+            DecodeLatency::from_window(count, wait_sum, wait_max),
+            DecodeLatency::from_window(count, call_sum, call_max),
+            self.dropped.swap(0, Ordering::Relaxed),
+        )
+    }
+}
+
 /// Window accumulator shared between the owning thread, the decoder's output callback and
-/// the pipeline. Everything is an atomic so no path ever blocks on another.
+/// the pipeline. Counters are atomic; paired timings use a bounded non-blocking channel.
 #[derive(Default)]
 struct Shared {
+    timings: Timings,
     generation: AtomicU32,
     want_keyframe: AtomicBool,
     frames: AtomicU32,
@@ -113,6 +170,8 @@ impl Shared {
     }
 
     fn take_feedback(&self) -> DecodeFeedback {
+        let (queue_wait, decode_call, timing_samples_dropped) =
+            self.timings.take(self.generation.load(Ordering::Acquire));
         let frames = self.frames.swap(0, Ordering::Relaxed);
         let queue_count = self.queue_count.swap(0, Ordering::Relaxed);
         let packed = self.resolution.load(Ordering::Relaxed);
@@ -130,6 +189,9 @@ impl Shared {
                 self.queue_sum_us.swap(0, Ordering::Relaxed),
                 self.queue_max_us.swap(0, Ordering::Relaxed),
             ),
+            queue_wait,
+            decode_call,
+            timing_samples_dropped,
             resolution: (packed != 0).then_some(((packed >> 32) as u32, packed as u32)),
         }
     }
@@ -328,7 +390,11 @@ fn run<D: VideoDecoder>(
                 if generation != applied_generation {
                     continue; // queued before a reset: belongs to the previous stream
                 }
-                match decoder.decode(&data, t_received) {
+                let started = Instant::now();
+                let waited = started.saturating_duration_since(t_received);
+                let result = decoder.decode(&data, t_received);
+                shared.timings.record(generation, waited, started.elapsed());
+                match result {
                     Ok(()) => {}
                     Err(
                         MediaError::BadData
@@ -470,6 +536,25 @@ mod tests {
             DecodeLatency::from_window(0, 0, 0),
             DecodeLatency::default()
         );
+    }
+
+    #[test]
+    fn paired_timings_are_bounded_and_distinguish_wait_from_decode_call() {
+        let timings = Timings::default();
+        for _ in 0..TIMING_CAPACITY + 3 {
+            timings.record(0, Duration::from_millis(12), Duration::from_millis(3));
+        }
+        let (wait, call, dropped) = timings.take(0);
+        assert_eq!(wait.samples, TIMING_CAPACITY as u32);
+        assert_eq!(wait.avg_ms, 12.0);
+        assert_eq!(call.avg_ms, 3.0);
+        assert_eq!(dropped, 3);
+        let (wait, call, dropped) = timings.take(0);
+        assert_eq!((wait.samples, call.samples, dropped), (0, 0, 0));
+        timings.record(0, Duration::from_secs(5), Duration::from_secs(2));
+        timings.record(1, Duration::from_millis(1), Duration::from_millis(2));
+        let (wait, call, _) = timings.take(1);
+        assert_eq!((wait.samples, wait.avg_ms, call.avg_ms), (1, 1.0, 2.0));
     }
 
     #[test]

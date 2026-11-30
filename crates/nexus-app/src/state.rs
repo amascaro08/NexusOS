@@ -228,6 +228,8 @@ pub struct StreamSnapshot {
     pub gpu_video: bool,
     /// `videoFrameSerial`: increments per decoded frame; 0 until the first frame.
     pub video_frame_serial: u64,
+    /// Cumulative bounded-pacer input drops since application start, not frame loss.
+    pub pacer_input_drops: u64,
     /// `outputHeight` / `upscaled` as reported by the renderer.
     pub output_height: u32,
     pub upscaled: bool,
@@ -243,11 +245,11 @@ pub struct StreamSnapshot {
     /// and maximum over the pipeline's 1 s stats window.
     pub jitter_ms_avg: f64,
     pub jitter_ms_max: f64,
-    /// Present time: decoder output → the GPU completed the submission that drew the
+    /// Estimated render-completion age: decoder output → GPU completed submission for the
     /// frame (`VideoRenderer::last_present_latency_ms`). wgpu runs that completion callback
     /// only when the device is polled, i.e. on the next UI frame's submit, so the value is
     /// an upper bound quantised to the UI frame period (docs/perf.md, "frame age at GPU
-    /// done").
+    /// done"). This does not measure compositor presentation or actual display timing.
     pub present_ms: f64,
     /// `GamepadInputSource::connected` / `controllerName`.
     pub controller_connected: bool,

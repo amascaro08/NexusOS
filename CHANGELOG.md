@@ -2,6 +2,36 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.25] - 2026-11-30
+
+### Added
+- Detailed streaming stats now show separate assembled access-unit and decoded-output
+  rates, plus average/p50/p95/p99/max cadence for the last 256 assembly and decoder-input
+  intervals. These measure pipeline stages, not actual display presentation.
+- Separate decoder queue-wait and synchronous decode-call timings. A bounded telemetry
+  channel keeps paired samples consistent and counts omitted samples instead of
+  blocking media work. Save logs includes the new periodic health fields.
+
+### Improved
+- The disconnected streaming-input worker sleeps until a command arrives instead of
+  waking 125 times per second. Connected gameplay keeps its fixed 125 Hz input cadence.
+- Smooth playback's incoming decoded-frame queue is now bounded at two. If its output
+  stalls, additional decoded output is omitted and counted rather than accumulating
+  memory or blocking the decoder; compressed reference frames are unaffected.
+
+### Fixed
+- Streaming diagnostics distinguish decoder input FPS/submission gaps from displayed
+  frames. Render-completion age is labelled as an upper-bound estimate; actual display
+  FPS/timing is explicitly unavailable. Gaps alone no longer imply a Wi-Fi cause.
+- Disabled RGB control waits for commands rather than waking every 50 ms. Active
+  fades retain their cadence; battery-life impact still needs device measurement.
+- macOS builds no longer reference the unavailable gilrs controller backend while
+  checking for a Steam virtual controller.
+
+### Documentation
+- Audit of the v0.1.24 baseline and staged evolution roadmap, including a dedicated
+  battery-efficiency workstream and explicit hardware validation requirements.
+
 ## [0.1.24] - 2026-11-30
 
 ### Added

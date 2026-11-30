@@ -507,7 +507,15 @@ fn run(mut backend: Box<dyn Backend>, rx: &Receiver<Msg>) {
     let mut last_write = Instant::now() - Duration::from_secs(10);
     let mut last_tick = Instant::now();
     loop {
-        match rx.recv_timeout(TICK) {
+        // No colour target means RGB control is disabled. Wait for a command instead
+        // of waking twenty times a second to do nothing. Target changes and Stop still
+        // wake the worker immediately; active fades retain their existing cadence.
+        let message = if target.is_some() {
+            rx.recv_timeout(TICK)
+        } else {
+            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        match message {
             Ok(Msg::Target(t)) => {
                 if t.is_none() && target.is_some() {
                     backend.restore();

@@ -20,6 +20,186 @@
 * Library providers: Steam (installed games via `steam://rungameid`), Heroic (Epic/GOG),
   emulators (EmulationStation/ES-DE launch), each behind `providers::LibraryProvider`.
 * Locally installed PC Game Pass titles (explicitly out of scope for the initial release).
-* Achievements and friends (Xbox Live social APIs).
+* Achievements and friends (Xbox Live social APIs; included in the evolution plan below).
 * Display refresh-rate selection inside gamescope; per-game performance profiles.
 * Localisation of the NexusOS dashboard strings.
+
+## Evolution plan
+
+Reviewed 2026-11-30 against `d1771d9` / v0.1.24. The milestones above record the original
+delivery plan. This section tracks the advanced streaming and gaming-shell brief.
+Evidence and measurement boundaries: [STREAMING_AUDIT.md](STREAMING_AUDIT.md).
+
+### Audit and baseline
+
+- [x] Connect this workspace to the existing repository and fetch branches/tags.
+- [x] Inspect workspace, architecture, five ADRs, release history, CI, packaging,
+  updater, tests and the principal streaming paths.
+- [x] Verify current published release and successful baseline GitHub workflow runs.
+- [x] Correct misleading submission/presentation labels in the first working change.
+- [x] Record existing functionality and documentation drift.
+- [ ] Complete a reproducible Linux build, clippy, test and headless-render baseline
+  for the changed branch using the pinned toolchain.
+- [ ] Capture original ROG Ally baseline: 60/120 Hz, power/thermal state, network
+  type, negotiated stream settings, input latency and long-session frame timing.
+- [ ] Refresh upstream research per implementation slice: record current commit,
+  licence, relevant pattern and compatibility before incorporating any code.
+
+### Phase one — streaming performance and reliability
+
+v0.1.25 increment: bounded 256-interval assembly/submission cadence statistics,
+independent assembly/decoded-output rates, paired queue-wait/decode-call timings,
+bounded pacer input with overflow diagnostics, and truthful HUD/health-log labels.
+The existing engine and default streaming settings are preserved. End-to-end RTP
+identity, actual compositor timing, event attribution and new pacing modes remain next.
+
+1. **Truthful end-to-end telemetry.** First correct existing labels; then propagate
+   RTP identity/timestamps through assembly, decode, pacer, mailbox and GPU work.
+   Separate assembly duration from waiting behind earlier incomplete frames and queue
+   wait from decode execution. Add bounded per-stage interval distributions (average,
+   p50/p95/p99/max), independent FPS, queue/counter events, audio health and measured
+   resource metrics. Report unavailable compositor/display feedback explicitly.
+2. **Stutter diagnostics.** Bounded pre/post-event history, configurable severity
+   thresholds scaled to source FPS, controller marker and sanitised report export.
+   Evidence-based attribution with confidence and an Unknown fallback; network loss
+   and a local decoder backlog must be distinguishable in deterministic tests.
+3. **Timestamp pacing.** Preserve the existing opt-in pacer while introducing Ultra
+   Low Latency, Balanced, Smooth and Adaptive modes. Test RTP wrap, duplicates,
+   reordering, clock drift, discontinuities, reconnect and source-rate changes. Bound
+   delay and queues; discard only obsolete decoded output safely.
+4. **Adaptive jitter recovery.** Retain IDR/reference integrity and bounded feedback.
+   Add RTT/jitter/retransmission observations, LAN/internet/cloud preferences and
+   bounded adaptive hold/NACK timing. Extend existing tests with burst release into
+   a saturated decoder, late recovery, timestamp wrap and prolonged missing markers.
+5. **Bitrate control.** Extend the existing REMB loss controller with network evidence,
+   hysteresis, stability windows, cooldowns and per-network ceilings. Test recovery
+   and ensure local rendering delay alone does not reduce network bitrate.
+6. **Rendering and display.** Inspect effective supported present mode and frame
+   latency; benchmark FIFO/Mailbox/Immediate/AutoNoVsync, latency 1/2, 60/120 Hz and
+   VRR on the Ally. Add optional refresh matching only through supported interfaces,
+   with timeout rollback and restoration. No benchmark winner is assumed yet.
+7. **Decode and background work.** Validate existing VA-API and opt-in DMA-BUF with
+   fallback, colour range/space, resolution changes, resource lifetime and screenshot/
+   RGB interaction. Profile background polling, catalogue/artwork, logging, RGB and
+   RealtimeKit before tuning; preserve essential service responsiveness.
+8. **Network resilience.** Extend current NetworkManager, Wi-Fi tuning and reconnect
+   logic with quality history, address/AP changes, suspend/resume and a bounded
+   controller-friendly streaming diagnostic test. Investigate strict NAT using only
+   service-provided traversal/relay capabilities.
+
+Acceptance: deterministic loss/backlog/recovery tests plus comparable device reports;
+no claim of displayed FPS from decoder submissions or GPU completion callbacks.
+
+### Phase two — Nexus Intelligence
+
+- [ ] Local deterministic optimiser with Responsiveness/Balanced/Smoothness, explicit
+  overrides and explanations. Require observation windows, cooldown, hysteresis and
+  rollback before automatic changes; avoid disruptive changes during play.
+- [ ] Minimal local device/network/source/power profiles; opt out, reset and manual
+  selection. Avoid unnecessary identifiers and telemetry uploads.
+- [ ] Optional calibration outside normal gameplay with actual supported decode,
+  pacing/presentation measurements and accept/reject recommendations.
+
+Depends on reliable phase-one measurements; no synthetic hardware results.
+
+### Battery efficiency — required across all phases
+
+Minimise total battery energy while meeting the user's selected quality and latency
+targets. Battery life is a primary acceptance measure, alongside smoothness and input
+responsiveness. Optimise dashboard idle, connection setup, streaming and recovery;
+do not limit this work to a lower-resolution preset.
+
+- [ ] Establish repeatable original Ally measurements: battery discharge watts/Wh,
+  average and peak CPU/GPU load, temperatures, fan behaviour and frame timing. Separate
+  battery power from APU TDP: a 7 W TDP setting does not mean 7 W total device draw.
+  Estimate remaining runtime only from stable measured discharge and usable capacity;
+  mark estimates and unavailable sensors clearly.
+- [ ] Compare supported 60/120 Hz and VRR configurations for 60 FPS streams. Add an
+  opt-in efficient refresh policy with rollback/restoration after validating smoothness.
+  Offer brightness controls and clear user overrides; do not silently dim gameplay.
+- [ ] Prefer validated hardware decode; measure standard VA-API against optional
+  DMA-BUF including fallback costs. Avoid redundant uploads/conversions and keep
+  textures/resources reusable. Confirm RGB/screenshots do not force CPU readback.
+- [ ] Schedule rendering from new frames, input and visible animation deadlines; avoid
+  continuous redraw of idle/hidden screens or rendering a stream faster than useful
+  source/display cadence. Bound diagnostics, notification and background animation cost.
+- [ ] Measure upscaling/sharpening/cleanup cost and bypass optional work for Battery
+  Saver where it raises power without enough visual benefit. Keep interpolation off
+  in efficiency presets unless device measurements demonstrate an acceptable tradeoff.
+- [ ] Reduce/defer artwork/catalogue/update/social work during play; coalesce system
+  polling, back off while idle and avoid repeated D-Bus/process launches. Retain
+  essential battery/thermal warnings, controller handling, keepalives and reconnect.
+- [ ] Measure ambient RGB sampling/LED power, rumble and UI/audio enhancement costs;
+  expose opt-in efficiency controls with per-device/user overrides. Skip work entirely
+  when features are disabled. Do not silently remove feedback or audio clarity.
+- [x] Remove the RGB worker's periodic 50 ms timer while RGB control is disabled;
+  wait for target/stop commands instead. Active fade cadence remains unchanged.
+  This removes unnecessary wakeups; battery-life savings still need measurement.
+- [x] Stop the disconnected streaming-input worker's no-op 125 Hz timer. Commands
+  wake it immediately; connected gameplay retains its fixed 125 Hz schedule.
+- [ ] Extend the existing Battery Saver profile with supported streaming-only power
+  preferences and learned safe limits. Use service-supported profiles/TDP with
+  restoration and rollback; reject reductions that cause sustained frame misses,
+  audio underruns or poor responsiveness. Never hard-code an unvalidated Ally wattage.
+- [ ] Tune bitrate/resolution for energy as well as network quality. Compare 720p and
+  1080p using actual negotiated settings; lower bitrate alone does not guarantee less
+  decoder or display power. Preserve user quality overrides.
+- [ ] Evaluate Wi-Fi power-saving tradeoffs using loss/retransmission/energy evidence.
+  Existing streaming power-saving disablement addressed stalls; do not reverse it
+  blindly. Restore the original network policy after streaming and test suspend/wake.
+- [ ] Nexus Intelligence uses battery/AC/thermal state, observation periods and cooldowns
+  to select proven efficient settings. Avoid profile oscillation and disruptive
+  mid-session display/decoder changes; explain adjustments and allow opt-out/reset.
+- [ ] Publish before/after comparisons at matched brightness, refresh, volume, network,
+  game content, stream resolution/FPS, battery state and ambient temperature. Warm up,
+  repeat runs, record variability and compare Wh per playback hour and stutter/latency
+  distributions. No numerical battery-life improvement without physical measurements.
+
+Already present: Battery Saver requests 720p/60, disables upscaling and prefers hardware
+decode (`profiles.rs`); stream power-profile/TDP preferences and restore-on-exit logic
+also exist. Audit and extend these implementations rather than creating competing
+power managers. Any system change stays explicit, supported and reversible.
+
+### Phase three — audio experience
+
+- [ ] Diagnose application/PipeWire/mixer attenuation and existing speaker processing.
+- [ ] Optional realtime-safe Rust EQ/compression/dialogue/bass/stereo/preamp chain,
+  smooth transitions, clipping telemetry and final limiter. Original must bypass DSP.
+- [ ] Original, Enhanced, Cinema, Night, Headphones and Custom profiles, with output
+  awareness and conservative speaker tuning validated on original Ally hardware.
+- [ ] Output/microphone selection, mute/volume, hotplug without ending video, drift,
+  underrun/overrun diagnostics and guided quiet-speaker checks.
+
+Acceptance: bounded callback work, no callback allocations/blocking, clean bypass,
+safe peak behaviour and reversible explicit system changes.
+
+### Phase four — complete Xbox experience
+
+- [ ] Extend existing authenticated profile/account handling with fields actually
+  available from the services; switching, sign-out, token recovery and entitlements.
+- [ ] Read-only friends/presence/profiles/activity, then achievements and game-detail/
+  guide integration. Respect privacy and poll conservatively; avoid duplicate toasts.
+- [ ] Unified bounded notifications/history/centre, controller navigation, categories,
+  Do Not Disturb and gameplay suppression; verify render cost while streaming.
+- [ ] Smart Resume extends quick connect, recents and reconnect: restore source,
+  preferences and connectivity after wake/network/restart with clear failure states.
+  It cannot restore remote game memory or promise Xbox Quick Resume.
+- [ ] Screenshots, recording and bounded 15/30/60-second replay. Investigate compressed
+  H.264/audio remux first; preserve keyframe/parameter-set/timestamp/sync integrity
+  across resolution changes and reconnect, and honour protected-content restrictions.
+- [ ] Controller-friendly capture gallery with thumbnails, metadata, preview, delete,
+  export and storage controls in standard user directories.
+- [ ] Separately research supported invitations/messaging/party/voice/microphone;
+  keep experimental until legitimate protocols and privacy behaviour are established.
+
+### Phase five — advanced streaming
+
+- [ ] Extend existing FSR with measured GPU sharpening/cleanup/upscaling profiles,
+  colour accuracy, power budgets and bypass when costs outweigh benefits.
+- [ ] Research optional 60→120 Hz interpolation and optical-flow/motion approaches;
+  evaluate licence, artefacts, latency and GPU/power cost before implementation.
+
+The supplied attachment ends during section 29's interpolation research list. No
+additional requirements beyond that text have been inferred. AppImage delivery,
+GPL-3.0-only compliance, native egui/wgpu and recovery to Steam remain requirements
+through every phase. Existing working components stay unless an ADR justifies a change.

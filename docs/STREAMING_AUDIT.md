@@ -1,0 +1,186 @@
+# Streaming evolution audit
+
+Reviewed 2026-11-30. Baseline: `d1771d9b7563329ce47391792a3557a9b5b1048e`,
+workspace v0.1.24, GPL-3.0-only. This is a source/automation audit, not a new hardware
+performance report. Remaining work is tracked in [ROADMAP.md](ROADMAP.md#evolution-plan).
+
+## Repository and delivery
+
+- Origin: <https://github.com/amascaro08/NexusOS>, default branch `main`. Fetched tags
+  v0.1.0–v0.1.24; `origin/claude/sleepy-wright-cmhqyq` has no commits ahead of main.
+- [Latest release](https://github.com/amascaro08/NexusOS/releases/tag/v0.1.24)
+  was verified through GitHub, rather than inferred from the prompt. It includes an
+  AppImage, Flatpak, installer, checksums and Rust dependency licence list.
+- Baseline [CI](https://github.com/amascaro08/NexusOS/actions/runs/46330539013)
+  and [release](https://github.com/amascaro08/NexusOS/actions/runs/46330539316)
+  succeeded for this commit. This does not validate subsequent local changes.
+- Ten crates; native egui 0.37 / wgpu 30, webrtc 0.21.1, FFmpeg 9 bindings, CPAL 0.18.
+  The root manifest requires Rust 1.99 and the toolchain file pins 1.99.1.
+- All five ADRs reviewed: OpenXCloud engine reuse, workspace boundaries, video path,
+  native frontend and reversible Bazzite session. Retain those decisions.
+- CI covers fmt, clippy, workspace tests, cargo-deny, packaging, software-Vulkan smoke
+  and dashboard screenshots. Release builds minimal static FFmpeg on Ubuntu 22.04,
+  validates/runs the AppImage, optionally attaches Flatpak and publishes checksums.
+- User-local install/update/session recovery exists in `packaging/linux`. Updates
+  download release assets and verify checksums; session wrapper preserves Steam
+  fallback and a crash-loop safe mode. Do not replace those flows during streaming work.
+
+## Existing functionality to preserve
+
+The source and changelog already implement authentication/token refresh, cloud
+catalogue, console discovery/wake, shared Remote Play/cloud transport, controller-first
+dashboard/guide, NV12 GPU rendering/FSR, VA-API fallback, experimental opt-in DMA-BUF,
+diagnostic export, Wi-Fi settings with keyboard, Wi-Fi power-saving policy,
+RealtimeKit priority requests, freeze/reconnect watchdog, sleep/wake recovery,
+one-frame smooth-playback pacer, 125 Hz input, RGB, system profiles and quick connect.
+
+The owner reports successful physical original ROG Ally Remote Play with occasional
+stutter. No new device measurements, live account tests or performance gains were
+produced by this audit. Features such as zero-copy, cloud service behaviour and system
+recovery need separate acceptance evidence.
+
+## Measurement findings
+
+| Existing observation | Actual measurement boundary | Limitation / next work |
+| --- | --- | --- |
+| `pipeline.rs` frame gap | Interval between `SubmitOutcome::Accepted` access units | Includes gating/backpressure; neither decode output nor displayed cadence. Renamed `max_submit_gap_ms` in the first change. |
+| `frames_per_second` | Accepted decoder submissions in the bitrate window | HUD now says input FPS; add independent assembly/decode/pacer/render rates. |
+| `renderer_frames_drawn` | Cumulative accepted submissions | Legacy serialised name retained for compatibility and documented; never treat as actual draws. |
+| Jitter wait | First packet seen → AU emitted | Includes assembly and head-of-line waiting; cannot separate them yet. |
+| Decode latency | Submit → decoder output callback | Queue and asynchronous execution may contribute. |
+| Queue latency | Queue wait + synchronous decode call | Not independent queue wait and decoder execution. |
+| `present_ms` | Decode output → GPU-work completion callback observed on device poll | Upper-bound render age quantised by polling. HUD now labels it `render ≤… ms`; no compositor/scanout feedback. |
+| GPU time | Optional GPU timestamp queries | Not total display latency or utilisation. |
+
+`max_submit_gap_ms` is published at health windows (~5 seconds); it is not a rolling
+stutter detector. Its clock only advances the gap when another submission arrives, so
+an ongoing complete freeze is not represented until recovery. Existing watchdogs must
+remain active. The new labels alone do not improve frame pacing or fix stutters.
+
+No reliable actual displayed/presented FPS or compositor timing is wired into the
+current HUD. Report these as unavailable. Remove the assumption that a gap implies
+Wi-Fi: local queue rejection, decode errors and recovery gating also create gaps.
+
+## Streaming algorithms
+
+- `nexus-app/src/frame_pacer.rs` estimates intervals from decoded arrival EMA (0.05),
+  clamps to 6–40 ms, bounds queued decoded frames at two and resets after 200 ms idle.
+  This is a useful existing opt-in path, not timestamp-based or four-mode pacing.
+- `nexus-proto/src/video_jitter.rs` still uses HOLD_MS=200, RENACK_INTERVAL_MS=40,
+  MAX_FRAMES=32 and MAX_NACKS_PER_PACKET=5. It has IDR gating, bounded missing-packet
+  tracking and retransmission tests. Adaptive recovery must retain reference safety.
+- `nexus-stream/src/decode_thread.rs` bounds compressed-AU queue depth at four.
+  Overflow gates pictures until IDR while forwarding parameter sets and rate-limiting
+  keyframe recovery. Bursts released by jitter recovery can interact with this gate.
+- `nexus-stream/src/bitrate.rs` already adjusts REMB ceilings using loss, dropped
+  frames and received bitrate, with a floor and gradual recovery. It lacks RTT/jitter
+  evidence, stability windows and explicit cooldowns. Do not replace it blindly.
+- Presentation preferences already exist in settings/CLI; requested mode is not proof
+  of the effective surface mode. Refresh/VRR/display switching requires further work.
+
+## Documentation drift and debt
+
+Battery scope added at the owner's request: minimise energy across the application,
+not just streaming resolution. `profiles.rs` already supplies a Battery Saver preset
+(720p/60 request, upscaling off, hardware decode preferred). Power-profile/TDP settings
+and restoration exist separately. No battery savings have been measured here; see the
+[battery workstream](ROADMAP.md#battery-efficiency--required-across-all-phases) for
+device measurements, redraw/polling, decoder/copy, display, RGB/audio and network work.
+
+First battery change: the RGB worker in `nexus-platform/src/rgb.rs` previously woke
+every 50 ms even with no colour target. It now blocks on its command channel while
+disabled, and resumes the existing timed fade loop when a target arrives. Stop/channel
+disconnect still wake the worker. This removes that idle timer; it does not establish
+a measured wattage or runtime improvement.
+
+- README and STATUS still described v0.1.0 and no hardware use. Updated to the verified
+  release and owner-reported testing, without claiming universal acceptance.
+- ARCHITECTURE/ADR 0003 describe DMA-BUF as deferred even though an experimental option
+  exists. Keep it optional; update the detailed path documentation with device proof.
+- BAZZITE_INTEGRATION says no polkit or controller reconfiguration, but newer optional
+  buttons/Wi-Fi helpers and session InputPlumber integration exist. Its original
+  user-local installation statement does not describe all optional privileged helpers.
+- STREAMING_PROTOCOLS describes bitrate as server-only adaptation although a REMB
+  client ceiling now exists. The server still decides actual capabilities/bitrate.
+- THIRD_PARTY_NOTICES has an old `crates/xcloud-gpu` shader path; actual code is under
+  `crates/nexus-gpu`. Do not confuse historical research with current upstream review.
+- Roadmap lists a chrono advisory; recheck current cargo-deny output before treating
+  this historical statement as a verified current vulnerability.
+
+Upstream references in the brief are research inputs, not dependencies. This first
+change incorporates no external code or new dependency. Refresh availability, exact
+commit, licence and applicability for each later slice before reuse; the existing
+third-party pinned research alone does not establish current upstream behaviour.
+
+## Local baseline and outstanding validation
+
+- macOS host, no ROG Ally attached for these checks. Rust was outside PATH; installed
+  Rust 1.100.0 was used explicitly without changing the pinned project toolchain.
+- Protocol baseline: 192 tests passed using locked dependencies. Cargo reported
+  existing unused-dependency warnings for `bytes` and `url` under this newer compiler.
+- Python packaging baseline: five tests passed, with existing unclosed-file warnings.
+- Application compilation exposed an existing macOS regression: `app/shell.rs`
+  referenced `gilrs_backend`, which is compiled out on Apple targets. The first change
+  guards that classification to the platforms that provide gilrs; Linux behaviour is
+  preserved. This was needed to run application tests on this host.
+- Changed platform suite: 48 tests passed with local socket access (the sandbox denied
+  the mock HTTP server on the first attempt), including existing RGB write/restore
+  worker coverage. macOS reports four existing unused SteamOS-constant warnings.
+- Installer shell integration did not run: macOS bundled Bash rejected the nested
+  heredoc/command substitution near installer line 333. Linux CI passed at baseline;
+  rerun with the supported Linux environment before concluding it is a regression.
+- Changed application suite: 241 passed, three ignored (timing/GPU-related checks).
+  Streaming suite: 52 passed, including the regression proving that local queue
+  rejection can increase submission gaps without any decoded/displayed output.
+- `cargo +1.100.0 fmt --all -- --check` and `git diff --check` passed.
+- Full Linux clippy, packaging/AppImage build, GPU smoke and hardware timing/power/
+  thermal benchmarks remain required. Successful macOS/unit tests cannot substitute
+  for them. No release, installation on the Ally or upstream push was performed.
+
+Reproduction on this host uses `PATH=/Users/alvaromascaro/.cargo/bin:$PATH`,
+`CARGO_HOME=/private/tmp/nexusos-cargo` and the installed `+1.100.0` toolchain:
+
+```sh
+cargo +1.100.0 test --locked -p nexus-proto
+cargo +1.100.0 test --locked -p nexus-app -p nexus-stream --lib
+cargo +1.100.0 test --locked -p nexus-platform --lib
+cargo +1.100.0 fmt --all -- --check
+python3 -m unittest discover -s tests/packaging -v
+```
+
+The HTTP mock tests need local socket access. The temporary dependency cache and ignored
+build/fixture outputs are not source deliverables. The pinned toolchain and dependency
+versions remain unchanged; workspace package versions advance together for releases.
+
+## v0.1.25 enhancement increment
+
+The working v0.1.24 release is the baseline, not a replacement target. No default
+streaming quality, decoder backend, power limit, refresh rate or connection protocol
+changes in this increment.
+
+- Assembly and accepted-submission cadence retain exactly the most recent 256
+  observed intervals in fixed arrays. Recording allocates nothing; periodic snapshots
+  sort fixed stack copies. Average, nearest-rank p50/p95/p99 and max are observed
+  transport-clock intervals (millisecond resolution), never display measurements.
+  Rings reset per session and after a backwards clock discontinuity. During a stopped
+  stage they retain historical samples; independent per-window rates show zero output.
+- The decoder records paired queue wait and synchronous decode-call duration through
+  a bounded 64-sample non-blocking channel. Overflow drops telemetry and is counted;
+  it does not drop video or block the decoder. Samples carry a session generation so
+  an old in-flight call cannot leak these timings into the next session.
+- Detailed stats expose assembled AU and decoded-output rates, cadence, separate
+  wait/call timings, omitted telemetry and pacer input drops. Periodic health logs
+  include input percentiles, decoded FPS and queue/call averages for Save logs.
+- The opt-in pacer's previously unbounded incoming queue is now bounded at two
+  decoded frames, in addition to its existing two-frame internal queue. Overflow
+  safely omits incoming decoded output and increments an app-lifetime counter.
+  Compressed reference frames and default unpaced playback are unaffected.
+- The streaming input worker blocks on commands while disconnected rather than
+  taking 125 no-op timer ticks per second. Activity transitions wake it and connected
+  gameplay keeps the existing fixed-rate schedule. The separate dashboard controller
+  worker remains responsible for navigation while disconnected.
+- Local updated suites: application 242 passed / three ignored, streaming 55 passed,
+  platform 48 passed. The new stalled-output test verifies the pacer cannot accumulate
+  decoded frames while its output is blocked. The initial protocol and Python baseline
+  remain 192 and five passing tests. Linux CI and release validation are required
+  before publication; hardware battery/performance acceptance remains outstanding.

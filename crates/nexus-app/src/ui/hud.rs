@@ -52,8 +52,8 @@ pub fn latency_color(round_trip_ms: f64) -> Color32 {
     }
 }
 
-/// Colour of the frame-gap readout: at 60 fps a smooth stream stays near 17 ms; gaps
-/// above ~25 ms are visible hitches, above ~45 ms clear stutters (usually Wi-Fi).
+/// Reference thresholds for decoder-submission gaps at 60 FPS. These indicate input
+/// cadence irregularity, not measured display stutter or its cause.
 pub fn frame_gap_color(gap_ms: u64) -> Color32 {
     if gap_ms <= 25 {
         theme::TEXT_SECONDARY
@@ -96,14 +96,17 @@ pub fn hud_items_for_path(s: &StreamSnapshot, cpu_video: bool) -> Vec<HudItem> {
     let fps = s.stats.frames_per_second;
     if fps > 0.0 {
         items.push(HudItem::new(
-            format!("{} fps", fps.round() as i64),
+            format!("{} input fps", fps.round() as i64),
             theme::TEXT_PRIMARY,
         ));
     }
-    // NexusOS: worst gap between frames in the last ~5 s: what stutter feels like.
-    let gap = s.decode_stats.max_frame_gap_ms;
+    // Longest accepted decoder-submission interval in the last health window (~5 s).
+    let gap = s.decode_stats.max_submit_gap_ms;
     if gap > 0 && fps > 0.0 {
-        items.push(HudItem::new(format!("gap {gap} ms"), frame_gap_color(gap)));
+        items.push(HudItem::new(
+            format!("submit gap {gap} ms"),
+            frame_gap_color(gap),
+        ));
     }
     let mbps = s.bitrate_mbps();
     if mbps > 0.0 {
@@ -151,10 +154,10 @@ pub fn hud_items_for_path(s: &StreamSnapshot, cpu_video: bool) -> Vec<HudItem> {
         };
         items.push(HudItem::new(text, theme::TEXT_SECONDARY));
     }
-    // An upper bound quantised to the UI frame period (see `StreamSnapshot::present_ms`).
+    // Estimated render completion age, not compositor presentation or display latency.
     if s.present_ms > 0.0 {
         items.push(HudItem::new(
-            format!("present {:.0} ms", s.present_ms),
+            format!("render ≤{:.0} ms", s.present_ms.ceil()),
             theme::TEXT_SECONDARY,
         ));
     }
@@ -318,6 +321,34 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
         ("Frames without a decoder", d.unavailable.to_string()),
         ("Decoder errors", d.decode_errors.to_string()),
         ("Frames decoded", d.frames_decoded.to_string()),
+        (
+            "Assembled access units / s",
+            format!("{:.1}", d.assembled_aus_per_second),
+        ),
+        (
+            "Decoded output FPS",
+            format!("{:.1}", d.decoded_frames_per_second),
+        ),
+        (
+            "AU cadence · avg/p50/p95/p99/max",
+            cadence_text(d.assembly_intervals),
+        ),
+        (
+            "Input cadence · avg/p50/p95/p99/max",
+            cadence_text(d.submit_intervals),
+        ),
+        ("Decode queue wait · avg / max", latency_text(d.queue_wait)),
+        ("Decode call · avg / max", latency_text(d.decode_call)),
+        (
+            "Timing samples omitted",
+            d.timing_samples_dropped.to_string(),
+        ),
+        (
+            "Pacer input drops · app total",
+            s.pacer_input_drops.to_string(),
+        ),
+        ("Displayed FPS", "Unavailable".into()),
+        ("Compositor / display timing", "Unavailable".into()),
         ("Audio packets lost", s.stats.audio_packets_lost.to_string()),
         ("Retransmission requests (NACK)", v.nacks.to_string()),
         ("Video resyncs", v.resyncs.to_string()),
@@ -330,6 +361,25 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             },
         ),
     ]
+}
+
+fn cadence_text(c: nexus_stream::cadence::CadenceStats) -> String {
+    if c.samples == 0 {
+        "—".into()
+    } else {
+        format!(
+            "{:.1}/{}/{}/{}/{} ms",
+            c.avg_ms, c.p50_ms, c.p95_ms, c.p99_ms, c.max_ms
+        )
+    }
+}
+
+fn latency_text(t: nexus_stream::decode_thread::DecodeLatency) -> String {
+    if t.samples == 0 {
+        "—".into()
+    } else {
+        format!("{:.2} / {:.2} ms", t.avg_ms, t.max_ms)
+    }
 }
 
 impl StreamHud {
@@ -351,7 +401,7 @@ impl StreamHud {
                             .auto_shrink([false, false])
                             .max_height(content_height)
                             .show(ui, |ui| {
-                            ui.label("Session totals · reset for each stream");
+                            ui.label("Pipeline measurements · counters reset for each stream");
                             egui::Grid::new("performance-counters").min_row_height(18.0).spacing(vec2(14.0, 4.0)).striped(true).show(ui, |ui| {
                                 for (label, value) in detail_rows(s) {
                                     ui.label(label); ui.monospace(value); ui.end_row();
@@ -360,10 +410,12 @@ impl StreamHud {
                             ui.add_space(8.0);
                             ui.label("Last 60 seconds · sampled once per second");
                             let history = self.history.borrow();
-                            for (index, label) in ["FPS", "Bitrate · Mbps", "RTT · ms"].iter().enumerate() {
+                            for (index, label) in ["Decoder input · FPS", "Bitrate · Mbps", "RTT · ms"].iter().enumerate() {
                                 graph(ui, label, &history, index);
                             }
                             ui.small("RTT is network round-trip time, not input-to-screen latency. Gaps mean no measurement.");
+                            ui.small("Input FPS and submit gap measure accepted decoder submissions. Render age is an upper-bound estimate at GPU completion. Actual display timing is unavailable; these values alone cannot identify a stutter cause.");
+                            ui.small("Cadence: last 256 observed intervals, in milliseconds. A stopped stage retains its last intervals; zero FPS indicates no output in the latest stats window. Decode call duration includes synchronous submission, not asynchronous GPU execution.");
                         });
                     });
                 });
@@ -516,7 +568,7 @@ mod tests {
             texts,
             [
                 "1440p → 2160p FSR",
-                "60 fps",
+                "60 input fps",
                 "14.6 Mbps",
                 "38 ms",
                 "3 lost",
@@ -524,7 +576,7 @@ mod tests {
                 "gpu 0.81 ms",
                 "age 12 ms",
                 "jit 1.9/12.0 ms",
-                "present 18 ms",
+                "render ≤19 ms",
             ]
         );
         assert_eq!(items[0].color, theme::TEXT_PRIMARY);
@@ -532,7 +584,7 @@ mod tests {
         assert_eq!(items[4].color, theme::WARNING, "loss is always a warning");
         assert_eq!(
             hud_text(&items),
-            "1440p → 2160p FSR  60 fps  14.6 Mbps  38 ms  3 lost  dec 4.2/7.9 ms  gpu 0.81 ms  age 12 ms  jit 1.9/12.0 ms  present 18 ms"
+            "1440p → 2160p FSR  60 input fps  14.6 Mbps  38 ms  3 lost  dec 4.2/7.9 ms  gpu 0.81 ms  age 12 ms  jit 1.9/12.0 ms  render ≤19 ms"
         );
         assert_eq!(items[8].color, theme::TEXT_SECONDARY);
         assert_eq!(items[9].color, theme::TEXT_SECONDARY);
@@ -546,6 +598,20 @@ mod tests {
         s.upscaled = true;
         s.output_height = 0;
         assert_eq!(hud_items(&s)[0].text, "1440p", "unknown output height");
+    }
+
+    #[test]
+    fn submission_cadence_does_not_claim_display_measurements() {
+        let mut s = sample();
+        s.pipeline_stats_ready = true;
+        s.decode_stats.max_submit_gap_ms = 48;
+        let text = hud_text(&hud_items(&s));
+        assert!(text.contains("60 input fps"));
+        assert!(text.contains("submit gap 48 ms"));
+        assert!(text.contains("render ≤19 ms"));
+        let rows = detail_rows(&s);
+        assert!(rows.contains(&("Displayed FPS", "Unavailable".into())));
+        assert!(rows.contains(&("Compositor / display timing", "Unavailable".into())));
     }
 
     #[test]
@@ -579,7 +645,7 @@ mod tests {
             texts,
             [
                 "1440p → 2160p FSR",
-                "60 fps",
+                "60 input fps",
                 "14.6 Mbps",
                 "dec 4.2 ms",
                 "jit 1.9 ms"
@@ -589,7 +655,12 @@ mod tests {
         let texts: Vec<String> = hud_items(&s).into_iter().map(|i| i.text).collect();
         assert_eq!(
             texts,
-            ["1440p → 2160p FSR", "60 fps", "14.6 Mbps", "dec 4.2 ms"]
+            [
+                "1440p → 2160p FSR",
+                "60 input fps",
+                "14.6 Mbps",
+                "dec 4.2 ms"
+            ]
         );
     }
 

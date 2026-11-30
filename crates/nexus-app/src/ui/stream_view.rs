@@ -1964,7 +1964,7 @@ mod tests {
         let Fixture { mut view, .. } = fixture(s);
         let mut h = harness(&mut view);
         h.run();
-        h.get_by_label("1080p  60 fps");
+        h.get_by_label("1080p  60 input fps");
     }
 
     #[test]
@@ -2544,7 +2544,7 @@ mod tests {
             h.run();
             // The HUD tells the user which path draws.
             h.get_by_label(&format!(
-                "36p  60 fps  {}",
+                "36p  60 input fps  {}",
                 super::super::hud::CPU_VIDEO_LABEL
             ));
         }

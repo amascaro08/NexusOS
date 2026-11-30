@@ -518,9 +518,12 @@ impl App {
         let sample = poller.sample();
         // Steam's virtual gamepad doesn't count: it carries the controller with Steam
         // Input's remapping (e.g. its desktop layout), so the controls come out wrong.
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let steam_virtual = sample.connected
             && nexus_input::native::gilrs_backend::controller_rank(&sample.name)
                 >= nexus_input::native::gilrs_backend::STEAM_VIRTUAL_RANK;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let steam_virtual = false;
         if sample.connected && !steam_virtual {
             self.nexus.ip_tried = true;
             return;
