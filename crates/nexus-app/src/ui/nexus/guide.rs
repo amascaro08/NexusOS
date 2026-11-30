@@ -269,7 +269,7 @@ impl Guide {
                 row(
                     ui,
                     Icon::Monitor,
-                    &format!("Stream quality: {} (applies next session)", profile.label()),
+                    &format!("Stream quality: {}", profile.label()),
                     GuideAction::CycleStreamProfile,
                     &mut action,
                 );
@@ -528,7 +528,7 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label("Mark a stutter").is_none());
         h.get_by_label(&format!(
-            "Stream quality: {} (applies next session)",
+            "Stream quality: {}",
             crate::profiles::StreamProfile::from_id(&settings.stream_profile).label()
         ));
         h.get_by_label("Return to game");

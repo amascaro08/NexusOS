@@ -299,6 +299,7 @@ impl Dashboard {
         );
         child.set_clip_rect(content);
 
+        let rendered_view = (self.tab, self.settings_section, self.details.clone());
         // The Wi-Fi overlay covers the screen; drawing the page under it would let the
         // D-pad move focus onto controls that can't be seen.
         if self.wifi.is_some() {
@@ -320,9 +321,24 @@ impl Dashboard {
             }
         }
 
+        // Clicks can switch views in the middle of layout. Restore focus on the
+        // next layout, when the new view's targets actually exist.
+        let changed_during_layout =
+            rendered_view != (self.tab, self.settings_section, self.details.clone());
+        if changed_during_layout {
+            self.pending_focus = true;
+            ui.ctx().memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            ui.ctx().request_repaint();
+        }
         // Restore or establish focus after a screen change.
-        if self.pending_focus && self.wifi.is_none() {
-            let remembered = if self.details.is_none() {
+        if self.pending_focus && self.wifi.is_none() && !changed_during_layout {
+            let remembered = if self.details.is_none()
+                && !(self.tab == Tab::Settings && self.settings_section.is_some())
+            {
                 self.focus_memory.get(&self.tab).copied()
             } else {
                 None

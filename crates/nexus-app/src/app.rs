@@ -1553,6 +1553,8 @@ mod tests {
                 .set_tab(&egui::Context::default(), Tab::Settings);
             let mut h = harness(&mut app);
             h.run_steps(3);
+            h.get_by_label(section.title()).focus();
+            h.run_steps(2);
             h.get_by_label(section.title()).click_accesskit();
             h.run_steps(3);
             h.get_by_label("All settings");
@@ -1560,6 +1562,14 @@ mod tests {
                 focus_nav::unreachable_by_controller(&h).is_empty(),
                 "{section:?}"
             );
+            h.get_by_label("All settings").click();
+            h.run_steps(3);
+            assert!(
+                h.get_by_label(section.title()).is_focused(),
+                "return to {section:?}"
+            );
+            h.get_by_label(section.title()).click_accesskit();
+            h.run_steps(3);
             drop(h);
             assert_eq!(app.nexus.dashboard.settings_section, Some(section));
             app.nexus
