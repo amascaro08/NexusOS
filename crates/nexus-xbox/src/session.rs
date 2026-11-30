@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::client::{PollPolicy, XCloudApiClient};
+use crate::client::{IceExchangeMode, PollPolicy, XCloudApiClient};
 use crate::{Error, Result};
 
 const LOG: &str = "StreamSession";
@@ -287,11 +287,26 @@ impl StreamSession {
         local_candidates: &[IceCandidatePayload],
         prefer_ipv6: bool,
     ) -> Result<Vec<IceCandidatePayload>> {
+        self.exchange_ice_with_mode(
+            local_candidates,
+            prefer_ipv6,
+            IceExchangeMode::LegacyPreferredFamily,
+        )
+        .await
+    }
+
+    pub async fn exchange_ice_with_mode(
+        &self,
+        local_candidates: &[IceCandidatePayload],
+        prefer_ipv6: bool,
+        mode: IceExchangeMode,
+    ) -> Result<Vec<IceCandidatePayload>> {
         self.api
-            .send_ice_candidates(
+            .send_ice_candidates_with_mode(
                 &self.session_path,
                 local_candidates,
                 prefer_ipv6,
+                mode,
                 PollPolicy::ICE,
             )
             .await

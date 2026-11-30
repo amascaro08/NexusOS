@@ -609,6 +609,13 @@ mod tests {
     }
 
     fn harness_with_store(store: Arc<MemoryTokenStore>) -> Harness {
+        harness_with_commands(store, false).0
+    }
+
+    fn harness_with_commands(
+        store: Arc<MemoryTokenStore>,
+        direct: bool,
+    ) -> (Harness, Option<mpsc::UnboundedSender<SessionCommand>>) {
         let transport = Arc::new(FakeTransport::new());
         let services = Services::with_parts(
             transport.clone(),
@@ -637,17 +644,37 @@ mod tests {
                 }
             })
         };
-        let (session, events) = spawn(&services, repaint);
+        let (session, events, commands) = if direct {
+            // Keep commands on the paused runtime when testing an exact exchange phase.
+            // An OS forwarding thread can otherwise lose the race to virtual time.
+            let (handle, snapshot, _) = Handle::new(SessionSnapshot::default());
+            let (events_tx, events_rx) = crossbeam_channel::unbounded();
+            let controller = Arc::new(SessionController::new(
+                services.auth.clone(),
+                snapshot,
+                repaint,
+                events_tx,
+            ));
+            let (tx, inbox) = mpsc::unbounded_channel();
+            services.runtime.spawn(controller.run(inbox));
+            (handle, events_rx, Some(tx))
+        } else {
+            let (handle, events) = spawn(&services, repaint);
+            (handle, events, None)
+        };
         // The task has not run yet (current-thread runtime), so this is race-free.
         *probe.lock() = Some((session.clone(), events.clone()));
-        Harness {
-            transport,
-            store,
-            session,
-            events,
-            repaints,
-            events_queued_at_first_authenticated_frame,
-        }
+        (
+            Harness {
+                transport,
+                store,
+                session,
+                events,
+                repaints,
+                events_queued_at_first_authenticated_frame,
+            },
+            commands,
+        )
     }
 
     fn harness() -> Harness {
@@ -1071,7 +1098,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn cancel_during_the_exchange_still_signs_in_like_the_cpp() {
-        let h = harness();
+        let (h, commands) = harness_with_commands(Arc::new(MemoryTokenStore::new()), true);
+        let commands = commands.unwrap();
         h.transport
             .enqueue_json("devicecode", DEVICE_CODE_JSON, 200);
         h.transport
@@ -1089,13 +1117,13 @@ mod tests {
         h.transport
             .enqueue_json("xgpuwebf2p.gssv", r#"{"gsToken":"F2P"}"#, 200);
 
-        h.session.send(SessionCommand::BeginSignIn);
+        commands.send(SessionCommand::BeginSignIn).unwrap();
         wait_until(&h.session, |s| {
             s.status_text == "Loading your Game Pass library"
         })
         .await;
 
-        h.session.send(SessionCommand::CancelSignIn);
+        commands.send(SessionCommand::CancelSignIn).unwrap();
         wait_until(&h.session, |s| s.state == AuthState::Unauthenticated).await;
         assert_eq!(h.session.read().user_code, "");
 

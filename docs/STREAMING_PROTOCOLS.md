@@ -80,8 +80,10 @@ DELETE /v5/sessions/{kind}/{id}            on disconnect; stale sessions are cle
   a historical reference-client default), exchanged through the `/ice` endpoints above.
   v0.1.32 also uses valid STUN addresses and explicit console endpoints from optional
   session configuration, retaining baseline fallback and the original ICE candidates.
-  No TURN relay is configured; neither relay behavior of the official client nor the
-  cause of a specific WAN failure is inferred. See the [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md).
+  v0.1.33 adds an xHome-only native retry using the current web client's plural
+  `candidates` envelope and all gathered families after an unconfirmed peer; first
+  attempt/cloud defaults are retained. No TURN relay is configured; neither relay
+  behavior of the official client nor the cause of a specific WAN failure is inferred. See the [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md).
 * Adaptive bitrate is decided by the server; NexusOS reports network feedback (RTCP) and
   requests keyframes on loss. The diagnostics overlay shows negotiated resolution, bitrate,
   RTT, jitter, packet loss, decode/render timings and drops.

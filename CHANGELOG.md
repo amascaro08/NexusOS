@@ -2,6 +2,35 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.33] - 2026-11-30
+
+### Added
+- A native Remote Play retry can use the current Xbox web client's ICE request
+  format and all gathered address families when the first attempt cannot establish
+  a peer. The first attempt and cloud path retain their existing wire format and
+  family preference. This uses the existing attempt budget and adds no browser UI.
+- Local diagnostics record ICE gathering/connectivity transitions and exchange
+  mode without candidate addresses or credentials, helping separate path checks
+  from a later peer-handshake stall.
+
+### Fixed
+- B/Escape cancels a connecting or failed stream. Controller UI input resumes in
+  those states, while a connected game's B button keeps its normal behavior.
+- Terminal stream failures release the peer, session keepalive, statistics polling
+  and input/control timers while retaining the original error on screen. Server
+  cleanup is best effort with a five-second deadline. Existing retry budgets remain.
+- Failure stops host audio/video output, including a last callback racing with peer
+  closure. Late progress cannot promote a failed session back to Connected, and old
+  cleanup completions cannot flush a newly starting stream. Peer creation/closure
+  are serialized so delayed failure cleanup cannot close a fresh peer.
+- Make the sign-in cancellation test coordinate commands on its paused runtime,
+  eliminating its race with an OS forwarding thread. Authentication behavior is unchanged.
+
+This reduces unnecessary work after a failed attempt; battery-life gains have not
+been measured on the Ally. Codecs, bitrate and pacing are unchanged. The owner's
+v0.1.32 hotspot retest still timed out before peer confirmation; the compatibility
+retry needs a fresh physical Ally/Optus test before calling that issue fixed.
+
 ## [0.1.32] - 2026-11-30
 
 ### Added

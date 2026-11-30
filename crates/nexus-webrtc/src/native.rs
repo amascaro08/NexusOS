@@ -45,8 +45,8 @@ use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelInit};
 use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
-    RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceGatheringState, RTCIceServer,
-    RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription,
+    RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceConnectionState, RTCIceGatheringState,
+    RTCIceServer, RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription,
 };
 use webrtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 
@@ -184,7 +184,15 @@ impl PeerConnectionEventHandler for Handler {
             self.0.emit(TransportEvent::CandidateGathered(candidate));
         }
     }
+    async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
+        if self.0.active.load(Ordering::Acquire) {
+            tracing::info!(target: LOG, ?state, "ICE connectivity state changed");
+        }
+    }
     async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if self.0.active.load(Ordering::Acquire) {
+            tracing::info!(target: LOG, ?state, "ICE gathering state changed");
+        }
         if state == RTCIceGatheringState::Complete {
             self.0.gathered.send_replace(true);
         }

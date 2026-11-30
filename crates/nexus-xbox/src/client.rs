@@ -39,6 +39,14 @@ const LOG: &str = "XCloudAPI";
 /// Default `getCloudTitlesMru(limit = 25)`.
 pub const DEFAULT_MRU_LIMIT: u32 = 25;
 
+/// Legacy defaults are retained; native xHome retries can match the current web client.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum IceExchangeMode {
+    #[default]
+    LegacyPreferredFamily,
+    BrowserCompatible,
+}
+
 /// Attempt count and delay between polls of the `/sdp` and `/ice` endpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PollPolicy {
@@ -350,6 +358,24 @@ impl XCloudApiClient {
         prefer_ipv6: bool,
         policy: PollPolicy,
     ) -> Result<Vec<IceCandidatePayload>> {
+        self.send_ice_candidates_with_mode(
+            session_path,
+            candidates,
+            prefer_ipv6,
+            IceExchangeMode::LegacyPreferredFamily,
+            policy,
+        )
+        .await
+    }
+
+    pub async fn send_ice_candidates_with_mode(
+        &self,
+        session_path: &str,
+        candidates: &[IceCandidatePayload],
+        prefer_ipv6: bool,
+        mode: IceExchangeMode,
+        policy: PollPolicy,
+    ) -> Result<Vec<IceCandidatePayload>> {
         // Normalise, dedupe, then prefer the family the caller asked for.
         let normalized: Vec<IceCandidatePayload> = candidates
             .iter()
@@ -373,33 +399,30 @@ impl XCloudApiClient {
             .collect();
         // One address family only (IPv4 unless "Prefer IPv6"): offering both to an
         // Xbox console made it pick a pair that passed ICE checks but carried no media.
-        let to_send = if preferred.is_empty() {
+        let to_send = if mode == IceExchangeMode::BrowserCompatible || preferred.is_empty() {
             &sorted
         } else {
             &preferred
         };
 
-        // The official web client posts messageType "iceCandidate" with a singular
-        // "candidate" array of *stringified* candidate objects, terminated by an
-        // a=end-of-candidates entry. Getting this shape wrong makes xCloud withhold
-        // its real (Teredo) candidate and ignore our connectivity checks.
+        // Current public Xbox web client posts plural `candidates`, retaining all
+        // gathered families and using a bare end marker. Preserve the working legacy
+        // envelope by default; the orchestrator selects compatibility only on xHome retry.
         let mut wire: Vec<Value> = to_send
             .iter()
             .map(|candidate| Value::String(candidate.to_json().to_string()))
             .collect();
-        wire.push(Value::String(
-            serde_json::json!({
-                "candidate": "a=end-of-candidates",
-                "sdpMid": "0",
-                "sdpMLineIndex": 0,
-            })
-            .to_string(),
-        ));
-        let body = serde_json::json!({
-            "messageType": "iceCandidate",
-            "candidate": wire,
-        })
-        .to_string();
+        let body = match mode {
+            IceExchangeMode::BrowserCompatible => {
+                wire.push(Value::String("a=end-of-candidates".into()));
+                serde_json::json!({"candidates": wire})
+            }
+            IceExchangeMode::LegacyPreferredFamily => {
+                wire.push(Value::String(serde_json::json!({"candidate":"a=end-of-candidates","sdpMid":"0","sdpMLineIndex":0}).to_string()));
+                serde_json::json!({"messageType":"iceCandidate", "candidate":wire})
+            }
+        }.to_string();
+        tracing::info!(target: LOG, ?mode, "ICE exchange mode");
 
         tracing::info!(
             target: LOG,
@@ -990,7 +1013,7 @@ mod tests {
             "candidate:9 1 UDP 2122260223 10.0.0.1 5000 typ host"
         );
 
-        // The official wire shape: messageType iceCandidate, a singular "candidate"
+        // The preserved legacy wire shape: messageType iceCandidate, a singular "candidate"
         // array of stringified objects, terminated by end-of-candidates.
         let posted: Value = serde_json::from_slice(&request_body(&transport, "/ice")).unwrap();
         assert_eq!(posted["messageType"], "iceCandidate");
@@ -1003,6 +1026,46 @@ mod tests {
         );
         let end: Value = serde_json::from_str(candidates[1].as_str().unwrap()).unwrap();
         assert_eq!(end["candidate"], "a=end-of-candidates");
+    }
+
+    #[tokio::test]
+    async fn browser_ice_envelope_retains_both_families_and_bare_end_marker() {
+        let transport = Arc::new(FakeTransport::new());
+        let api = client(&transport);
+        transport.enqueue_for("POST", "/ice", Reply::new(200, Vec::new()));
+        transport.enqueue_json("/ice", r#"{"exchangeResponse":[]}"#, 200);
+        let mut v4 = IceCandidatePayload::new("a=candidate:1 1 UDP 1 192.0.2.1 9002 typ srflx");
+        v4.username_fragment = "testufrag".into();
+        let v6 = IceCandidatePayload::new("candidate:2 1 UDP 1 2001:db8::1 9002 typ host");
+        api.send_ice_candidates_with_mode(
+            "/v5/sessions/home/ABC",
+            &[v4.clone(), v4, v6],
+            false,
+            IceExchangeMode::BrowserCompatible,
+            fast(1),
+        )
+        .await
+        .unwrap();
+        let body: Value = serde_json::from_slice(&request_body(&transport, "/ice")).unwrap();
+        assert!(body.get("messageType").is_none() && body.get("candidate").is_none());
+        let entries = body["candidates"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[2], "a=end-of-candidates");
+        let first: Value = serde_json::from_str(entries[0].as_str().unwrap()).unwrap();
+        let second: Value = serde_json::from_str(entries[1].as_str().unwrap()).unwrap();
+        assert!(
+            first["candidate"]
+                .as_str()
+                .unwrap()
+                .starts_with("candidate:")
+        );
+        assert_eq!(first["usernameFragment"], "testufrag");
+        assert!(
+            second["candidate"]
+                .as_str()
+                .unwrap()
+                .contains("2001:db8::1")
+        );
     }
 
     #[tokio::test]
