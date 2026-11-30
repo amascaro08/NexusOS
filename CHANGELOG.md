@@ -2,6 +2,31 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.30] - 2026-11-30
+
+### Fixed
+- D-pad/arrow navigation now scrolls Home and Cloud Gaming vertically as focus moves
+  between horizontal game rails. The inner rail consumed the vertical reveal request;
+  it is now forwarded to the parent page while retaining horizontal rail scrolling.
+- B/Escape now goes Back from game details and Settings categories. Returning from
+  details restores the selected game; Search retains its query and selected result.
+- Guide input stays in the guide, and Back closes only the top overlay. Hidden Search,
+  Wi-Fi and dashboard controls no longer handle that input behind it. Game tile IDs
+  stay tied to the title rather than its position, and disabled controls report their
+  accessibility state accurately.
+- Wake-and-connect stops waiting after 45 seconds even while the wake worker remains
+  busy. Choosing a cloud game, another console, signing out or starting another stream
+  prevents an older pending wake from launching Remote Play unexpectedly.
+
+### Added
+- Visible pending-connection status and **Cancel connection** on Home and My Xbox.
+  Cancellation stops automatic connection; a wake already sent can still wake the Xbox.
+- Duplicate/competing wake requests are blocked while another request or stream is
+  active. Console Wi-Fi guidance wraps inside its card and does not require Ethernet.
+
+Streaming quality and connection defaults remain unchanged. Device acceptance of
+controller navigation and connection cancellation remains an Ally check.
+
 ## [0.1.29] - 2026-11-30
 
 ### Improved

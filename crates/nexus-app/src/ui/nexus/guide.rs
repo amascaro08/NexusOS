@@ -394,7 +394,10 @@ impl Guide {
             pos2(panel.right() - 20.0, panel.bottom() - 16.0),
             &[("A", "Select"), ("B", "Back"), ("CC", "Close")],
         );
-        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) && action.is_none() {
+        if ui.ctx().memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+            && action.is_none()
+        {
             action = Some(GuideAction::Resume);
         }
         if action == Some(GuideAction::MarkStutter) {

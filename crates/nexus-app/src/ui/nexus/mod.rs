@@ -88,6 +88,7 @@ pub enum DashAction {
     ToggleFavorite(String),
     ConnectConsole { server_id: String, name: String },
     WakeAndConnect(String),
+    CancelPendingConnection,
     RefreshConsoles,
     RefreshLibrary,
     ApplySettings(AppSettings),
@@ -128,6 +129,8 @@ struct Background {
 pub struct Dashboard {
     tab: Tab,
     details: Option<String>,
+    details_return_focus: Option<Id>,
+    details_search: Option<search::Search>,
     search: Option<search::Search>,
     wifi: Option<wifi_panel::WifiPanel>,
     /// Title id of the focused tile: drives the background and accent.
@@ -157,6 +160,8 @@ impl Dashboard {
         Self {
             tab: Tab::Home,
             details: None,
+            details_return_focus: None,
+            details_search: None,
             search: None,
             wifi: None,
             selected: None,
@@ -181,6 +186,8 @@ impl Dashboard {
         }
         self.tab = tab;
         self.details = None;
+        self.details_return_focus = None;
+        self.details_search = None;
         self.pending_focus = true;
         ctx.memory_mut(|m| {
             if let Some(id) = m.focused() {
@@ -208,6 +215,10 @@ impl Dashboard {
         self.wifi.is_some()
     }
 
+    pub fn overlay_open(&self) -> bool {
+        self.search.is_some() || self.wifi.is_some()
+    }
+
     pub fn on_nav(&mut self, ctx: &egui::Context, nav: DashNav) {
         if let Some(panel) = &mut self.wifi {
             if nav == DashNav::Back && !panel.back() {
@@ -233,12 +244,24 @@ impl Dashboard {
                 self.set_tab(ctx, Tab::ALL[i]);
             }
             DashNav::Search => {
+                if let Some(id) = ctx.memory(|m| m.focused()) {
+                    self.focus_memory.insert(self.tab, id);
+                }
                 let mut s = search::Search::default();
                 s.reset();
                 self.search = Some(s);
             }
             DashNav::Back => {
-                if self.details.take().is_some()
+                let was_details = self.details.take().is_some();
+                if was_details {
+                    if let Some(mut search) = self.details_search.take() {
+                        search.restore_focus(self.details_return_focus.take());
+                        self.search = Some(search);
+                    } else if let Some(id) = self.details_return_focus.take() {
+                        self.focus_memory.insert(self.tab, id);
+                    }
+                }
+                if was_details
                     || (self.tab == Tab::Settings && self.settings_section.take().is_some())
                 {
                     self.pending_focus = true;
@@ -275,7 +298,9 @@ impl Dashboard {
         });
     }
 
-    pub fn open_details(&mut self, title_id: &str) {
+    pub fn open_details(&mut self, ctx: &egui::Context, title_id: &str) {
+        self.details_return_focus = ctx.memory(|m| m.focused());
+        self.details_search = None;
         self.details = Some(title_id.to_owned());
         self.selected = Some(title_id.to_owned());
         self.pending_focus = true;
@@ -289,7 +314,9 @@ impl Dashboard {
         self.paint_background(ui, area, cx, now);
 
         let bar = Rect::from_min_size(area.min, vec2(area.width(), 84.0));
-        self.top_bar(ui, bar, cx);
+        if !self.overlay_open() {
+            self.top_bar(ui, bar, cx);
+        }
 
         let content = Rect::from_min_max(pos2(area.left(), bar.bottom()), area.max);
         let mut child = ui.new_child(
@@ -302,7 +329,7 @@ impl Dashboard {
         let rendered_view = (self.tab, self.settings_section, self.details.clone());
         // The Wi-Fi overlay covers the screen; drawing the page under it would let the
         // D-pad move focus onto controls that can't be seen.
-        if self.wifi.is_some() {
+        if self.overlay_open() {
         } else if let Some(title_id) = self.details.clone() {
             match cx.library.item_by_id(&title_id) {
                 Some(card) => {
@@ -347,7 +374,7 @@ impl Dashboard {
             let target = remembered.filter(|id| ctx.read_response(*id).is_some());
             match target {
                 Some(id) => {
-                    ctx.memory_mut(|m| m.request_focus(id));
+                    crate::ui::focus_nav::focus_target(&ctx, id);
                     self.pending_focus = false;
                 }
                 None => {
@@ -378,8 +405,9 @@ impl Dashboard {
                     self.pending_focus = true;
                 }
                 search::SearchOut::Open(id) => {
-                    self.search = None;
-                    self.open_details(&id);
+                    let search = self.search.take();
+                    self.open_details(ui.ctx(), &id);
+                    self.details_search = search;
                 }
             }
         }

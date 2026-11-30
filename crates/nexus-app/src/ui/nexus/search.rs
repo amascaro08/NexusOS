@@ -14,6 +14,7 @@ const ROWS: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:&"]
 pub struct Search {
     pub query: String,
     focus_set: bool,
+    return_focus: Option<egui::Id>,
 }
 
 pub enum SearchOut {
@@ -34,6 +35,12 @@ impl Search {
     pub fn reset(&mut self) {
         self.query.clear();
         self.focus_set = false;
+        self.return_focus = None;
+    }
+
+    pub fn restore_focus(&mut self, id: Option<egui::Id>) {
+        self.return_focus = id;
+        self.focus_set = id.is_some();
     }
 
     pub fn show(
@@ -45,15 +52,17 @@ impl Search {
     ) -> SearchOut {
         let mut out = SearchOut::None;
         // Physical keyboard text.
-        ui.ctx().input(|i| {
-            for e in &i.events {
-                if let egui::Event::Text(t) = e {
-                    self.query.push_str(t);
+        if ui.is_enabled() && ui.ctx().memory(|m| m.allows_interaction(ui.layer_id())) {
+            ui.ctx().input(|i| {
+                for e in &i.events {
+                    if let egui::Event::Text(t) = e {
+                        self.query.push_str(t);
+                    }
                 }
+            });
+            if ui.ctx().input(|i| i.key_pressed(egui::Key::Backspace)) {
+                self.query.pop();
             }
-        });
-        if ui.ctx().input(|i| i.key_pressed(egui::Key::Backspace)) {
-            self.query.pop();
         }
 
         let area = ui.max_rect();
@@ -173,20 +182,33 @@ impl Search {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
                     for card in hits {
-                        let (t, _) =
+                        let (t, response) =
                             tiles::game_tile(ui, card, 132.0, artwork, is_favorite(&card.title_id));
+                        if self.return_focus == Some(response.id) {
+                            response.request_focus();
+                            response.scroll_to_me(Some(egui::Align::Center));
+                            self.return_focus = None;
+                        }
                         if t.activated {
                             out = SearchOut::Open(card.title_id.clone());
                         }
                     }
                 });
             });
+        if self.return_focus.take().is_some() {
+            // The selected game disappeared while its details were open.
+            if let Some(id) = first_key {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+        }
         style::hints(
             ui,
             pos2(area.right() - style::PAD, area.bottom() - 16.0),
             &[("A", "Select"), ("B", "Close")],
         );
-        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+        if ui.ctx().memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+        {
             out = SearchOut::Close;
         }
         out

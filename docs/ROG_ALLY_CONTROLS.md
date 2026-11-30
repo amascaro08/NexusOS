@@ -81,3 +81,17 @@ Backends: the kernel LED class (`/sys/class/leds/*:rgb:joystick_rings`) when wri
 see the optional udev rule in [`integrations/rog-ally`](../integrations/rog-ally) — otherwise
 Handheld Daemon's settings API. InputPlumber has no LED control API at the studied commit, so
 on InputPlumber-only systems without the udev rule RGB shows as *Unavailable*.
+
+## Navigation and connection feedback
+
+From v0.1.30, D-pad Up/Down keeps the focused game row visible on Home and Cloud
+Gaming; Left/Right moves along a horizontal rail. B returns from a game’s details
+to its browsing page and selected tile. If details were opened from Search, B
+returns to the same query/result. B closes the top guide/Search/Wi-Fi view without
+activating or backing out of controls hidden behind it.
+
+Wake & connect shows a pending connection on Home and My Xbox. **Cancel connection**
+stops NexusOS connecting automatically; the Xbox may still finish waking because
+the wake command was already sent. Waiting stops after 45 seconds. Refresh My Xbox
+and connect manually when the console is ready. Starting a different game or signing
+out also clears the old automatic connection intent.

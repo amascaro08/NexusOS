@@ -243,38 +243,54 @@ impl App {
         self.retry_failed_loads(ctx);
         self.update_housekeeping(ctx, &settings, streaming);
 
-        // Wake & connect: once the console reports On, start Remote Play.
-        if let Some(id) = self.nexus.dashboard.pending_connect.clone() {
-            let snap = self.nexus.consoles.read();
-            let console = snap.consoles.iter().find(|c| c.server_id == id).cloned();
-            match console {
-                Some(c) if c.is_on() => {
-                    self.nexus.dashboard.pending_connect = None;
-                    self.connect_console(&c.server_id, &c.name);
-                }
-                _ => {
-                    let since = *self.nexus.pending_since.get_or_insert_with(Instant::now);
-                    if snap.waking.is_none() && since.elapsed().as_secs() > 45 {
-                        self.nexus.dashboard.pending_connect = None;
-                        self.nexus.pending_since = None;
-                        let now = ctx.input(|i| i.time);
-                        self.nexus.dashboard.show_toast(
-                            "The console didn't wake. Check Sleep power mode and Remote features.",
-                            now,
-                        );
-                    } else {
-                        ctx.request_repaint_after(std::time::Duration::from_secs(1));
-                    }
-                }
-            }
-        } else {
-            self.nexus.pending_since = None;
-        }
+        self.poll_pending_console(ctx);
 
         self.check_controller_visibility();
 
         if self.nexus.exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn clear_pending_connection(&mut self) {
+        self.nexus.dashboard.pending_connect = None;
+        self.nexus.pending_since = None;
+    }
+
+    fn poll_pending_console(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.nexus.dashboard.pending_connect.clone() else {
+            self.nexus.pending_since = None;
+            return;
+        };
+        // A different stream or sign-out takes precedence over an old wake request.
+        if self.controllers.stream.with(|s| s.active)
+            || self
+                .controllers
+                .session
+                .with(|s| s.state != crate::state::AuthState::Authenticated)
+        {
+            self.clear_pending_connection();
+            return;
+        }
+        let since = *self.nexus.pending_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= std::time::Duration::from_secs(45) {
+            self.clear_pending_connection();
+            self.nexus.dashboard.show_toast(
+                "Stopped waiting for the Xbox. It may still wake; refresh My Xbox and connect when it is ready.",
+                ctx.input(|i| i.time));
+            return;
+        }
+        let console = self
+            .nexus
+            .consoles
+            .with(|s| s.consoles.iter().find(|c| c.server_id == id).cloned());
+        match console {
+            Some(c) if !c.remote_play => {
+                self.clear_pending_connection();
+                self.nexus.dashboard.show_toast("Remote features are off on this Xbox. Enable them on the console, then try again.", ctx.input(|i| i.time));
+            }
+            Some(c) if c.is_on() => self.connect_console(&c.server_id, &c.name),
+            _ => ctx.request_repaint_after(std::time::Duration::from_secs(1)),
         }
     }
 
@@ -618,6 +634,7 @@ impl App {
     }
 
     pub(super) fn connect_console(&mut self, server_id: &str, name: &str) {
+        self.clear_pending_connection();
         tracing::info!(target: LOG, "Remote Play requested");
         self.user_data
             .handle()
@@ -635,6 +652,23 @@ impl App {
     /// The dashboard (route `Library`) for one frame.
     pub(super) fn show_dashboard(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if self.nexus.guide_open {
+            ctx.memory_mut(|m| {
+                m.set_modal_layer(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::unique("nexus-guide"),
+                ))
+            });
+        }
+        if !self.nexus.guide_open
+            && !self.settings_open
+            && ctx.memory(|m| m.allows_interaction(ui.layer_id()))
+            && !self.nexus.dashboard.overlay_open()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+            self.nexus.sounds.play(Sound::Back);
+        }
         let consoles = self.nexus.consoles.read();
         let stream = self.controllers.stream.read();
         let settings = self.controllers.settings.read().clone();
@@ -703,6 +737,7 @@ impl App {
                         .show_toast("Disconnect the current stream first (open the guide).", now);
                     return;
                 }
+                self.clear_pending_connection();
                 self.nexus.sounds.play(Sound::Select);
                 self.play(&card);
             }
@@ -727,9 +762,36 @@ impl App {
                 self.connect_console(&server_id, &name);
             }
             DashAction::WakeAndConnect(id) => {
+                if self.controllers.stream.with(|s| s.active) {
+                    self.nexus.dashboard.show_toast(
+                        "Finish the current stream before connecting to another Xbox.",
+                        now,
+                    );
+                    return;
+                }
+                if self.nexus.dashboard.pending_connect.is_some() {
+                    self.nexus.dashboard.show_toast("Already waiting for an Xbox. Cancel that connection before choosing another.", now);
+                    return;
+                }
+                if self.nexus.consoles.with(|s| s.waking.is_some()) {
+                    self.nexus.dashboard.show_toast(
+                        "An Xbox is already waking. Wait for it to finish before trying again.",
+                        now,
+                    );
+                    return;
+                }
                 self.nexus.consoles.send(ConsoleCommand::Wake(id.clone()));
                 self.nexus.dashboard.pending_connect = Some(id);
                 self.nexus.pending_since = Some(Instant::now());
+            }
+            DashAction::CancelPendingConnection => {
+                if self.nexus.dashboard.pending_connect.is_some() {
+                    self.clear_pending_connection();
+                    self.nexus.dashboard.show_toast(
+                        "Automatic connection cancelled. Your Xbox may still finish waking.",
+                        now,
+                    );
+                }
             }
             DashAction::RefreshConsoles => self.nexus.consoles.send(ConsoleCommand::Refresh),
             DashAction::RefreshLibrary => self
@@ -744,6 +806,7 @@ impl App {
                 }
             }
             DashAction::SignOut => {
+                self.clear_pending_connection();
                 self.controllers.stream.send(StreamCommand::StopStreaming);
                 self.nexus.consoles.send(ConsoleCommand::Forget);
                 self.controllers.session.send(SessionCommand::SignOut);
@@ -893,6 +956,7 @@ impl App {
         let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(area).layer_id(
             egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("nexus-guide")),
         ));
+        ctx.memory_mut(|m| m.set_modal_layer(overlay.layer_id()));
         let action = self.nexus.guide.show(
             &mut overlay,
             stream.active.then_some(&stream),
@@ -1433,7 +1497,7 @@ pub(super) fn ui_zoom(w: f32, h: f32, native: f32) -> f32 {
 
 #[cfg(test)]
 mod zoom_tests {
-    use super::ui_zoom;
+    use super::*;
 
     #[test]
     fn zoom_follows_the_window() {
@@ -1445,6 +1509,161 @@ mod zoom_tests {
         assert_eq!(ui_zoom(3840.0, 2160.0, 2.0), 1.25);
         // gamescope Xwayland: winit guesses a scale factor of 3 → 1.5 effective.
         assert_eq!(ui_zoom(1920.0, 1080.0, 3.0), 0.5);
+    }
+
+    fn connection_fixture() -> (
+        crate::app::Detached,
+        super::App,
+        Arc<parking_lot::RwLock<ConsoleSnapshot>>,
+        crossbeam_channel::Receiver<ConsoleCommand>,
+    ) {
+        let settings = crate::state::AppSettings::default();
+        let fixture = crate::app::Detached::new(settings.clone());
+        fixture.set_auth_state(crate::state::AuthState::Authenticated);
+        let mut app = super::App::detached(
+            fixture.controllers.clone(),
+            crate::settings::SettingsStore::in_memory(settings),
+        );
+        let (handle, snapshot, commands) = Handle::new(ConsoleSnapshot {
+            loaded_once: true,
+            consoles: vec![crate::consoles::ConsoleEntry {
+                server_id: "A".into(),
+                name: "Living Room".into(),
+                remote_play: true,
+                can_wake: true,
+                power_state: "ConnectedStandby".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        app.nexus.consoles = handle;
+        (fixture, app, snapshot, commands)
+    }
+
+    #[test]
+    fn cancelled_or_expired_wake_never_connects_when_xbox_later_comes_online() {
+        for cancel in [true, false] {
+            let (fixture, mut app, snapshot, commands) = connection_fixture();
+            let ctx = egui::Context::default();
+            app.dash_action(
+                &ctx,
+                crate::ui::nexus::DashAction::WakeAndConnect("A".into()),
+            );
+            assert_eq!(
+                commands.try_recv().unwrap(),
+                ConsoleCommand::Wake("A".into())
+            );
+            snapshot.write().waking = Some("A".into());
+            if cancel {
+                app.dash_action(&ctx, crate::ui::nexus::DashAction::CancelPendingConnection);
+            } else {
+                app.nexus.pending_since = Some(Instant::now() - std::time::Duration::from_secs(46));
+                app.poll_pending_console(&ctx);
+            }
+            assert!(app.nexus.dashboard.pending_connect.is_none());
+            assert!(app.nexus.pending_since.is_none());
+            snapshot.write().consoles[0].power_state = "On".into();
+            app.poll_pending_console(&ctx);
+            assert!(
+                fixture.stream_commands.try_recv().is_err(),
+                "late wake must not reconnect"
+            );
+        }
+    }
+
+    #[test]
+    fn ready_wake_connects_once_and_competing_actions_cancel_old_intent() {
+        for mode in ["ready", "cloud", "active", "signed-out", "disabled"] {
+            let (fixture, mut app, snapshot, _commands) = connection_fixture();
+            let ctx = egui::Context::default();
+            app.dash_action(
+                &ctx,
+                crate::ui::nexus::DashAction::WakeAndConnect("A".into()),
+            );
+            snapshot.write().consoles[0].power_state = "On".into();
+            match mode {
+                "cloud" => app.dash_action(
+                    &ctx,
+                    crate::ui::nexus::DashAction::Play(nexus_proto::models::LibraryCard {
+                        title_id: "cloud".into(),
+                        ..Default::default()
+                    }),
+                ),
+                "active" => fixture.stream.write().active = true,
+                "signed-out" => fixture.set_auth_state(crate::state::AuthState::Unauthenticated),
+                "disabled" => snapshot.write().consoles[0].remote_play = false,
+                _ => {}
+            }
+            app.poll_pending_console(&ctx);
+            app.poll_pending_console(&ctx);
+            let sent: Vec<_> = fixture.stream_commands.try_iter().collect();
+            if mode == "ready" {
+                assert!(
+                    matches!(sent.as_slice(), [StreamCommand::StartHomeStream { server_id, .. }] if server_id == "A")
+                );
+            } else if mode == "cloud" {
+                assert!(matches!(
+                    sent.as_slice(),
+                    [StreamCommand::StartCloudStream { .. }]
+                ));
+            } else {
+                assert!(sent.is_empty(), "{mode}: {sent:?}");
+            }
+            assert!(app.nexus.dashboard.pending_connect.is_none());
+        }
+    }
+
+    #[test]
+    fn wake_requests_do_not_duplicate_or_interrupt_an_active_stream() {
+        let (fixture, mut app, snapshot, commands) = connection_fixture();
+        let ctx = egui::Context::default();
+        app.dash_action(&ctx, DashAction::WakeAndConnect("A".into()));
+        commands.try_recv().unwrap();
+        app.dash_action(&ctx, DashAction::WakeAndConnect("B".into()));
+        assert_eq!(app.nexus.dashboard.pending_connect.as_deref(), Some("A"));
+        assert!(commands.try_recv().is_err());
+        app.dash_action(&ctx, DashAction::CancelPendingConnection);
+        snapshot.write().waking = Some("A".into());
+        app.dash_action(&ctx, DashAction::WakeAndConnect("B".into()));
+        assert!(commands.try_recv().is_err());
+        snapshot.write().waking = None;
+        fixture.stream.write().active = true;
+        app.dash_action(&ctx, DashAction::WakeAndConnect("B".into()));
+        assert!(commands.try_recv().is_err());
+        assert!(app.nexus.dashboard.pending_connect.is_none());
+    }
+
+    #[test]
+    fn pending_connection_can_be_cancelled_from_home_and_my_xbox() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        for tab in [Tab::Home, Tab::MyXbox] {
+            let (fixture, mut app, _snapshot, _commands) = connection_fixture();
+            app.nexus.dashboard.set_tab(&egui::Context::default(), tab);
+            app.dash_action(
+                &egui::Context::default(),
+                DashAction::WakeAndConnect("A".into()),
+            );
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(1280.0, 720.0))
+                .with_context_setup(crate::theme::apply)
+                .allow_missing_glyphs()
+                .build_ui_state(|ui, app: &mut super::App| app.show_in(ui), app);
+            h.run_steps(3);
+            h.get_by_label("Cancel connection");
+            let missing = crate::ui::focus_nav::unreachable_by_controller(&h);
+            assert!(missing.is_empty(), "{tab:?}: {missing:?}");
+            if let Ok(dir) = std::env::var("NEXUSOS_SHOT_DIR") {
+                std::fs::create_dir_all(&dir).unwrap();
+                h.render()
+                    .unwrap()
+                    .save(std::path::Path::new(&dir).join(format!("pending-{tab:?}.png")))
+                    .unwrap();
+            }
+            h.get_by_label("Cancel connection").click();
+            h.run_steps(3);
+            assert!(h.state().nexus.dashboard.pending_connect.is_none());
+            assert!(fixture.stream_commands.try_recv().is_err());
+        }
     }
 
     #[test]

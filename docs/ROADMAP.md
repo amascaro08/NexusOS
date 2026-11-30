@@ -231,3 +231,12 @@ through every phase. Existing working components stay unless an ADR justifies a 
 - [x] Display report status beside setup; show feedback after a controller stutter marker.
 - [ ] Validate controller flow and text at original Ally scale, including device brightness/volume controls.
 - [ ] Continue frame identity propagation and separation of packet assembly from ordered release wait.
+
+## Navigation and connection UX — v0.1.30
+
+- [x] Reproduce/fix nested horizontal-rail scroll requests not reaching vertical pages.
+- [x] Route controller B/Escape through dashboard Back; preserve game/search context.
+- [x] Keep guide input and Back within the top overlay; remove hidden browse targets.
+- [x] Offer visible wake cancellation and enforce a 45-second foreground wait deadline.
+- [x] Clear stale wake intent on competing gameplay/sign-out; block duplicate wake requests.
+- [ ] Validate the fixes with the Ally's physical D-pad, B, touch scrolling and live Xbox wake.

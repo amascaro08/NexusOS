@@ -73,7 +73,7 @@ fn game_rail(
                 if play_on_a {
                     actions.push(DashAction::Play((*card).clone()));
                 } else {
-                    dash.open_details(&card.title_id);
+                    dash.open_details(ui.ctx(), &card.title_id);
                 }
             }
             let _ = response;
@@ -116,6 +116,7 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
             }
             ui.add_space(6.0);
         }
+        pending_connection(ui, dash, cx, actions);
         // One press to the console: the one used last (or the only one).
         if !cx.stream_minimised
             && let Some(quick) = quick_console(cx.user, cx.consoles)
@@ -129,8 +130,12 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
             } else {
                 (format!("Play on {}", quick.name), Icon::Gamepad)
             };
-            let r = super::style::button(ui, &label, Some(icon), true, 56.0);
-            if r.clicked() && !waking {
+            let r = ui
+                .add_enabled_ui(!waking, |ui| {
+                    super::style::button(ui, &label, Some(icon), true, 56.0)
+                })
+                .inner;
+            if r.clicked() {
                 actions.push(if quick.wake {
                     DashAction::WakeAndConnect(quick.server_id.clone())
                 } else {
@@ -257,6 +262,32 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
             ("≡", "Settings"),
         ],
     );
+}
+
+fn pending_connection(
+    ui: &mut Ui,
+    dash: &Dashboard,
+    cx: &DashCtx<'_>,
+    actions: &mut Vec<DashAction>,
+) {
+    let Some(id) = &dash.pending_connect else {
+        return;
+    };
+    let name = cx
+        .consoles
+        .consoles
+        .iter()
+        .find(|c| &c.server_id == id)
+        .map(|c| c.name.as_str())
+        .unwrap_or("your Xbox");
+    info(
+        ui,
+        &format!("Waiting for {name}. We’ll connect when it is ready (up to 45 seconds)."),
+    );
+    if style::button(ui, "Cancel connection", Some(Icon::Close), false, 44.0).clicked() {
+        actions.push(DashAction::CancelPendingConnection);
+    }
+    ui.add_space(8.0);
 }
 
 /// The console behind Home's quick-connect button.
@@ -555,7 +586,7 @@ fn grid_of(
                 }
             }
             if out.activated {
-                dash.open_details(&card.title_id);
+                dash.open_details(ui.ctx(), &card.title_id);
             }
         }
     });
@@ -764,8 +795,7 @@ pub fn details(
         actions.push(DashAction::ToggleFavorite(card.title_id.clone()));
     }
     if style::button(&mut row, "Back", Some(Icon::ChevronLeft), false, 52.0).clicked() {
-        dash.details = None;
-        dash.pending_focus = true;
+        dash.on_nav(ui.ctx(), super::DashNav::Back);
     }
     y = buttons.bottom() + 24.0;
 
@@ -825,6 +855,7 @@ pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
                 ui.label(egui::RichText::new("Looking for consoles…").color(TEXT_DIM));
             }
         });
+        pending_connection(ui, dash, cx, actions);
         if !snap.error.is_empty() {
             status_line(ui, &snap.error, style::WARN);
         }
@@ -895,6 +926,14 @@ pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
     hints(ui, &[("A", "Connect"), ("LB/RB", "Tabs")]);
 }
 
+fn ui_waking(ui: &mut Ui) {
+    ui.label(
+        egui::RichText::new("Xbox is waking…")
+            .color(TEXT_DIM)
+            .size(16.0),
+    );
+}
+
 fn console_card(
     ui: &mut Ui,
     dash: &mut Dashboard,
@@ -943,19 +982,22 @@ fn console_card(
     if !c.remote_play {
         note = "Remote features are off on this console".into();
     } else if c.wireless_warning {
-        note = "Console is on Wi-Fi — wired gives a better stream".into();
+        note = "Xbox uses Wi-Fi. Keep its signal stable for smoother playback.".into();
     } else if c.out_of_home_warning {
         note = "Away from home: quality depends on both networks".into();
     }
     if !note.is_empty() {
-        ui.painter().text(
-            p + vec2(0.0, 94.0),
-            Align2::LEFT_CENTER,
-            note,
+        crate::ui::widgets::paint_wrapped(
+            ui,
+            p + vec2(0.0, 86.0),
+            &note,
             style::font(13.0),
             style::WARN,
+            size.x - 40.0,
+            2,
         );
     }
+
     let buttons = Rect::from_min_size(
         pos2(rect.left() + 20.0, rect.bottom() - 70.0),
         vec2(size.x - 40.0, 52.0),
@@ -976,7 +1018,7 @@ fn console_card(
                 });
             }
         } else if waking {
-            style::button(&mut row, "Waking…", Some(Icon::Clock), false, 48.0);
+            ui_waking(&mut row);
         } else if style::button(&mut row, "Wake & connect", Some(Icon::Sparkle), true, 48.0)
             .clicked()
         {

@@ -54,6 +54,7 @@ struct Targets {
     /// The widget the controller just moved focus to; [`register`] scrolls it into
     /// view when it is laid out next.
     reveal: Option<Id>,
+    parent_reveal: Option<Rect>,
     /// The widget that drew its own focus ring, and in which frame.
     ring: Option<(Id, u64)>,
 }
@@ -65,7 +66,10 @@ fn with_targets<R>(ctx: &Context, f: impl FnOnce(&mut Targets) -> R) -> R {
 /// Finishes the frame: its targets become the ones [`move_focus`] searches, and the
 /// focused widget gets its ring. Call once after the frame's UI.
 pub fn end_frame(ctx: &Context) {
-    with_targets(ctx, |t| t.complete = std::mem::take(&mut t.building));
+    with_targets(ctx, |t| {
+        t.complete = std::mem::take(&mut t.building);
+        t.parent_reveal = None;
+    });
     paint_focus_ring(ctx);
 }
 
@@ -89,10 +93,12 @@ fn register_as(ui: &Ui, response: &Response, kind: Kind) {
     if !response.enabled() {
         return;
     }
-    let scrolls = ui
+    let scroll_depth = ui
         .stack()
         .iter()
-        .any(|stack| stack.kind() == Some(egui::UiKind::ScrollArea));
+        .filter(|stack| stack.kind() == Some(egui::UiKind::ScrollArea))
+        .count();
+    let scrolls = scroll_depth > 0;
     let reveal = with_targets(ui.ctx(), |t| {
         t.building.push(Target {
             id: response.id,
@@ -113,6 +119,19 @@ fn register_as(ui: &Ui, response: &Response, kind: Kind) {
     // take focus. Outside a scroll area the request would reach an unrelated one.
     if reveal && scrolls {
         response.scroll_to_me(Some(egui::Align::Center));
+        if scroll_depth > 1 {
+            with_targets(ui.ctx(), |t| t.parent_reveal = Some(response.rect));
+        }
+    }
+}
+
+/// A horizontal rail consumes both axes of egui's scroll request, even though it
+/// only scrolls horizontally. Reissue the reveal after that rail closes so its
+/// vertical page can reveal the focused row as well. The next rail saves/restores
+/// this outer request rather than consuming it.
+pub fn forward_reveal_to_parent(ui: &Ui) {
+    if let Some(rect) = with_targets(ui.ctx(), |t| t.parent_reveal.take()) {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
     }
 }
 
@@ -154,6 +173,13 @@ pub enum Move {
     Handled,
     /// The focused widget wants the direction as this key (a slider's Left/Right).
     Key(Key),
+}
+
+/// Focus a known target and reveal it through its scrolling containers next frame.
+pub fn focus_target(ctx: &Context, id: Id) {
+    with_targets(ctx, |t| t.reveal = Some(id));
+    ctx.memory_mut(|m| m.request_focus(id));
+    ctx.request_repaint();
 }
 
 /// Moves focus one step in `direction` among last frame's targets.
@@ -210,9 +236,7 @@ pub fn move_focus(ctx: &Context, direction: Direction) -> Move {
         }
     };
     if let Some(id) = next {
-        with_targets(ctx, |t| t.reveal = Some(id));
-        ctx.memory_mut(|m| m.request_focus(id));
-        ctx.request_repaint();
+        focus_target(ctx, id);
     }
     Move::Handled
 }
@@ -263,10 +287,9 @@ pub(crate) fn unreachable_by_controller<S>(h: &egui_kittest::Harness<'_, S>) -> 
         t.complete.iter().map(|t| t.id.value()).collect()
     });
     let mut missing: Vec<String> = h
-        .query_all(
-            egui_kittest::kittest::By::new()
-                .predicate(|n| n.data().supports_action(egui::accesskit::Action::Focus)),
-        )
+        .query_all(egui_kittest::kittest::By::new().predicate(|n| {
+            !n.data().is_disabled() && n.data().supports_action(egui::accesskit::Action::Focus)
+        }))
         .filter(|n| !registered.contains(&n.accesskit_node().locate().0.0))
         .map(|n| format!("{n:?}"))
         .collect();
@@ -277,6 +300,51 @@ pub(crate) fn unreachable_by_controller<S>(h: &egui_kittest::Harness<'_, S>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dpad_down_reveals_rows_inside_horizontal_rails() {
+        use crate::ui::nexus::{style, tiles::rail};
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(500.0, 300.0))
+            .with_context_setup(crate::theme::apply)
+            .build_ui(|ui| {
+                let output = egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        for row in 0..5 {
+                            rail(ui, &format!("row-{row}"), 110.0, |ui| {
+                                for column in 0..4 {
+                                    style::button(
+                                        ui,
+                                        &format!("Item {row}-{column}"),
+                                        None,
+                                        false,
+                                        90.0,
+                                    );
+                                }
+                            });
+                        }
+                    });
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(Id::unique("test-viewport"), output.inner_rect));
+                end_frame(ui.ctx());
+            });
+        h.run_steps(3);
+        for _ in 0..5 {
+            move_focus(&h.ctx, Direction::Down);
+            h.run_steps(30);
+            let focused = h.ctx.memory(|m| m.focused()).unwrap();
+            let rect = h.ctx.read_response(focused).unwrap().rect;
+            let viewport = h
+                .ctx
+                .data(|d| d.get_temp::<Rect>(Id::unique("test-viewport")))
+                .unwrap();
+            assert!(
+                rect.top() >= viewport.top() - 1.0 && rect.bottom() <= viewport.bottom() + 1.0,
+                "focused row must be visible: {rect:?} outside {viewport:?}"
+            );
+        }
+    }
 
     #[test]
     fn the_nearest_aligned_widget_wins() {
