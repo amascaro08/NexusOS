@@ -3216,7 +3216,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-app"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3260,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-diagnostics"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "regex",
  "tempfile",
@@ -3268,7 +3268,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-gpu"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "block2 0.6.2",
  "eframe",
@@ -3289,7 +3289,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-input"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "gilrs",
  "nexus-proto",
@@ -3304,7 +3304,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-media"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -3324,7 +3324,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-platform"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "libc",
  "parking_lot 0.13.0",
@@ -3338,7 +3338,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-proto"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "bytes",
  "serde",
@@ -3350,7 +3350,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-stream"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "bytes",
  "crossbeam-channel",
@@ -3369,7 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-webrtc"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3385,7 +3385,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-xbox"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

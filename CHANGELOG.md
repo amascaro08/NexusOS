@@ -2,6 +2,23 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.33] - 2026-11-30
+
+### Fixed
+- Terminal stream failures release the peer, session keepalive, statistics polling
+  and input/control timers while retaining the original error on screen. Server
+  cleanup is best effort with a five-second deadline. Existing retry budgets remain.
+- Failure stops host audio/video output, including a last callback racing with peer
+  closure. Late progress cannot promote a failed session back to Connected, and old
+  cleanup completions cannot flush a newly starting stream. Peer creation/closure
+  are serialized so delayed failure cleanup cannot close a fresh peer.
+- Make the sign-in cancellation test coordinate commands on its paused runtime,
+  eliminating its race with an OS forwarding thread. Authentication behavior is unchanged.
+
+This reduces unnecessary work after a failed attempt; battery-life gains have not
+been measured on the Ally. The v0.1.32 native WAN negotiation, codecs, bitrate and
+pacing are unchanged. Physical Ally/Optus hotspot acceptance is still pending.
+
 ## [0.1.32] - 2026-11-30
 
 ### Added

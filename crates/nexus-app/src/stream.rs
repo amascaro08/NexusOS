@@ -1297,7 +1297,8 @@ impl HostCore {
             | OrchestratorEvent::WaitingForResources(_)
             | OrchestratorEvent::StatsChanged(_)
             | OrchestratorEvent::Error(_)
-            | OrchestratorEvent::ServerInitiatedDisconnect => {}
+            | OrchestratorEvent::ServerInitiatedDisconnect
+            | OrchestratorEvent::FailedMediaStopped => {}
         }
     }
 
@@ -1850,6 +1851,47 @@ mod tests {
         assert_eq!(h.fake.close_count(), 1, "the bridge was closed");
     }
 
+    #[test]
+    fn failure_flushes_media_once_while_retaining_the_error_view() {
+        let mut h = harness();
+        h.settings.write().auto_reconnect = false;
+        h.start();
+        h.core.inject_event(OrchestratorEvent::Lifecycle(
+            StreamLifecycleState::Connected,
+        ));
+        h.core.audio.lock().push(&[0; 1920], 48_000, 2);
+        h.core.decoder.submit(&[4, 2], Instant::now());
+        assert!(wait_for(|| h.handle.read().video_frame_serial == 1));
+        h.core.inject_event(OrchestratorEvent::Error(
+            nexus_proto::streaming_types::StreamError::new(
+                nexus_proto::streaming_types::StreamErrorCode::Network,
+                "test failure",
+            ),
+        ));
+        let before_failure = h.flushes.load(Ordering::Relaxed);
+        h.core
+            .inject_event(OrchestratorEvent::Lifecycle(StreamLifecycleState::Failed));
+        assert_eq!(h.handle.read().lifecycle, StreamLifecycleState::Failed);
+        assert!(h.handle.read().active);
+        assert!(h.handle.read().error.contains("test failure"));
+        assert_eq!(h.handle.read().video_frame_serial, 0);
+        assert_eq!(h.core.audio.lock().format(), None);
+        assert!(wait_for(
+            || h.flushes.load(Ordering::Relaxed) > before_failure
+        ));
+        let flushes = h.flushes.load(Ordering::Relaxed);
+        h.core
+            .inject_event(OrchestratorEvent::Lifecycle(StreamLifecycleState::Failed));
+        h.core.poll();
+        assert_eq!(h.flushes.load(Ordering::Relaxed), flushes);
+        // A last callback racing with closure must not leave audio reopened.
+        h.core.audio.lock().push(&[0; 1920], 48_000, 2);
+        assert!(h.core.audio.lock().format().is_some());
+        h.core.inject_event(OrchestratorEvent::FailedMediaStopped);
+        assert_eq!(h.core.audio.lock().format(), None);
+        assert!(h.handle.read().active && h.handle.read().error.contains("test failure"));
+    }
+
     /// `framesSurviveEngineOwnershipAndTeardown` / `bufferCanBeClearedAfterTransfer`:
     /// decoded frames reach the view through the mailbox with a serial bump and a
     /// repaint; `stopStreaming` clears the mailbox, stops audio and leaves `active` false
@@ -1896,6 +1938,7 @@ mod tests {
         assert_eq!(s.upscaler_label, "FX");
         assert_eq!((s.gpu_ms, s.frame_age_ms, s.present_ms), (0.7, 12.0, 19.5));
 
+        let before_stop = h.flushes.load(Ordering::Relaxed);
         h.core.handle_command(StreamCommand::StopStreaming);
         let s = h.handle.read();
         assert!(!s.active, "active is cleared after streamEnded");
@@ -1913,9 +1956,11 @@ mod tests {
         assert_eq!(h.fake.close_count(), 1);
 
         // The decode thread flushed and published the clear: the pending frame is gone.
-        assert!(wait_for(|| h.flushes.load(Ordering::Relaxed) >= 1));
-        assert!(wait_for(|| h.video.lock().has_new()));
-        assert!(h.video.lock().take_latest().is_none());
+        assert!(wait_for(|| h.flushes.load(Ordering::Relaxed) > before_stop));
+        assert!(wait_for(|| {
+            let mut video = h.video.lock();
+            video.has_new() && video.take_latest().is_none()
+        }));
 
         // `stopStreaming` while inactive is a no-op.
         h.core.handle_command(StreamCommand::StopStreaming);

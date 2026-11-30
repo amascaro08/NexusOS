@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-11-30 · version 0.1.32 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-11-30 · version 0.1.33 (hardware baseline: 0.1.24)_
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation
@@ -38,6 +38,11 @@ v0.1.32 implements optional bounded session traversal hints in the native Remote
 Play pipeline, preserves baseline fallback/cloud settings, and stops falsely
 reporting Connected after the peer wait expires. Cancellation and fake/local
 transport coverage validate the implementation; live Ally/hotspot acceptance is pending.
+v0.1.33 stops real failed sessions' keepalive, statistics/input timers, peer and
+host media without replacing their errors with Disconnected. Tests cover idle
+traffic after failure, late callbacks/progress, stale cleanup and fresh sessions.
+The sign-in cancellation fixture now avoids its virtual-clock/OS-thread race;
+authentication behavior is unchanged. No hardware battery-life gain is claimed.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
 implemented; they must be extended rather than rebuilt.
 

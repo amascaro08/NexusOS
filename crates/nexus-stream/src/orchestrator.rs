@@ -122,6 +122,8 @@ pub enum OrchestratorEvent {
     ServerInitiatedDisconnect,
     /// `videoTrackAvailable()`.
     VideoTrackAvailable,
+    /// The failed peer is closed; the host can now flush any last media callbacks.
+    FailedMediaStopped,
     /// The `setVibrationHandler` callback.
     Vibration(VibrationReport),
 }
@@ -236,6 +238,7 @@ struct State {
     user_token: String,
     attempt: u32,
     max_attempts: u32,
+    failure_cleaned: bool,
 
     tasks: Tasks,
 }
@@ -270,6 +273,7 @@ impl State {
             user_token: String::new(),
             attempt: 0,
             max_attempts: MAX_ATTEMPTS,
+            failure_cleaned: false,
             tasks: Tasks::default(),
         }
     }
@@ -301,6 +305,8 @@ struct Shared {
     state: Mutex<State>,
     /// Latest `ConnectionStateChanged`, for the connect task's wait.
     peer_state: watch::Sender<PeerConnectionState>,
+    /// Serialize peer creation/closure, always before taking the state lock.
+    peer_lifecycle: Mutex<()>,
     /// Woken whenever a channel deadline may have changed.
     timers_changed: Notify,
     clock_start: tokio::time::Instant,
@@ -360,6 +366,10 @@ impl Shared {
             return;
         }
 
+        // Stop asynchronous progress from promoting a real failed session back to Connected.
+        if state.session.is_some() {
+            state.cancelled = true;
+        }
         state.last_error = StreamError::new(code, message);
         tracing::error!(
             target: LOG,
@@ -596,8 +606,14 @@ impl Shared {
                 }
             }
             TransportEvent::Failed(message) => {
-                let mut state = self.state.lock();
-                self.fail(&mut state, StreamErrorCode::WebRtc, message);
+                {
+                    let mut state = self.state.lock();
+                    if state.cancelled || state.failure_cleaned {
+                        return;
+                    }
+                    self.fail(&mut state, StreamErrorCode::WebRtc, message);
+                }
+                self.finish_failed_attempt();
             }
             TransportEvent::CandidateGathered(_)
             | TransportEvent::VideoTrackReceived
@@ -726,6 +742,7 @@ impl Shared {
     /// `resetForConnect`.
     fn reset_for_connect(self: &Arc<Self>, state: &mut State) {
         state.cancelled = false;
+        state.failure_cleaned = false;
         state.last_error = StreamError::default();
         state.disconnect_intent = DisconnectIntent::Reconnectable;
         state.stats = StreamingStatsSnapshot::default();
@@ -769,6 +786,8 @@ impl Shared {
                 StreamErrorCode::Unsupported,
                 "Streaming is not configured",
             );
+            drop(state);
+            self.finish_failed_attempt();
             return;
         };
 
@@ -787,12 +806,66 @@ impl Shared {
     }
 
     fn fail_now(self: &Arc<Self>, code: StreamErrorCode, message: impl Into<String>) {
-        let mut state = self.state.lock();
-        self.fail(&mut state, code, message);
+        {
+            let mut state = self.state.lock();
+            if state.cancelled {
+                return;
+            }
+            self.fail(&mut state, code, message);
+        }
+        self.finish_failed_attempt();
+    }
+
+    /// Release terminal failure resources without replacing the error with Disconnected.
+    /// The peer guard prevents a delayed cleanup from closing a newly created peer.
+    fn finish_failed_attempt(self: &Arc<Self>) {
+        let _peer = self.peer_lifecycle.lock();
+        let session = {
+            let mut state = self.state.lock();
+            if state.lifecycle != StreamLifecycleState::Failed
+                || state.failure_cleaned
+                || state.session.is_none()
+            {
+                return;
+            }
+            state.failure_cleaned = true;
+            state.cancelled = true;
+            replace_task(&mut state.tasks.connect, None);
+            replace_task(&mut state.tasks.retry, None);
+            replace_task(&mut state.tasks.intermediate, None);
+            self.stop_stats_polling(&mut state);
+            self.teardown_channels(&mut state);
+            state.session.take()
+        };
+        if let Some(session) = session {
+            session.stop_keepalive();
+            self.runtime.spawn(async move {
+                // Best-effort server cleanup is bounded and never changes the visible error.
+                if !matches!(
+                    tokio::time::timeout(Duration::from_secs(5), session.stop()).await,
+                    Ok(Ok(()))
+                ) {
+                    tracing::debug!(target: LOG, "Failed session server cleanup did not complete");
+                }
+            });
+        }
+        self.transport.close();
+        self.emit(OrchestratorEvent::FailedMediaStopped);
+        tracing::info!(target: LOG, "Stopped terminal stream background resources; error retained");
     }
 
     fn set_lifecycle_now(&self, lifecycle: StreamLifecycleState) {
         let mut state = self.state.lock();
+        if state.cancelled
+            && !matches!(
+                lifecycle,
+                StreamLifecycleState::Failed
+                    | StreamLifecycleState::Disconnected
+                    | StreamLifecycleState::Disconnecting
+            )
+        {
+            return;
+        }
         self.set_lifecycle(&mut state, lifecycle);
     }
 
@@ -839,6 +912,12 @@ impl Shared {
             self.runtime.spawn(async move {
                 while let Some(intermediate) = intermediate_rx.recv().await {
                     let mut state = shared.state.lock();
+                    if state.cancelled
+                        || state.failure_cleaned
+                        || state.lifecycle == StreamLifecycleState::Failed
+                    {
+                        continue;
+                    }
                     shared.set_lifecycle(&mut state, StreamLifecycleState::WaitingForResources);
                     shared.emit(OrchestratorEvent::WaitingForResources(
                         intermediate.estimated_wait_seconds,
@@ -930,7 +1009,14 @@ impl Shared {
         let native = self.transport.rtcp_sender().is_some();
         let config = self.state.lock().config.clone();
 
-        let offer = match self.transport.create_offer(&config) {
+        let offered = {
+            let _peer = self.peer_lifecycle.lock();
+            if self.cancelled() {
+                return;
+            }
+            self.transport.create_offer(&config)
+        };
+        let offer = match offered {
             Ok(offer) => offer,
             Err(error) => {
                 self.fail_now(StreamErrorCode::WebRtc, error.to_string());
@@ -1087,6 +1173,9 @@ impl Shared {
         timing("peer connected");
 
         let mut state = self.state.lock();
+        if state.cancelled || state.failure_cleaned {
+            return;
+        }
         state.disconnect_intent = DisconnectIntent::Reconnectable;
         self.set_lifecycle(&mut state, StreamLifecycleState::Connected);
         self.emit(OrchestratorEvent::VideoTrackAvailable);
@@ -1098,6 +1187,7 @@ impl Shared {
     /// `disconnect(intent)`. Teardown order as in the C++: stats polling, channels
     /// (input loop stops with them), session keepalive + delete, then the transport.
     fn disconnect(self: &Arc<Self>, intent: DisconnectIntent) {
+        let _peer = self.peer_lifecycle.lock();
         let session = {
             let mut state = self.state.lock();
             state.disconnect_intent = intent;
@@ -1169,6 +1259,7 @@ impl SignalingOrchestrator {
             events: event_tx,
             state: Mutex::new(State::new()),
             peer_state: watch::Sender::new(PeerConnectionState::New),
+            peer_lifecycle: Mutex::new(()),
             timers_changed: Notify::new(),
             clock_start: tokio::time::Instant::now(),
         });
@@ -1670,6 +1761,10 @@ impl StreamController {
     }
 
     fn set_lifecycle(state: &mut ControllerState, lifecycle: StreamLifecycleState) {
+        if lifecycle == StreamLifecycleState::Failed && state.lifecycle_state != lifecycle {
+            // Flush host audio/video once while leaving the failure view available.
+            state.stream_ended = true;
+        }
         state.input_active = lifecycle == StreamLifecycleState::Connected;
         state.lifecycle_state = lifecycle;
         Self::update_status_text(state);
@@ -1757,6 +1852,13 @@ impl StreamController {
                 let mut state = self.state.lock();
                 Self::set_error(&mut state, error.description());
                 Self::update_status_text(&mut state);
+            }
+            OrchestratorEvent::FailedMediaStopped => {
+                // Do not let a delayed old completion clear a newly started stream.
+                let mut state = self.state.lock();
+                if state.lifecycle_state == StreamLifecycleState::Failed {
+                    state.stream_ended = true;
+                }
             }
             OrchestratorEvent::ServerInitiatedDisconnect => self.stop_streaming(),
             OrchestratorEvent::VideoTrackAvailable | OrchestratorEvent::Vibration(_) => {}
@@ -2263,6 +2365,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn old_media_cleanup_does_not_flush_a_new_connection() {
+        let fake = Arc::new(FakeTransport::new());
+        let controller = StreamController::new(
+            None,
+            None,
+            fake as Arc<dyn Transport>,
+            StreamSettings::default(),
+        )
+        .unwrap();
+        controller.handle_event(OrchestratorEvent::Lifecycle(StreamLifecycleState::Failed));
+        assert!(controller.take_stream_ended());
+        controller.handle_event(OrchestratorEvent::Lifecycle(
+            StreamLifecycleState::StartingSession,
+        ));
+        controller.handle_event(OrchestratorEvent::FailedMediaStopped);
+        assert!(!controller.take_stream_ended());
+        controller.handle_event(OrchestratorEvent::Lifecycle(
+            StreamLifecycleState::Connected,
+        ));
+        controller.handle_event(OrchestratorEvent::FailedMediaStopped);
+        assert!(!controller.take_stream_ended());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn polling_follows_stream_lifecycle() {
         let fake = Arc::new(FakeTransport::unavailable());
         let controller = StreamController::new(
@@ -2665,6 +2791,82 @@ mod tests {
                 .message
                 .contains("no network path was confirmed")
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn terminal_failure_stops_background_work_preserves_error_and_allows_new_session() {
+        let http = Arc::new(FakeHttp::new());
+        enqueue_happy_session(&http);
+        let fake = Arc::new(FakeTransport::new());
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        let o = SignalingOrchestrator::new(
+            Some(api_with(&http)),
+            None,
+            fake.clone() as Arc<dyn Transport>,
+        )
+        .unwrap();
+        o.shared.state.lock().max_attempts = 1;
+        o.set_diagnostics_polling_enabled(true);
+        let mut events = o.subscribe();
+        o.connect_stream(StreamKind::Cloud, "target", "");
+        wait_for_lifecycle(&mut events, StreamLifecycleState::Connected).await;
+        let session = o.session().unwrap();
+        assert!(session.keepalive_running());
+        for kind in [
+            DataChannelKind::Message,
+            DataChannelKind::Control,
+            DataChannelKind::Input,
+        ] {
+            o.handle_transport_event(TransportEvent::ChannelOpened(kind));
+        }
+        o.handle_transport_event(TransportEvent::TextReceived {
+            kind: DataChannelKind::Message,
+            text: r#"{"type":"HandshakeAck"}"#.into(),
+        });
+        assert!(o.shared.state.lock().tasks.channel_timer.is_some());
+        o.handle_transport_event(TransportEvent::Failed("test network failure".into()));
+        assert_eq!(o.lifecycle(), StreamLifecycleState::Failed);
+        assert_eq!(o.last_error().message, "test network failure");
+        o.shared
+            .set_lifecycle_now(StreamLifecycleState::ConnectingWebRTC);
+        assert_eq!(
+            o.lifecycle(),
+            StreamLifecycleState::Failed,
+            "late progress must not revive a failed session"
+        );
+        assert!(o.session().is_none());
+        assert!(!session.keepalive_running());
+        assert_eq!(fake.close_count(), 1);
+        let sent = fake.sent_count();
+        {
+            let state = o.shared.state.lock();
+            assert!(state.tasks.stats.is_none() && state.tasks.channel_timer.is_none());
+            assert!(state.control.is_none() && state.input.is_none());
+        }
+        tokio::time::advance(KEEPALIVE_INTERVAL * 3).await;
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(fake.sent_count(), sent);
+        assert!(
+            !http
+                .requests()
+                .iter()
+                .any(|r| r.url.ends_with("/keepalive"))
+        );
+        o.handle_transport_event(TransportEvent::Failed("late old error".into()));
+        assert_eq!(o.last_error().message, "test network failure");
+        assert_eq!(fake.close_count(), 1);
+        enqueue_happy_session(&http);
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        let mut next = o.subscribe();
+        o.connect_stream(StreamKind::Cloud, "fresh", "");
+        wait_for_lifecycle(&mut next, StreamLifecycleState::Connected).await;
+        let closed = fake.close_count();
+        o.shared.finish_failed_attempt(); // A delayed request must not close a fresh peer.
+        assert_eq!(fake.close_count(), closed);
+        assert!(o.session().unwrap().keepalive_running());
+        assert_eq!(o.last_error(), StreamError::default());
     }
 
     /// NexusOS regression: a Remote Play (home) session whose console goes straight to

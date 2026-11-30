@@ -83,6 +83,20 @@ HTTP configuration, privacy-safe errors, real streamed-response size limits,
 configuration before offer creation, preserved original remote candidates, cloud
 isolation/reset, cancellation during configuration, and peer timeout state.
 
+## Failure resource cleanup in v0.1.33
+
+After terminal failure, the existing error view remains available while the peer,
+session keepalive, statistics polling and input/control timers are released. The
+server receives one best-effort DELETE with a five-second deadline. Host audio and
+video are cleared on failure and after peer closure, covering a final callback
+that races with shutdown. Late progress cannot revive a failed session, and a
+completion from an old failure does not clear a newly starting stream. Peer closure
+and creation share a lifecycle guard. Existing startup/reconnect budgets and v0.1.32
+WAN negotiation are retained; no new idle polling is introduced. Tests observe no
+new keepalive/input traffic over three simulated keepalive intervals after failure
+and confirm that a fresh session starts successfully. Hardware power and Optus
+connection acceptance remain unmeasured.
+
 ## Acceptance and remaining evidence
 
 1. Retest working downstairs/upstairs mesh Remote Play, cloud streaming, cancelled
