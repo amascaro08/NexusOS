@@ -167,7 +167,10 @@ impl WifiPanel {
             pos2(area.right() - style::PAD, area.bottom() - 16.0),
             &[("A", "Select"), ("B", "Back")],
         );
-        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) && !self.back() {
+        if ui.ctx().memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+            && !self.back()
+        {
             out = WifiOut::Close;
         }
         out
@@ -453,7 +456,7 @@ impl WifiPanel {
         };
         let busy = wifi.connecting.is_some() || self.pending.is_some();
         // Physical keyboard.
-        if !busy {
+        if !busy && ui.ctx().memory(|m| m.allows_interaction(ui.layer_id())) {
             ui.ctx().input(|i| {
                 for e in &i.events {
                     if let egui::Event::Text(t) = e {
@@ -580,7 +583,11 @@ impl WifiPanel {
             }
             x += width + gap;
         }
-        if ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) && !busy && !text.is_empty() {
+        if ui.ctx().memory(|m| m.allows_interaction(ui.layer_id()))
+            && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter))
+            && !busy
+            && !text.is_empty()
+        {
             out = Some(WifiOut::Command(WifiCommand::Connect {
                 ssid: ssid.to_owned(),
                 password: Some(text.clone()),

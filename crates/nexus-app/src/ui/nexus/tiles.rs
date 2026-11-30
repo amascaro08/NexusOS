@@ -26,7 +26,12 @@ pub fn game_tile(
     favorite: bool,
 ) -> (TileOut, Response) {
     let caption_h = 26.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(size, size + caption_h), Sense::click());
+    let (_, rect) = ui.allocate_space(vec2(size, size + caption_h));
+    let response = ui.interact(
+        rect,
+        ui.unique_id().with(("game", &card.title_id)),
+        Sense::click(),
+    );
     let name = card.name.clone();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
     let selected = style::nav(ui, &response);
@@ -135,7 +140,7 @@ pub fn shortcut_tile(
 
 /// A horizontally scrolling rail. `add` lays out the items left to right.
 pub fn rail<R>(ui: &mut Ui, id: &str, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    egui::ScrollArea::horizontal()
+    let result = egui::ScrollArea::horizontal()
         .id_salt(style::id(id))
         .max_height(height)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -150,7 +155,9 @@ pub fn rail<R>(ui: &mut Ui, id: &str, height: f32, add: impl FnOnce(&mut Ui) -> 
             })
             .inner
         })
-        .inner
+        .inner;
+    crate::ui::focus_nav::forward_reveal_to_parent(ui);
+    result
 }
 
 /// An empty-state card with a message.

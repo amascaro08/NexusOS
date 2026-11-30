@@ -1585,6 +1585,142 @@ mod tests {
     }
 
     #[test]
+    fn controller_b_returns_from_game_details_and_preserves_search() {
+        use crate::ui::nexus::{DashNav, Tab};
+        use nexus_proto::input::models::GamepadButtons as B;
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        *fixture.library.write() = smoke_library();
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Cloud);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        let back = |h: &mut Harness<'_, App>| {
+            for buttons in [B::NONE, B::B, B::NONE] {
+                let ctx = h.ctx.clone();
+                let mut raw = std::mem::take(h.input_mut());
+                h.state_mut()
+                    .controller_input(&ctx, &mut raw, &pad_sample(buttons));
+                *h.input_mut() = raw;
+                h.run_steps(2);
+            }
+        };
+        h.run_steps(3);
+        h.get_all_by_label("Forza Horizon 5")
+            .next()
+            .unwrap()
+            .focus();
+        h.run_steps(2);
+        h.get_all_by_label("Forza Horizon 5")
+            .next()
+            .unwrap()
+            .click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Play with Cloud Gaming");
+        // A catalogue refresh may reorder games while details is open. Back must
+        // return to the same title rather than the old position's replacement.
+        {
+            let mut library = fixture.library.write();
+            library.all_items.reverse();
+            for cards in library.shelf_items.values_mut() {
+                cards.reverse();
+            }
+        }
+        back(&mut h);
+        assert_eq!(h.state().nexus.dashboard.tab(), Tab::Cloud);
+        assert!(h.query_by_label("Play with Cloud Gaming").is_none());
+        assert!(
+            h.get_all_by_label("Forza Horizon 5")
+                .any(|n| n.is_focused())
+        );
+        let ctx = h.ctx.clone();
+        h.state_mut().nexus.dashboard.on_nav(&ctx, DashNav::Search);
+        h.run_steps(2);
+        h.input_mut().events.push(egui::Event::Text("Halo".into()));
+        h.run_steps(3);
+        assert!(
+            h.query_by_label("Cloud Gaming").is_none(),
+            "hidden navigation is not focusable behind Search"
+        );
+        h.get_by_label("Halo Infinite").focus();
+        h.run_steps(2);
+        h.get_by_label("Halo Infinite").click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Play with Cloud Gaming");
+        back(&mut h);
+        assert!(h.state().nexus.dashboard.overlay_open());
+        assert!(
+            h.get_by_label("Halo Infinite").is_focused(),
+            "query and selected result survive Back"
+        );
+        assert!(h.query_by_label("Forza Horizon 5").is_none());
+        let ctx = h.ctx.clone();
+        h.state_mut().set_guide(&ctx, true);
+        h.run_steps(3);
+        for _ in 0..4 {
+            focus_nav::move_focus(&h.ctx, focus_nav::Direction::Up);
+            h.run_steps(2);
+            let focused = h.ctx.memory(|m| m.focused()).unwrap();
+            assert_eq!(
+                h.ctx.read_response(focused).unwrap().layer_id.order,
+                egui::Order::Foreground,
+                "D-pad must stay in the guide, not hidden Search controls"
+            );
+        }
+        h.state_mut().set_settings_open(true);
+        h.run_steps(3);
+        back(&mut h);
+        assert!(!h.state().settings_open());
+        assert!(
+            h.state().nexus.guide_open,
+            "Back from advanced settings must preserve the guide underneath"
+        );
+        back(&mut h);
+        assert!(!h.state().nexus.guide_open);
+        assert!(
+            h.state().nexus.dashboard.overlay_open(),
+            "Back closes only the top guide"
+        );
+        back(&mut h);
+        assert!(!h.state().nexus.dashboard.overlay_open());
+        assert_eq!(
+            h.state().nexus.dashboard.tab(),
+            Tab::Cloud,
+            "one Back closes only Search"
+        );
+    }
+
+    #[test]
+    fn dpad_keeps_focused_rows_visible_on_home_and_cloud() {
+        use crate::ui::nexus::Tab;
+        for tab in [Tab::Home, Tab::Cloud] {
+            let (fixture, mut app) = detached(AuthState::Authenticated);
+            *fixture.library.write() = smoke_library();
+            app.user_data().write().toggle_favorite("T2");
+            app.nexus.dashboard.set_tab(&egui::Context::default(), tab);
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .build_ui(|ui| app.show_in(ui));
+            h.run_steps(3);
+            for _ in 0..7 {
+                focus_nav::move_focus(&h.ctx, focus_nav::Direction::Down);
+                h.run_steps(30);
+                let id = h.ctx.memory(|m| m.focused()).unwrap();
+                let rect = h.ctx.read_response(id).unwrap().rect;
+                assert!(
+                    rect.top() >= 80.0 && rect.bottom() <= 675.0,
+                    "{tab:?}: D-pad focused an offscreen game/row: {rect:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn empty_browsing_offers_recovery_and_library_filter_reset() {
         use crate::ui::nexus::Tab;
         let (fixture, mut app) = detached(AuthState::Authenticated);

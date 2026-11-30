@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-11-30 · version 0.1.29 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-11-30 · version 0.1.30 (hardware baseline: 0.1.24)_
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation
@@ -21,6 +21,10 @@ cadences are preserved; total battery savings have not been measured on hardware
 v0.1.29 adds a Settings category hub, separate Game/Quick Settings guide pages,
 clear update stages and browsing recovery actions. Controller reachability and
 native rendering are tested; physical Ally UX validation remains outstanding.
+v0.1.30 fixes nested-rail D-pad scrolling and dashboard B/Back routing, preserves
+Search and game focus on return, isolates overlay input, and adds bounded cancellable
+wake-and-connect intent. Deterministic UI/state tests cover the reported regressions;
+physical controller acceptance remains pending.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
 implemented; they must be extended rather than rebuilt.
 
