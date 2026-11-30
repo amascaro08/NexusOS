@@ -114,6 +114,32 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
             }
             ui.add_space(6.0);
         }
+        // One press to the console: the one used last (or the only one).
+        if !cx.stream_minimised
+            && let Some(quick) = quick_console(cx.user, cx.consoles)
+        {
+            let waking = cx.consoles.waking.as_deref() == Some(quick.server_id.as_str())
+                || dash.pending_connect.as_deref() == Some(quick.server_id.as_str());
+            let (label, icon) = if waking {
+                (format!("Waking {}…", quick.name), Icon::Clock)
+            } else if quick.wake {
+                (format!("Wake & play on {}", quick.name), Icon::Sparkle)
+            } else {
+                (format!("Play on {}", quick.name), Icon::Gamepad)
+            };
+            let r = super::style::button(ui, &label, Some(icon), true, 56.0);
+            if r.clicked() && !waking {
+                actions.push(if quick.wake {
+                    DashAction::WakeAndConnect(quick.server_id.clone())
+                } else {
+                    DashAction::ConnectConsole {
+                        server_id: quick.server_id.clone(),
+                        name: quick.name.clone(),
+                    }
+                });
+            }
+            ui.add_space(6.0);
+        }
         style::heading(ui, "Jump back in");
         let recent = jump_back_in(cx.user, lib.shelf_items(SHELF_MRU), &lib.all_items, 8);
         if recent.is_empty() {
@@ -214,6 +240,49 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
             ("≡", "Settings"),
         ],
     );
+}
+
+/// The console behind Home's quick-connect button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuickConsole {
+    pub server_id: String,
+    pub name: String,
+    /// In standby and wakeable: wake it first.
+    pub wake: bool,
+}
+
+/// The console used most recently that still has Remote Play on, else the only console
+/// with Remote Play. Before the console list has loaded, the last-used record is offered
+/// as is (connecting reports clearly if it is off).
+pub fn quick_console(
+    user: &crate::user_data::UserData,
+    consoles: &crate::consoles::ConsoleSnapshot,
+) -> Option<QuickConsole> {
+    let mut records: Vec<&crate::user_data::ConsoleRecord> = user.consoles.iter().collect();
+    records.sort_by_key(|r| std::cmp::Reverse(r.last_used));
+    let from_entry = |c: &crate::consoles::ConsoleEntry| QuickConsole {
+        server_id: c.server_id.clone(),
+        name: c.name.clone(),
+        wake: !c.is_on() && c.can_wake,
+    };
+    let playable: Vec<&crate::consoles::ConsoleEntry> =
+        consoles.consoles.iter().filter(|c| c.remote_play).collect();
+    for r in &records {
+        if let Some(c) = playable.iter().find(|c| c.server_id == r.server_id) {
+            return Some(from_entry(c));
+        }
+    }
+    if playable.len() == 1 {
+        return Some(from_entry(playable[0]));
+    }
+    if !consoles.loaded_once {
+        return records.first().map(|r| QuickConsole {
+            server_id: r.server_id.clone(),
+            name: r.name.clone(),
+            wake: false,
+        });
+    }
+    None
 }
 
 fn hints(ui: &Ui, items: &[(&str, &str)]) {
@@ -1428,6 +1497,56 @@ mod tests {
         ];
         let cats = categories(&all);
         assert_eq!(cats, vec![("Shooter".to_string(), 3)]);
+    }
+
+    #[test]
+    fn quick_console_prefers_the_last_used_and_wakes_from_standby() {
+        use crate::consoles::{ConsoleEntry, ConsoleSnapshot};
+        use crate::user_data::{ConsoleRecord, UserData};
+        let entry = |id: &str, state: &str| ConsoleEntry {
+            server_id: id.into(),
+            name: format!("Xbox {id}"),
+            power_state: state.into(),
+            remote_play: true,
+            can_wake: true,
+            ..ConsoleEntry::default()
+        };
+        let mut user = UserData::default();
+        let mut consoles = ConsoleSnapshot::default();
+        assert_eq!(quick_console(&user, &consoles), None);
+
+        // Not loaded yet: the last-used record.
+        user.consoles = vec![
+            ConsoleRecord {
+                server_id: "A".into(),
+                name: "Old".into(),
+                last_used: 1,
+                sessions: 1,
+            },
+            ConsoleRecord {
+                server_id: "B".into(),
+                name: "Lounge".into(),
+                last_used: 9,
+                sessions: 3,
+            },
+        ];
+        assert_eq!(quick_console(&user, &consoles).unwrap().server_id, "B");
+
+        // Loaded: the last-used console that is listed; in standby → wake.
+        consoles.loaded_once = true;
+        consoles.consoles = vec![entry("A", "On"), entry("B", "ConnectedStandby")];
+        let q = quick_console(&user, &consoles).unwrap();
+        assert_eq!((q.server_id.as_str(), q.wake), ("B", true));
+
+        // Never used, but only one console: that one.
+        user.consoles.clear();
+        consoles.consoles = vec![entry("C", "On")];
+        let q = quick_console(&user, &consoles).unwrap();
+        assert_eq!((q.server_id.as_str(), q.wake), ("C", false));
+
+        // Several and none used before: no guess.
+        consoles.consoles.push(entry("D", "On"));
+        assert_eq!(quick_console(&user, &consoles), None);
     }
 
     #[test]

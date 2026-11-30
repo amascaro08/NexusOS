@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.24] - 2026-11-30
+
+### Added
+- **Quick connect on Home**: a "Play on <console>" button at the top of Home starts
+  Remote Play to the console you used last (or your only console) in one press — it is
+  the first thing selected when Home opens. A console in standby shows "Wake & play on
+  <console>" and is woken first.
+
 ## [0.1.23] - 2026-11-30
 
 ### Added
