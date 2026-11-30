@@ -31,3 +31,4 @@ pub mod theme;
 pub mod ui;
 pub mod updater;
 pub mod user_data;
+pub mod wifi;

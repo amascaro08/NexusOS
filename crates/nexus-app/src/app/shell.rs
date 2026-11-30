@@ -75,6 +75,8 @@ pub struct NexusShell {
     boot_job: Option<BootJob>,
     /// "Save logs" in progress.
     export_job: Option<BootJob>,
+    /// Wi-Fi settings (NetworkManager).
+    pub wifi: crate::wifi::WifiHandle,
 }
 
 impl NexusShell {
@@ -115,6 +117,7 @@ impl NexusShell {
             boot_read: None,
             boot_job: None,
             export_job: None,
+            wifi: Handle::detached(Default::default()),
         }
     }
 
@@ -139,6 +142,7 @@ impl NexusShell {
             Arc::clone(&repaint),
             &services.app_version,
         ));
+        self.wifi = crate::wifi::spawn(Arc::clone(&repaint));
         self.platform = Some(PlatformMonitor::spawn(root.clone(), repaint));
         // Controller lighting is not offered: on current Bazzite InputPlumber owns the
         // ROG Ally's light rings and no colour route is available to other apps.
@@ -626,6 +630,7 @@ impl App {
         // (several times over, per shelf), so cloning it each frame made scrolling stutter.
         let library_handle = self.controllers.library.clone();
         let user_handle = self.user_data.handle();
+        let wifi = self.nexus.wifi.read();
         let actions = library_handle.with(|library| {
             let user = user_handle.read();
             let cx = DashCtx {
@@ -643,6 +648,7 @@ impl App {
                 update: &update,
                 boot_session: &self.nexus.boot,
                 boot_session_busy: self.nexus.boot_job.is_some(),
+                wifi: &wifi,
             };
             self.nexus.dashboard.show(ui, &cx)
         });
@@ -714,6 +720,7 @@ impl App {
                 self.controllers.session.send(SessionCommand::SignOut);
             }
             DashAction::ExportDiagnostics => self.save_logs(now),
+            DashAction::Wifi(command) => self.nexus.wifi.send(command),
             DashAction::ResumeStream => self.resume_stream(ctx),
             DashAction::CheckForUpdate => {
                 if let Some(u) = &self.nexus.updater {

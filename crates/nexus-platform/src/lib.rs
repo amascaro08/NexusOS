@@ -30,6 +30,7 @@ pub mod hhd;
 pub mod hw_buttons;
 pub mod inputplumber;
 pub mod network;
+pub mod nm;
 pub mod perf;
 pub mod power;
 pub mod priority;

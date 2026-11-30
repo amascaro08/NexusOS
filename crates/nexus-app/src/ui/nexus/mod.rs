@@ -13,6 +13,7 @@ pub mod screens;
 pub mod search;
 pub mod style;
 pub mod tiles;
+pub mod wifi_panel;
 
 use egui::{Align2, Color32, Id, Rect, Ui, pos2, vec2};
 use nexus_proto::models::LibraryCard;
@@ -76,6 +77,8 @@ pub struct DashCtx<'a> {
     pub boot_session: &'a crate::boot_session::BootSessionStatus,
     /// A boot-session change is running.
     pub boot_session_busy: bool,
+    /// Wi-Fi networks (Settings › Wi-Fi).
+    pub wifi: &'a crate::wifi::WifiSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,6 +99,7 @@ pub enum DashAction {
     InstallUpdate,
     RestartForUpdate,
     SetBootSession(bool),
+    Wifi(crate::wifi::WifiCommand),
     Exit,
 }
 
@@ -121,6 +125,7 @@ pub struct Dashboard {
     tab: Tab,
     details: Option<String>,
     search: Option<search::Search>,
+    wifi: Option<wifi_panel::WifiPanel>,
     /// Title id of the focused tile: drives the background and accent.
     selected: Option<String>,
     bg: Background,
@@ -148,6 +153,7 @@ impl Dashboard {
             tab: Tab::Home,
             details: None,
             search: None,
+            wifi: None,
             selected: None,
             bg: Background::default(),
             focus_memory: Default::default(),
@@ -187,7 +193,23 @@ impl Dashboard {
         self.details.clone().or_else(|| self.selected.clone())
     }
 
+    /// Opens the Wi-Fi settings overlay.
+    pub fn open_wifi(&mut self) {
+        self.wifi = Some(wifi_panel::WifiPanel::default());
+    }
+
+    pub fn wifi_open(&self) -> bool {
+        self.wifi.is_some()
+    }
+
     pub fn on_nav(&mut self, ctx: &egui::Context, nav: DashNav) {
+        if let Some(panel) = &mut self.wifi {
+            if nav == DashNav::Back && !panel.back() {
+                self.wifi = None;
+                self.pending_focus = true;
+            }
+            return;
+        }
         if self.search.is_some() {
             if nav == DashNav::Back {
                 self.search = None;
@@ -245,7 +267,10 @@ impl Dashboard {
         );
         child.set_clip_rect(content);
 
-        if let Some(title_id) = self.details.clone() {
+        // The Wi-Fi overlay covers the screen; drawing the page under it would let the
+        // D-pad move focus onto controls that can't be seen.
+        if self.wifi.is_some() {
+        } else if let Some(title_id) = self.details.clone() {
             match cx.library.item_by_id(&title_id) {
                 Some(card) => {
                     let card = card.clone();
@@ -264,7 +289,7 @@ impl Dashboard {
         }
 
         // Restore or establish focus after a screen change.
-        if self.pending_focus {
+        if self.pending_focus && self.wifi.is_none() {
             let remembered = if self.details.is_none() {
                 self.focus_memory.get(&self.tab).copied()
             } else {
@@ -308,6 +333,18 @@ impl Dashboard {
                     self.search = None;
                     self.open_details(&id);
                 }
+            }
+        }
+
+        if let Some(panel) = &mut self.wifi {
+            let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            match panel.show(&mut overlay, cx.wifi) {
+                wifi_panel::WifiOut::None => {}
+                wifi_panel::WifiOut::Close => {
+                    self.wifi = None;
+                    self.pending_focus = true;
+                }
+                wifi_panel::WifiOut::Command(c) => actions.push(DashAction::Wifi(c)),
             }
         }
 

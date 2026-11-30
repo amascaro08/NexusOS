@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.23] - 2026-11-30
+
+### Added
+- **Wi-Fi settings** (Settings › Network › Wi-Fi): see nearby networks with signal, band
+  and security, connect to a saved one, join a new one with a full on-screen keyboard
+  (capitals, digits and symbols; Show/Hide), change a saved password, disconnect, forget,
+  and turn Wi-Fi on or off — all with the controller, in Desktop or Gaming Mode. Uses
+  NetworkManager directly; passwords go only to NetworkManager (never on a command line,
+  into NexusOS's settings or its log). A connection that fails with a new password is not
+  kept. WPA/WPA2/WPA3 personal and open networks are supported; enterprise (802.1X) and
+  hidden networks still need Desktop Mode.
+
 ## [0.1.22] - 2026-11-30
 
 ### Fixed

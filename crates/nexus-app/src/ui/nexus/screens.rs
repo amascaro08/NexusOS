@@ -815,15 +815,34 @@ fn console_card(
 
 pub fn settings(
     ui: &mut Ui,
-    _dash: &mut Dashboard,
+    dash: &mut Dashboard,
     cx: &DashCtx<'_>,
     actions: &mut Vec<DashAction>,
 ) {
     let mut s = cx.settings.clone();
     let mut changed = false;
+    let mut open_wifi = false;
     page(ui, "settings", |ui| {
         ui.set_max_width(900.0);
         ui.add_space(8.0);
+
+        section(ui, "Network");
+        let wifi_label = match cx.wifi.current() {
+            Some(n) => format!("Wi-Fi: {}", n.ssid),
+            None => match cx.platform.and_then(|p| p.network.as_ref()) {
+                Some(n) if n.connected && !n.wireless => {
+                    "Wi-Fi: not used (wired network)".to_owned()
+                }
+                _ => "Wi-Fi: not connected".to_owned(),
+            },
+        };
+        if row_button(ui, &wifi_label, Icon::Globe).clicked() {
+            open_wifi = true;
+        }
+        info(
+            ui,
+            "Choose a network, join a new one with the on-screen keyboard, or forget saved ones.",
+        );
 
         section(ui, "Streaming");
         info(
@@ -1188,6 +1207,10 @@ pub fn settings(
     });
     if changed {
         actions.push(DashAction::ApplySettings(s));
+    }
+    if open_wifi {
+        dash.open_wifi();
+        actions.push(DashAction::Wifi(crate::wifi::WifiCommand::Refresh));
     }
     let _ = PlatformCommand::Refresh;
     hints(ui, &[("A", "Select"), ("B", "Back"), ("LB/RB", "Tabs")]);
