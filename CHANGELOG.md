@@ -15,12 +15,27 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   in old reports remain unavailable; long reports can use compact JSON within the
   existing 32 KB payload cap without dropping bounded history.
 
+### Fixed
+- Enable native clipboard support, previously omitted from the UI framework features
+  despite displaying a Paste button.
+- Reporting setup checks actual session credential access instead of claiming setup
+  is missing after every restart. Missing entries and locked/unavailable wallets
+  have distinct messages. An explicit private local-file option reuses a token
+  saved in Desktop Mode for Gaming Mode without repasting or embedding a secret.
+  Linux also supports hidden terminal setup with `--configure-github-reporting`.
+- Connected sessions awaiting their first frame keep a visible, counter-based status
+  instead of showing a blank screen. Remote Play can request a fresh keyframe up
+  to three times during startup; the existing 20-second first-video deadline and
+  reconnect caps remain. Reconnect logs include numeric packet/decoder evidence.
+
 ### Clarified
 - AU rate/cadence labels describe ordered releases, not packet completion or display.
   RTP identity currently ends at the decoder input call. Reordered/asynchronous decoded
   output, pacer/mailbox and actual display association remain future work.
 
-No pacing, recovery, bitrate, quality or connection defaults changed. The owner reported
+No pacing, bitrate, quality or connection defaults changed. First-video keyframe
+requests use the existing gated control-recovery path. The Optus hotspot failure
+still needs device logs and retesting; Open NAT alone does not establish media delivery. The owner reported
 v0.1.30 worked well; these observations extend diagnostics around that working baseline.
 
 ## [0.1.30] - 2026-11-30

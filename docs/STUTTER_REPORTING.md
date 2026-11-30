@@ -16,14 +16,37 @@ ask Codex to review the repository's reports when you want investigation and fix
    export/manual issue submission until an appropriate account can configure it.
 3. Paste the token into the password field and save. It is stored under
    `nexusos-diagnostics` in the OS credential store, separately from Xbox sign-in.
-   Unlock the credential store in Desktop Mode if necessary. There is no plaintext
-   fallback. Never paste the token into chat, issues, source files or command lines.
+   Unlock the credential store in Desktop Mode if necessary. **Check saved credential**
+   reads the store in the current session; it distinguishes a missing entry from a
+   locked/unavailable wallet. No credential is read merely to display the dashboard.
+   Never send a token screenshot or put a token in chat, issues, source or command arguments.
+
+   If it was saved in Desktop Mode but Gaming Mode cannot access the wallet, return
+   to Desktop Mode in the **same installation**, open setup and choose **Use saved
+   token in Gaming Mode**. This explicitly copies the saved token to
+   `reporting-auth/token` under the app data directory. The file is unencrypted but
+   private to your OS user (directory `0700`, file `0600` on Linux/macOS), is read
+   before the wallet, and is never included in diagnostics or automatic reports.
+   **Save token on this device** provides the same option for a newly entered token.
+   No file fallback happens automatically. **Save credential** uses the OS store
+   and removes a previous device copy; **Remove credential** removes both stores
+   (unlock the wallet if removal reports that it is unavailable).
+
+   v0.1.31 enables native clipboard support, which earlier builds omitted.
+   If the Gaming Mode clipboard is still unavailable, the saved-token copy avoids pasting
+   again. A Linux Desktop Mode terminal also supports `nexusos --configure-github-reporting`
+   (or run your AppImage with that flag). It requests hidden input using
+   [systemd-ask-password](https://www.freedesktop.org/software/systemd/man/latest/systemd-ask-password.html)
+   and saves the explicit device file; the token is never a shell argument.
+   Use the same AppImage/Flatpak installation and OS user in both modes: Flatpak and
+   native packages have different data directories. Terminal setup requires the
+   helper to be available inside that installation; otherwise use in-app setup.
 4. Enable **Automatically submit stutter reports** in About & diagnostics after reading the notice.
    Alternatively leave it off and use **Submit saved stutter report** explicitly.
    Saving a credential alone does not enable automatic uploads.
 
 A saved credential is not validated until an eligible report is submitted. The
-status in setup reports storage, permission and upload results. The initial
+status in setup reports session accessibility, storage, permission and upload results. A successful local check does not validate GitHub permissions. The initial
 implementation is tested with a mock HTTP server; live GitHub/keyring and handheld
 operation still need device validation.
 

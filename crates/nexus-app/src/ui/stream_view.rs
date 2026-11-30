@@ -954,7 +954,7 @@ impl StreamView {
 
         self.show_video(ui, area, &settings);
 
-        if !connected {
+        if !connected || snapshot.video_frame_serial == 0 {
             self.show_placeholder(ui, area, &snapshot, artwork);
         }
 
@@ -1261,8 +1261,9 @@ impl StreamView {
         let title = (!s.title_name.is_empty()).then(|| {
             widgets::layout_font(ui, &s.title_name, title_font, theme::TEXT_PRIMARY, width, 2)
         });
+        let status_text = first_video_status(s).unwrap_or(&s.status_text);
         let status = ui.painter().layout_no_wrap(
-            s.status_text.clone(),
+            status_text.to_owned(),
             theme::font_w(16.0, theme::Weight::Medium),
             theme::TEXT_PRIMARY,
         );
@@ -1315,7 +1316,7 @@ impl StreamView {
         );
         ui.painter()
             .galley(status_rect.min, status, theme::TEXT_PRIMARY);
-        label_rect(ui, status_rect, self.id.with("status"), &s.status_text);
+        label_rect(ui, status_rect, self.id.with("status"), status_text);
         y += 24.0 + 26.0;
 
         // Progress: four segments.
@@ -1634,6 +1635,7 @@ mod tests {
         StreamSnapshot {
             lifecycle: StreamLifecycleState::Connected,
             title_name: "Halo Infinite".into(),
+            video_frame_serial: 1,
             ..StreamSnapshot::default()
         }
     }
@@ -1988,8 +1990,16 @@ mod tests {
         assert!(h.query_by_label(HUD_LABEL).is_none());
         assert!(h.query_by_label(FULLSCREEN_LABEL).is_none());
 
+        *snapshot.write() = StreamSnapshot {
+            video_frame_serial: 0,
+            ..connected()
+        };
+        h.run_steps(2);
+        h.get_by_label("Connected — waiting for video");
+        h.get_by_label(CLOSE_LABEL);
         *snapshot.write() = connected();
         h.run();
+        assert!(h.query_by_label("Connected — waiting for video").is_none());
         assert!(h.query_by_label("Provisioning…").is_none());
         h.get_by_label(HUD_LABEL);
     }
@@ -2643,5 +2653,59 @@ mod tests {
                 present_ms: 17.0
             }]
         );
+    }
+}
+
+/// First-video status reflects observed local counters, without guessing a network cause.
+fn first_video_status(s: &StreamSnapshot) -> Option<&'static str> {
+    if s.lifecycle != nexus_proto::streaming_types::StreamLifecycleState::Connected
+        || s.video_frame_serial != 0
+        || !s.error.is_empty()
+    {
+        return None;
+    }
+    Some(if s.decoded_available_serial > 0 {
+        "Video decoded — waiting for first picture"
+    } else if !s.pipeline_stats_ready {
+        "Connected — waiting for video"
+    } else if s.decode_stats.decode_errors > 0 {
+        "Connected — recovering video decoding"
+    } else if s.video_stats.packets > 0 {
+        "Video packets received — waiting for first picture"
+    } else {
+        "Connected — waiting for video packets"
+    })
+}
+
+#[cfg(test)]
+mod first_video_tests {
+    use super::*;
+    #[test]
+    fn status_uses_real_counters_and_stops_after_first_frame() {
+        let mut s = StreamSnapshot {
+            lifecycle: nexus_proto::streaming_types::StreamLifecycleState::Connected,
+            ..Default::default()
+        };
+        assert_eq!(
+            first_video_status(&s),
+            Some("Connected — waiting for video")
+        );
+        s.pipeline_stats_ready = true;
+        assert_eq!(
+            first_video_status(&s),
+            Some("Connected — waiting for video packets")
+        );
+        s.video_stats.packets = 1;
+        assert_eq!(
+            first_video_status(&s),
+            Some("Video packets received — waiting for first picture")
+        );
+        s.decode_stats.decode_errors = 1;
+        assert_eq!(
+            first_video_status(&s),
+            Some("Connected — recovering video decoding")
+        );
+        s.video_frame_serial = 1;
+        assert_eq!(first_video_status(&s), None);
     }
 }

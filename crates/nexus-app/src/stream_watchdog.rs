@@ -37,6 +37,7 @@ pub struct Watchdog {
     progress_at: Option<Instant>,
     connected_at: Option<Instant>,
     keyframe_asked: bool,
+    startup_requests: usize,
     was_connected: bool,
     attempts: VecDeque<Instant>,
     gave_up_logged: bool,
@@ -60,6 +61,18 @@ impl Watchdog {
         lifecycle: StreamLifecycleState,
         serial: u64,
     ) -> Action {
+        self.observe_with_startup_recovery(now, lifecycle, serial, false)
+    }
+
+    /// Remote Play may need a fresh picture after control startup. This uses the
+    /// existing supervisor tick and keyframe signal, with at most three requests.
+    pub fn observe_with_startup_recovery(
+        &mut self,
+        now: Instant,
+        lifecycle: StreamLifecycleState,
+        serial: u64,
+        recover_first_video: bool,
+    ) -> Action {
         match lifecycle {
             StreamLifecycleState::Connected => {
                 let connected_at = *self.connected_at.get_or_insert(now);
@@ -73,6 +86,15 @@ impl Watchdog {
                 if serial == 0 {
                     if now.duration_since(connected_at) >= NO_VIDEO_AFTER {
                         return self.reconnect(now, "no video arrived");
+                    }
+                    let thresholds = [3, 10, 17];
+                    if recover_first_video
+                        && self.startup_requests < thresholds.len()
+                        && now.duration_since(connected_at)
+                            >= Duration::from_secs(thresholds[self.startup_requests])
+                    {
+                        self.startup_requests += 1;
+                        return Action::RequestKeyframe;
                     }
                     return Action::None;
                 }
@@ -110,6 +132,7 @@ impl Watchdog {
         self.last_serial = 0;
         self.was_connected = false;
         self.keyframe_asked = false;
+        self.startup_requests = 0;
         if self.attempts.len() >= MAX_RECONNECTS {
             if !self.gave_up_logged {
                 self.gave_up_logged = true;
@@ -129,6 +152,38 @@ impl Watchdog {
 mod tests {
     use super::*;
     use StreamLifecycleState::*;
+
+    #[test]
+    fn first_video_requests_are_bounded_and_do_not_extend_deadline() {
+        let t = Instant::now();
+        let mut w = Watchdog::default();
+        let mut requests = Vec::new();
+        for sec in 0..20 {
+            if w.observe_with_startup_recovery(t + Duration::from_secs(sec), Connected, 0, true)
+                == Action::RequestKeyframe
+            {
+                requests.push(sec);
+            }
+        }
+        assert_eq!(requests, [3, 10, 17]);
+        assert_eq!(
+            w.observe_with_startup_recovery(t + Duration::from_secs(20), Connected, 0, true),
+            Action::Reconnect("no video arrived")
+        );
+        w.reset(true);
+        assert_eq!(
+            w.observe_with_startup_recovery(t + Duration::from_secs(21), Connected, 0, true),
+            Action::None
+        );
+        assert_eq!(
+            w.observe_with_startup_recovery(t + Duration::from_secs(24), Connected, 1, true),
+            Action::None
+        );
+        assert_eq!(
+            w.observe_with_startup_recovery(t + Duration::from_secs(27), Connected, 1, true),
+            Action::RequestKeyframe
+        );
+    }
 
     #[test]
     fn stall_asks_for_a_keyframe_then_reconnects() {

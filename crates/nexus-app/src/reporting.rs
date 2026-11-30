@@ -1,5 +1,5 @@
 //! Opt-in public GitHub issue submission, owned by a bounded background worker.
-//! Credentials live in the OS keyring. Raw application logs are never uploaded.
+//! Credentials live in the OS keyring or an explicitly selected private device file. Raw application logs are never uploaded.
 
 use crate::{state::Repaint, stutter::StutterReport};
 use crossbeam_channel::{Receiver, Sender};
@@ -20,6 +20,9 @@ const KEY: &str = "github_issue_token";
 pub enum Command {
     Wake,
     Configure(String),
+    Probe,
+    UseSavedOnDevice,
+    ConfigureDevice(String),
     Forget,
     Capture(Box<StutterReport>),
     Submit,
@@ -76,7 +79,7 @@ impl Reporter {
     pub fn spawn(runtime: tokio::runtime::Handle, repaint: Repaint) -> Self {
         let (tx, rx) = crossbeam_channel::bounded(4);
         let status = Arc::new(RwLock::new(
-            "Automatic uploads are off. GitHub setup is required.".into(),
+            "Credential not checked. Open reporting setup to check saved credentials.".into(),
         ));
         let enabled = Arc::new(AtomicBool::new(false));
         let streaming = Arc::new(AtomicBool::new(false));
@@ -145,27 +148,79 @@ trait Credentials {
     fn load(&self) -> Result<String, String>;
     fn save(&self, token: &str) -> Result<(), String>;
     fn remove(&self) -> Result<(), String>;
+    fn save_device(&self, _: &str) -> Result<(), String> {
+        Err("Device credential storage is unavailable on this platform".into())
+    }
 }
 struct OsCredentials;
 impl Credentials for OsCredentials {
     fn load(&self) -> Result<String, String> {
-        entry()?
-            .get_password()
-            .map_err(|_| "Configure the GitHub reporting credential first".into())
-    }
-    fn save(&self, token: &str) -> Result<(), String> {
-        entry()?.set_password(token).map_err(|_| {
-            "Could not save GitHub credential. Unlock the OS credential store in Desktop Mode."
-                .into()
+        if let Some(token) = device_credential::load(&device_path()?)? {
+            return Ok(token);
+        }
+        entry()?.get_password().map_err(|e| match e {
+            keyring::Error::NoEntry => "No saved GitHub credential found in this session. Check the same NexusOS installation in Desktop Mode.".into(),
+            _ => "OS credential store is locked or unavailable in this session. In Desktop Mode, open setup and choose Use saved token in Gaming Mode.".into(),
         })
     }
+    fn save(&self, token: &str) -> Result<(), String> {
+        entry()?.set_password(token).map_err(|_| -> String {
+            "Could not save GitHub credential. Unlock the OS credential store in Desktop Mode."
+                .into()
+        })?;
+        device_credential::remove(&device_path()?)
+    }
+    fn save_device(&self, token: &str) -> Result<(), String> {
+        device_credential::save(&device_path()?, token)
+    }
     fn remove(&self) -> Result<(), String> {
+        device_credential::remove(&device_path()?)?;
         match entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err("Could not remove credential from OS store".into()),
         }
     }
 }
+mod device_credential;
+fn device_path() -> Result<std::path::PathBuf, String> {
+    crate::settings::data_dir()
+        .map(|p| p.join("reporting-auth").join("token"))
+        .ok_or_else(|| "Device credential storage is unavailable".into())
+}
+
+/// One-time local setup; invoked before logging, networking or window creation.
+pub fn configure_device_interactively() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::IsTerminal;
+        if !std::io::stdin().is_terminal() {
+            return Err("Run this command in a Desktop Mode terminal; never pass the token as a command argument or pipe.".into());
+        }
+        eprintln!(
+            "This stores a GitHub reporting token in a private, unencrypted file for this Linux user. Automatic uploads remain unchanged. Press Ctrl+C to cancel."
+        );
+        let output = std::process::Command::new("systemd-ask-password")
+            .args(["--timeout=120", "--echo=no", "GitHub fine-grained token:"])
+            .stdin(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .map_err(
+                |_| "Could not open hidden input. Use reporting setup in Desktop Mode instead.",
+            )?;
+        if !output.status.success() {
+            return Err("Credential setup cancelled or timed out".into());
+        }
+        let token = String::from_utf8(output.stdout).map_err(|_| "Invalid token input")?;
+        let token = token.trim_end_matches(['\r', '\n']);
+        if !valid_token(token) {
+            return Err("Invalid fine-grained GitHub token format".into());
+        }
+        OsCredentials.save_device(token)
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("Terminal credential setup is available on Linux. Use reporting setup in the app.".into())
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -253,12 +308,45 @@ fn run(
         };
         match command {
             Ok(Command::Wake) => {}
-            Ok(Command::Configure(token)) => {
+            Ok(Command::Probe) => {
+                status(match credentials.load() {
+                    Ok(token) if valid_token(&token) => "Saved GitHub credential is accessible in this session. GitHub permission is checked only when submitting a report.".into(),
+                    Ok(_) => "Saved credential has an unsupported format; replace it in setup.".into(),
+                    Err(e) => e,
+                });
+                continue;
+            }
+            Ok(Command::UseSavedOnDevice) => {
+                let result = credentials.load().and_then(|token| {
+                    if !valid_token(&token) {
+                        return Err("Saved credential has an unsupported format".into());
+                    }
+                    credentials.save_device(&token)
+                });
+                if result.is_ok()
+                    && let Some(p) = &mut pending
+                {
+                    p.blocked = false;
+                    let _ = write(&pending_path, p);
+                }
+                status(result.map_or_else(|e| e, |()| "Credential saved in a private local file for Desktop and Gaming Mode. Upload preference unchanged.".into()));
+                continue;
+            }
+            Ok(command @ (Command::Configure(_) | Command::ConfigureDevice(_))) => {
+                let (token, on_device) = match command {
+                    Command::Configure(token) => (token, false),
+                    Command::ConfigureDevice(token) => (token, true),
+                    _ => unreachable!(),
+                };
                 if !valid_token(&token) {
                     status("Enter a fine-grained GitHub token for this repository with Issues read/write permission.".into());
                     continue;
                 }
-                let result = credentials.save(&token);
+                let result = if on_device {
+                    credentials.save_device(&token)
+                } else {
+                    credentials.save(&token)
+                };
                 drop(token);
                 if let Err(e) = result {
                     status(e);
@@ -425,6 +513,60 @@ mod tests {
         fn remove(&self) -> Result<(), String> {
             panic!("Credentials must not be accessed");
         }
+    }
+
+    #[test]
+    fn explicit_probe_and_device_copy_use_worker_without_upload_or_secret_status() {
+        struct Fake {
+            copied: std::sync::Mutex<bool>,
+        }
+        impl Credentials for Fake {
+            fn load(&self) -> Result<String, String> {
+                Ok(format!("github_pat_{}", "a".repeat(40)))
+            }
+            fn save(&self, _: &str) -> Result<(), String> {
+                panic!("wallet save not requested")
+            }
+            fn remove(&self) -> Result<(), String> {
+                panic!("remove not requested")
+            }
+            fn save_device(&self, token: &str) -> Result<(), String> {
+                assert!(valid_token(token));
+                *self.copied.lock().unwrap() = true;
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let fake = Fake {
+            copied: std::sync::Mutex::new(false),
+        };
+        let statuses = std::sync::Mutex::new(Vec::new());
+        let (tx, rx) = crossbeam_channel::bounded(4);
+        tx.send(Command::Probe).unwrap();
+        tx.send(Command::UseSavedOnDevice).unwrap();
+        drop(tx);
+        let enabled = AtomicBool::new(false);
+        run(
+            rx,
+            dir.path(),
+            rt.handle(),
+            &enabled,
+            &AtomicBool::new(false),
+            &|s| statuses.lock().unwrap().push(s),
+            &fake,
+        );
+        assert!(*fake.copied.lock().unwrap());
+        assert!(!enabled.load(Ordering::Relaxed));
+        let statuses = statuses.lock().unwrap();
+        assert!(
+            statuses
+                .iter()
+                .any(|s| s.contains("accessible in this session"))
+        );
+        assert!(statuses.iter().any(|s| s.contains("private local file")));
+        assert!(statuses.iter().all(|s| !s.contains("github_pat_")));
+        assert!(!dir.path().join("uploads.json").exists());
     }
 
     #[test]
