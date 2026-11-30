@@ -2,6 +2,33 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.35] - 2026-12-01
+
+### Fixed
+- Drain expired frames before refusing new timestamps from a full video jitter queue.
+  A lossy burst could otherwise leave all 32 slots occupied forever while RTP kept
+  arriving, blocking every fresh keyframe and eventually triggering a reconnect.
+  The queue/hold bounds are unchanged, and a late fragment can still complete an
+  existing frame before its expiry is considered.
+- Update the native WebRTC/RTC stack from 0.21.1 to 0.21.2, including triggered
+  checks for late-opening NAT paths and interoperability with older nomination
+  requests. Public-agent regressions reproduce both faults on 0.21.1 and pass on
+  0.21.2; invalid credentials remain rejected. This also includes the upstream
+  DTLS/SCTP/packet-handling patch fixes. Playback remains native.
+- Check Wi-Fi tuning authorization without user interaction before invoking the
+  privileged helper. Missing permission skips automatic tuning, rather than asking
+  for a desktop password on every stream/reconnect. Permission checks and helper
+  execution have three-second deadlines. The check uses the helper's real path;
+  optional one-time setup also accepts Bazzite's canonical /var/usrlocal helper path.
+
+The owner confirmed Edge and then native v0.1.34 connecting through the same Ally
+hotspot. Native startup was slow, followed by a video stall and an unsuccessful
+reconnect. The latest export shows incoming RTP continuing while video assembly
+and decoder input stop; the supervisor then closes the peer after ten seconds.
+The full-queue bug is reproducible and consistent with that stage, but the older
+export does not record queue occupancy and cannot prove it was the incident's
+cause. Physical v0.1.35 latency/stability and password-prompt acceptance are pending.
+
 ## [0.1.34] - 2026-12-01
 
 ### Fixed

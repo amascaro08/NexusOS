@@ -228,3 +228,45 @@ is no need to ask for another identical hotspot retry to establish that v0.1.33'
 compatibility fallback failed. A same-Ally Xbox website test on the same hotspot
 would distinguish native-client differences from the additional hotspot path;
 that comparison is still untested. It is diagnostic only, not a browser handoff.
+
+## v0.1.34 hotspot success, video stall, and v0.1.35 follow-up
+
+The owner first clarified that Edge's initial successful test was on normal Wi-Fi,
+then explicitly confirmed Edge connecting through the Ally's phone hotspot. Native
+v0.1.34 subsequently connected through the hotspot too, but slowly. While loading
+a game, video stopped; automatic reconnect stayed at connection establishment.
+This establishes working paths in both clients, not stable native hotspot playback.
+
+The supplied `nexusos-diagnostics-20261201-082658.txt` identifies v0.1.34. During the
+stall it records ongoing video bitrate around 2 Mbps and increasing NACK counters,
+while assembly, decoder input and decoded output progress stop with zero decoder
+errors. After a keyframe request, the supervisor logs “video stopped” and closes the
+peer at its existing ten-second deadline. Reconnect provisions and exchanges SDP/ICE,
+but its first attempt remains in ICE Checking until Failed; the compatibility retry
+is cancelled before its deadline. The bounded export does not retain the original
+successful startup, so its delay cannot be measured from this file. No raw logs are
+committed.
+
+A local RTP reproduction found a real matching-stage bug: a full 32-frame jitter
+queue rejects new timestamps before running its drain, so expired partial frames
+can permanently occupy every slot. v0.1.35 drains the expired/ready queue on this
+path, without expanding its bounds or discarding a late completion of an existing
+frame. It can recover a fresh keyframe on the existing peer. The old log lacks queue
+occupancy, so this reproduction is not proof of that individual incident's cause.
+
+The published native dependency patch [webrtc 0.21.2](https://github.com/webrtc-rs/webrtc/releases/tag/v0.21.2)
+includes [late NAT triggered checks](https://github.com/webrtc-rs/rtc/issues/282) and
+[older-peer nomination handling](https://github.com/webrtc-rs/rtc/issues/299). Our
+public-agent tests fail on 0.21.1 for both cases and pass on 0.21.2, while an
+unauthenticated request is still rejected. This is concrete interoperability
+coverage, not proof of the Xbox's actual STUN packet shape in the captured failure.
+The patch also includes the upstream DTLS/SCTP/packet-handling corrections. IPv4
+binding, retry budgets, codec selection, bitrate policy and browser handoff behavior
+are not changed by this dependency update.
+
+The owner also reports repeated desktop Wi-Fi power-save password prompts. v0.1.35
+uses a noninteractive polkit precheck and bounded helper execution, checking the
+same canonical program path that [pkexec resolves](https://github.com/polkit-org/polkit/blob/main/src/programs/pkexec.c).
+The optional installer rule covers the fixed /usr/local and Bazzite /var/usrlocal
+helper paths for local active wheel users only. Runtime tuning skips if not already
+authorized; only explicitly running one-time setup asks for administrator approval.

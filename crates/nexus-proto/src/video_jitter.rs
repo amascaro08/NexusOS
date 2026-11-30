@@ -449,6 +449,21 @@ impl VideoJitterBuffer {
             return outcome; // padding or empty packet: nothing to assemble
         }
 
+        // A burst can fill the bounded queue before its oldest frame expires.
+        // Reap it before refusing a *new* timestamp; otherwise every future frame
+        // returns here forever and the normal drain below can never run.
+        // An existing frame still gets its late fragment before we test its deadline.
+        if self.frames.len() >= MAX_FRAMES
+            && !self
+                .frames
+                .iter()
+                .any(|frame| frame.timestamp == view.timestamp)
+        {
+            self.drain_frames(now_ms, &mut emit, &mut outcome);
+            if self.frames.len() < MAX_FRAMES {
+                tracing::info!(target: "Video", remaining_frames = self.frames.len(), "Expired full video jitter queue drained");
+            }
+        }
         let Some(index) = self.find_or_create(view.timestamp, now_ms) else {
             return outcome;
         };
@@ -480,6 +495,16 @@ impl VideoJitterBuffer {
             }
         }
 
+        self.drain_frames(now_ms, &mut emit, &mut outcome);
+        outcome
+    }
+
+    fn drain_frames(
+        &mut self,
+        now_ms: u64,
+        emit: &mut impl FnMut(&[u8], AccessUnitTiming),
+        outcome: &mut ReceiveOutcome,
+    ) {
         // Drain: emit complete frames in timestamp order, time out the rest.
         while let Some(front) = self.frames.front() {
             if try_assemble(front, &mut self.access_unit, &mut self.ordered).is_some() {
@@ -520,7 +545,6 @@ impl VideoJitterBuffer {
             }
             break;
         }
-        outcome
     }
 
     /// Repeats the NACK for every packet that has been missing for another
@@ -630,6 +654,73 @@ mod tests {
     }
 
     fn no_nack(_: u16, _: u16) {}
+
+    #[test]
+    fn a_full_burst_of_incomplete_frames_cannot_permanently_block_new_video() {
+        let mut buffer = VideoJitterBuffer::new();
+        let mut emitted = Vec::new();
+        // A lossy mobile burst delivers many distinct partial frames within one hold
+        // interval. Their missing fragments never arrive.
+        for index in 0..MAX_FRAMES {
+            buffer.receive(
+                &rtp_packet(
+                    index as u16,
+                    1000 + index as u32 * 3000,
+                    false,
+                    &[0x7c, 0x85, 1],
+                ),
+                index as u64,
+                |au| emitted.push(au.to_vec()),
+                no_nack,
+            );
+        }
+        assert_eq!(buffer.frames.len(), MAX_FRAMES);
+        assert!(emitted.is_empty());
+        // Once the hold expires, a fresh complete IDR must recover on the same peer.
+        buffer.receive(
+            &rtp_packet(
+                MAX_FRAMES as u16,
+                1000 + MAX_FRAMES as u32 * 3000,
+                true,
+                &[0x65, 9],
+            ),
+            HOLD_MS + MAX_FRAMES as u64 + 1,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        assert_eq!(emitted, vec![vec![0, 0, 0, 1, 0x65, 9]]);
+        assert!(buffer.frames.is_empty());
+        assert!(!buffer.waiting_keyframe());
+        assert_eq!(buffer.stats().dropped, MAX_FRAMES as u32);
+    }
+
+    #[test]
+    fn a_late_fragment_can_still_complete_an_existing_frame_in_a_full_queue() {
+        let mut buffer = VideoJitterBuffer::new();
+        let mut emitted = Vec::new();
+        for index in 0..MAX_FRAMES {
+            buffer.receive(
+                &rtp_packet(
+                    (index * 2) as u16,
+                    1000 + index as u32 * 3000,
+                    false,
+                    &[0x7c, 0x85, 1],
+                ),
+                index as u64,
+                |au| emitted.push(au.to_vec()),
+                no_nack,
+            );
+        }
+        buffer.receive(
+            &rtp_packet(1, 1000, true, &[0x7c, 0x45, 2]),
+            HOLD_MS + MAX_FRAMES as u64 + 1,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        assert_eq!(emitted, vec![vec![0, 0, 0, 1, 0x65, 1, 2]]);
+        assert_eq!(buffer.stats().dropped, (MAX_FRAMES - 1) as u32);
+        assert!(buffer.frames.is_empty());
+    }
 
     #[test]
     fn emits_complete_idr_frame() {

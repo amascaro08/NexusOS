@@ -920,9 +920,9 @@ mod tests {
                 .unwrap();
             assert_eq!(protocol, spec.protocol);
             assert_eq!(ordered, spec.ordered);
-            // rtc 0.21.1 does not populate max_retransmits on received DCEP
-            // handles; verify the originating channel instead.
-            assert_eq!(retransmits, None);
+            // The peer must see the same reliability negotiated by the sender,
+            // including the input channel's zero-retransmit contract.
+            assert_eq!(retransmits, u16::try_from(spec.max_retransmits).ok());
             let channel = transport
                 .current()
                 .unwrap()
