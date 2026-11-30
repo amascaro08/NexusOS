@@ -102,3 +102,26 @@ credential** in setup to delete the token and disable automatic uploads. You can
 also revoke it on GitHub. An already-started request can finish; disabling/removing
 credentials does not delete reports already published. Manage those issues on
 GitHub. Local capture remains bounded and available for manual export.
+
+## Input timing additions in v0.1.31
+
+Detailed stats and samples separate **packet assembly** (first observed RTP packet
+to the currently received packet set becoming internally assemblable) from **ordered wait** (observed completion
+to release behind earlier incomplete frames). Total jitter wait remains their sum.
+A late prefix updates completion for the AU actually emitted; duplicates do not.
+An internally complete received set does not prove that every sender packet arrived.
+These are application/transport observations, not sender or NIC timestamps. The legacy
+`assembly_gap_ms` sample key measures intervals between ordered AU releases; it is
+not the new packet-assembly duration.
+
+The report also contains the latest emitted AU and latest recorded decoder-input
+sample: raw RTP timestamp, relative transport-clock milliseconds, decoder generation
+and paired queue-wait/decode-call microseconds. A raw RTP timestamp can wrap and is
+not a globally unique frame ID. Diagnostic overflow can omit newer samples; the count
+is retained. Configuration-only calls have no picture identity.
+
+Identity is not yet mapped to asynchronous/reordered decoder output, the pacer, mailbox,
+GPU or display. Do not treat the input ID or a callback-age estimate as evidence that
+a particular picture was presented. Missing new measurements in old cached reports
+remain unavailable. Reports may use compact JSON to fit the existing 32 KB data cap;
+the 30-sample/16-event retention bounds and typed privacy allowlist are unchanged.

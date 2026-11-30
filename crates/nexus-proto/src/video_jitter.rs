@@ -101,9 +101,32 @@ struct Missing {
     nacks: u8,
 }
 
+/// Transport-clock observations for one emitted access unit. Completion means the
+/// current received packet set became internally assemblable; it does not prove that
+/// every sender packet arrived and is not sender/display time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AccessUnitTiming {
+    pub rtp_timestamp: u32,
+    pub first_packet_ms: u64,
+    pub complete_ms: u64,
+    pub emitted_ms: u64,
+}
+impl AccessUnitTiming {
+    pub fn assembly_ms(self) -> u64 {
+        self.complete_ms.saturating_sub(self.first_packet_ms)
+    }
+    pub fn ordered_wait_ms(self) -> u64 {
+        self.emitted_ms.saturating_sub(self.complete_ms)
+    }
+    pub fn total_wait_ms(self) -> u64 {
+        self.emitted_ms.saturating_sub(self.first_packet_ms)
+    }
+}
+
 struct Frame {
     timestamp: u32,
     first_seen_ms: u64,
+    complete_ms: Option<u64>,
     packets: Vec<Packet>,
 }
 
@@ -221,9 +244,8 @@ fn has_keyframe(au: &[u8]) -> bool {
         .any(|w| w[0] == 0 && w[1] == 0 && w[2] == 0 && w[3] == 1 && (w[4] & 0x1f) == 5)
 }
 
-/// Tries to assemble `frame` into `access_unit`. Returns the marker packet's
-/// sequence number when the frame was complete and fits.
-fn try_assemble(frame: &Frame, access_unit: &mut Vec<u8>, ordered: &mut Vec<usize>) -> Option<u16> {
+/// Order and check the observed packet set without copying/depacketizing payloads.
+fn ordered_complete(frame: &Frame, ordered: &mut Vec<usize>) -> Option<u16> {
     let marker = frame.packets.iter().find(|p| p.marker)?.seq;
 
     ordered.clear();
@@ -245,6 +267,12 @@ fn try_assemble(frame: &Frame, access_unit: &mut Vec<u8>, ordered: &mut Vec<usiz
         }
     }
 
+    Some(marker)
+}
+
+/// Assemble only internally complete frames; enforce the existing AU size limit.
+fn try_assemble(frame: &Frame, access_unit: &mut Vec<u8>, ordered: &mut Vec<usize>) -> Option<u16> {
+    let marker = ordered_complete(frame, ordered)?;
     access_unit.clear();
     for &i in ordered.iter() {
         depacketize(&frame.packets[i].payload, access_unit);
@@ -344,6 +372,24 @@ impl VideoJitterBuffer {
         rtp: &[u8],
         now_ms: u64,
         mut emit: impl FnMut(&[u8], u64),
+        nack: impl FnMut(u16, u16),
+    ) -> ReceiveOutcome {
+        self.receive_observed(
+            rtp,
+            now_ms,
+            |au, timing| emit(au, timing.total_wait_ms()),
+            nack,
+        )
+    }
+
+    /// Like `receive`, with source timestamp and separate packet assembly/ordered
+    /// release observations. A structural check behind the front frame records
+    /// completion without copying/depacketizing a second access unit.
+    pub fn receive_observed(
+        &mut self,
+        rtp: &[u8],
+        now_ms: u64,
+        mut emit: impl FnMut(&[u8], AccessUnitTiming),
         mut nack: impl FnMut(u16, u16),
     ) -> ReceiveOutcome {
         let mut outcome = ReceiveOutcome::default();
@@ -420,10 +466,29 @@ impl VideoJitterBuffer {
             });
         }
 
+        // A complete later frame can wait behind an incomplete earlier one.
+        // Only inspect the frame changed by this packet; reuse the ordering scratch
+        // and never copy payloads or scan all queued frames for diagnostics.
+        if index > 0 {
+            let frame = &mut self.frames[index];
+            if ordered_complete(frame, &mut self.ordered).is_some() {
+                // New (non-duplicate) data changes the AU that will be emitted.
+                // A late prefix can extend an already assemblable packet set.
+                frame.complete_ms = Some(now_ms);
+            } else {
+                frame.complete_ms = None;
+            }
+        }
+
         // Drain: emit complete frames in timestamp order, time out the rest.
         while let Some(front) = self.frames.front() {
             if try_assemble(front, &mut self.access_unit, &mut self.ordered).is_some() {
-                let wait_ms = now_ms.saturating_sub(front.first_seen_ms);
+                let timing = AccessUnitTiming {
+                    rtp_timestamp: front.timestamp,
+                    first_packet_ms: front.first_seen_ms,
+                    complete_ms: front.complete_ms.unwrap_or(now_ms),
+                    emitted_ms: now_ms,
+                };
                 self.last_timestamp = Some(front.timestamp);
                 self.recycle_front();
                 if self.waiting_keyframe {
@@ -436,7 +501,7 @@ impl VideoJitterBuffer {
                 }
                 self.stats.frames += 1;
                 self.stats.last_frame_bytes = self.access_unit.len() as u32;
-                emit(&self.access_unit, wait_ms);
+                emit(&self.access_unit, timing);
                 continue;
             }
             if now_ms.saturating_sub(front.first_seen_ms) > HOLD_MS {
@@ -522,6 +587,7 @@ impl VideoJitterBuffer {
         let frame = Frame {
             timestamp,
             first_seen_ms: now_ms,
+            complete_ms: None,
             packets: Vec::new(),
         };
         let mut index = 0;
@@ -975,6 +1041,149 @@ mod tests {
             no_nack,
         );
         assert_eq!(emitted, 1);
+    }
+
+    #[test]
+    fn observations_separate_assembly_from_waiting_behind_an_older_frame() {
+        let mut observed = VideoJitterBuffer::new();
+        let mut legacy = VideoJitterBuffer::new();
+        let packets = [
+            (rtp_packet(1, 1000, true, &[0x65, 1]), 0),
+            (rtp_packet(2, 2000, false, &[0x5c, 0x81, 0xaa]), 10),
+            (rtp_packet(4, 3000, true, &[0x41, 2]), 20),
+            (rtp_packet(4, 3000, true, &[0x41, 2]), 25), // duplicate cannot change completion
+            (rtp_packet(3, 2000, true, &[0x5c, 0x41, 0xbb]), 50),
+        ];
+        let (mut actual, mut expected, mut timings) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut actual_nacks, mut expected_nacks) = (Vec::new(), Vec::new());
+        for (packet, time) in packets {
+            let a = observed.receive_observed(
+                &packet,
+                time,
+                |au, timing| {
+                    actual.push(au.to_vec());
+                    timings.push(timing);
+                },
+                |pid, blp| actual_nacks.push((pid, blp)),
+            );
+            let b = legacy.receive(
+                &packet,
+                time,
+                |au| expected.push(au.to_vec()),
+                |pid, blp| expected_nacks.push((pid, blp)),
+            );
+            assert_eq!(a, b);
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(actual_nacks, expected_nacks);
+        assert_eq!(observed.stats(), legacy.stats());
+        assert_eq!(
+            timings.iter().map(|t| t.rtp_timestamp).collect::<Vec<_>>(),
+            [1000, 2000, 3000]
+        );
+        assert_eq!(
+            (timings[1].assembly_ms(), timings[1].ordered_wait_ms()),
+            (40, 0)
+        );
+        assert_eq!(
+            (timings[2].assembly_ms(), timings[2].ordered_wait_ms()),
+            (0, 30)
+        );
+        assert_eq!(timings[2].complete_ms, 20);
+    }
+
+    #[test]
+    fn a_late_prefix_updates_completion_for_the_packet_set_actually_emitted() {
+        let mut buffer = VideoJitterBuffer::new();
+        let mut timings = Vec::new();
+        let mut aus = Vec::new();
+        for (packet, time) in [
+            (rtp_packet(1, 1000, true, &[0x65, 1]), 0),
+            (rtp_packet(2, 2000, false, &[0x5c, 0x81, 2]), 10),
+            (rtp_packet(5, 3000, true, &[0x41, 5]), 20),
+            (rtp_packet(4, 3000, false, &[0x41, 4]), 30),
+            (rtp_packet(3, 2000, true, &[0x5c, 0x41, 3]), 50),
+        ] {
+            buffer.receive_observed(
+                &packet,
+                time,
+                |au, timing| {
+                    aus.push(au.to_vec());
+                    timings.push(timing);
+                },
+                no_nack,
+            );
+        }
+        assert_eq!(timings[2].rtp_timestamp, 3000);
+        assert_eq!(
+            (
+                timings[2].first_packet_ms,
+                timings[2].complete_ms,
+                timings[2].emitted_ms
+            ),
+            (20, 30, 50)
+        );
+        assert_eq!(
+            (timings[2].assembly_ms(), timings[2].ordered_wait_ms()),
+            (10, 20)
+        );
+        assert_eq!(aus[2], [0, 0, 0, 1, 0x41, 4, 0, 0, 0, 1, 0x41, 5]);
+    }
+
+    #[test]
+    fn ordered_observation_preserves_existing_timeout_and_idr_recovery() {
+        let mut buffer = VideoJitterBuffer::new();
+        let mut timings = Vec::new();
+        for (packet, time) in [
+            (rtp_packet(1, 1000, true, &[0x65, 1]), 0),
+            (rtp_packet(2, 2000, false, &[0x5c, 0x81, 2]), 10),
+            (rtp_packet(4, 3000, true, &[0x65, 3]), 20),
+            (rtp_packet(5, 4000, true, &[0x41, 4]), HOLD_MS + 11),
+        ] {
+            buffer.receive_observed(&packet, time, |_, timing| timings.push(timing), no_nack);
+        }
+        assert_eq!(buffer.stats().dropped, 1);
+        assert_eq!(
+            timings.iter().map(|t| t.rtp_timestamp).collect::<Vec<_>>(),
+            [1000, 3000, 4000]
+        );
+        assert_eq!(timings[1].complete_ms, 20);
+        assert_eq!(timings[1].ordered_wait_ms(), HOLD_MS + 11 - 20);
+        assert!(!buffer.waiting_keyframe());
+    }
+
+    #[test]
+    fn observation_identity_survives_rtp_and_sequence_wrap_and_late_recovery() {
+        let mut buffer = VideoJitterBuffer::new();
+        let mut timings = Vec::new();
+        for (packet, time) in [
+            (rtp_packet(65534, u32::MAX - 6000, true, &[0x65, 1]), 0),
+            (
+                rtp_packet(65535, u32::MAX - 3000, false, &[0x5c, 0x81, 2]),
+                10,
+            ),
+            (rtp_packet(1, 1000, true, &[0x41, 3]), 20),
+            (rtp_packet(0, u32::MAX - 3000, true, &[0x5c, 0x41, 4]), 40),
+        ] {
+            buffer.receive_observed(&packet, time, |_, timing| timings.push(timing), no_nack);
+        }
+        assert_eq!(timings.len(), 3);
+        assert_eq!(timings[1].rtp_timestamp, u32::MAX - 3000);
+        assert_eq!(timings[2].rtp_timestamp, 1000);
+        assert_eq!(
+            (timings[1].assembly_ms(), timings[2].ordered_wait_ms()),
+            (30, 20)
+        );
+        buffer.reset();
+        timings.clear();
+        buffer.receive_observed(
+            &rtp_packet(1, 1000, true, &[0x65, 1]),
+            100,
+            |_, t| timings.push(t),
+            no_nack,
+        );
+        assert_eq!(timings[0].first_packet_ms, 100);
+        assert_eq!(timings[0].total_wait_ms(), 0);
     }
 
     #[test]

@@ -23,6 +23,7 @@ pub enum Evidence {
 pub struct Sample {
     pub second: u64,
     pub input_gap_ms: u64,
+    /// Legacy JSON name: interval between ordered AU releases, not packet assembly duration.
     pub assembly_gap_ms: u64,
     pub input_fps: f64,
     /// Frames available at the decoder callback, before pacing.
@@ -31,6 +32,14 @@ pub struct Sample {
     pub delivered_fps: f64,
     pub queue_wait_ms: f64,
     pub decode_call_ms: f64,
+    #[serde(default)]
+    pub packet_assembly_ms: Option<f64>,
+    #[serde(default)]
+    pub packet_assembly_max_ms: Option<f64>,
+    #[serde(default)]
+    pub ordered_wait_ms: Option<f64>,
+    #[serde(default)]
+    pub ordered_wait_max_ms: Option<f64>,
     pub packets_missing: u32,
     pub nack_requests: u32,
     pub incomplete_frames: u32,
@@ -74,6 +83,25 @@ pub enum Confidence {
     PossibleContribution,
 }
 
+/// Latest recorded decoder input only. No output/display mapping is inferred.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InputTrace {
+    pub source: nexus_proto::video_jitter::AccessUnitTiming,
+    pub decoder_generation: u32,
+    pub queue_wait_us: u64,
+    pub decode_call_us: u64,
+}
+impl From<nexus_stream::decode_thread::DecodeInputTiming> for InputTrace {
+    fn from(t: nexus_stream::decode_thread::DecodeInputTiming) -> Self {
+        Self {
+            source: t.source,
+            decoder_generation: t.generation,
+            queue_wait_us: t.queue_wait_us,
+            decode_call_us: t.decode_call_us,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StutterReport {
     pub schema: u32,
@@ -91,6 +119,8 @@ pub struct StutterReport {
     pub height: i32,
     pub threshold_ms: u64,
     pub total_events: u64,
+    pub last_assembled: Option<nexus_proto::video_jitter::AccessUnitTiming>,
+    pub last_recorded_input: Option<InputTrace>,
     pub samples: VecDeque<Sample>,
     pub events: VecDeque<Event>,
 }
@@ -114,12 +144,17 @@ impl StutterReport {
         {
             return Err("Report metadata or bounds are invalid".into());
         }
-        let json = serde_json::to_string_pretty(self).map_err(|_| "Report encoding failed")?;
+        let mut json = serde_json::to_string_pretty(self).map_err(|_| "Report encoding failed")?;
+        // Preserve the full bounded context when whitespace alone would exceed the
+        // existing payload limit. The schema/data/cap do not change.
+        if json.len() > 32_000 {
+            json = serde_json::to_string(self).map_err(|_| "Report encoding failed")?;
+        }
         if json.len() > 32_000 {
             return Err("Report exceeded its size limit".into());
         }
         Ok(format!(
-            "<!-- nexusos-stutter-report:v1:{} -->\nNexusOS structured stutter diagnostics.\n\nObserved decoder-input irregularities and user markers; actual display timing is unavailable. Evidence identifies possible contributions, not a proven root cause. Context is sampled once per second; short events and discarded older history may be absent. Includes available GPU timing, battery power and network-quality sensors (platform sensors refresh at most once per five seconds), plus requested settings; these are not proof of the effective decoder/display configuration. No raw application logs, account/network identifiers or gameplay media are included.\n\n```json\n{}\n```",
+            "<!-- nexusos-stutter-report:v1:{} -->\nNexusOS structured stutter diagnostics.\n\nObserved decoder-input irregularities and user markers; actual display timing is unavailable. RTP identity ends at the decoder input call; output-frame association is unavailable. Evidence identifies possible contributions, not a proven root cause. Context is sampled once per second; short events and discarded older history may be absent. Includes available GPU timing, battery power and network-quality sensors (platform sensors refresh at most once per five seconds), plus requested settings; these are not proof of the effective decoder/display configuration. No raw application logs, account/network identifiers or gameplay media are included.\n\n```json\n{}\n```",
             self.id, json
         ))
     }
@@ -185,6 +220,8 @@ impl Monitor {
             threshold_ms: u64::from(threshold_ms.clamp(25, 1000))
                 .max((frame_ms * 2.0).ceil() as u64),
             total_events: 0,
+            last_assembled: None,
+            last_recorded_input: None,
             samples: VecDeque::with_capacity(SAMPLES),
             events: VecDeque::with_capacity(EVENTS),
         });
@@ -266,6 +303,13 @@ impl Monitor {
             delivered_fps: finite(d.decoded_frames_per_second),
             queue_wait_ms: finite(d.queue_wait.avg_ms),
             decode_call_ms: finite(d.decode_call.avg_ms),
+            packet_assembly_ms: (d.packet_assembly.samples > 0)
+                .then(|| finite(d.packet_assembly.avg_ms)),
+            packet_assembly_max_ms: (d.packet_assembly.samples > 0)
+                .then(|| finite(d.packet_assembly.max_ms)),
+            ordered_wait_ms: (d.ordered_wait.samples > 0).then(|| finite(d.ordered_wait.avg_ms)),
+            ordered_wait_max_ms: (d.ordered_wait.samples > 0)
+                .then(|| finite(d.ordered_wait.max_ms)),
             packets_missing: s.video_stats.lost_packets,
             nack_requests: s.video_stats.nacks,
             incomplete_frames: s.video_stats.dropped,
@@ -294,6 +338,8 @@ impl Monitor {
         self.available_serial = s.decoded_available_serial;
         self.sampled_at = now;
         let r = self.report.as_mut().expect("due requires a report");
+        r.last_assembled = d.last_assembled;
+        r.last_recorded_input = d.last_decode_input.map(InputTrace::from);
         r.width = s.resolution_width();
         r.height = s.resolution_height();
         let new_window = d.window_id != self.last_window;
@@ -414,6 +460,87 @@ mod tests {
         let text = r.markdown().unwrap();
         assert!(text.len() < 33_000);
         assert!(!text.contains("title_id") && !text.contains("bssid"));
+    }
+
+    #[test]
+    fn full_timing_report_remains_bounded_and_old_reports_stay_readable() {
+        let mut monitor = Monitor::default();
+        monitor.begin(0.0, "0.1.31", true, 50, 60);
+        let mut stream = StreamSnapshot {
+            lifecycle: StreamLifecycleState::Connected,
+            pipeline_stats_ready: true,
+            ..Default::default()
+        };
+        for second in 0..100 {
+            stream.video_frame_serial = second + 1;
+            stream.decode_stats.window_id = second + 1;
+            stream.decode_stats.window_submit_gap_ms = 100;
+            monitor.observe(second as f64, &stream);
+        }
+        let mut report = monitor.finish().unwrap();
+        let source = nexus_proto::video_jitter::AccessUnitTiming {
+            rtp_timestamp: u32::MAX,
+            first_packet_ms: 12345678,
+            complete_ms: 12345690,
+            emitted_ms: 12345700,
+        };
+        report.last_assembled = Some(source);
+        report.last_recorded_input = Some(InputTrace {
+            source,
+            decoder_generation: 10,
+            queue_wait_us: 12345,
+            decode_call_us: 6789,
+        });
+        for sample in &mut report.samples {
+            sample.input_fps = 59.12345678912345;
+            sample.decoded_available_fps = Some(59.12345678912345);
+            sample.delivered_fps = 59.12345678912345;
+            sample.queue_wait_ms = 1.12345678912345;
+            sample.decode_call_ms = 2.12345678912345;
+            sample.packet_assembly_ms = Some(12.12345678912345);
+            sample.packet_assembly_max_ms = Some(31.12345678912345);
+            sample.ordered_wait_ms = Some(2.12345678912345);
+            sample.ordered_wait_max_ms = Some(10.12345678912345);
+            sample.rtt_ms = Some(17.12345678912345);
+            sample.gpu_execution_ms = Some(2.12345678912345);
+            sample.frame_age_ms = Some(20.12345678912345);
+            sample.render_completion_upper_bound_ms = Some(22.12345678912345);
+            sample.battery_percent = Some(75);
+            sample.battery_power_sensor_watts = Some(10.12345678912345);
+            sample.ac_online = Some(false);
+            sample.wifi_signal_percent = Some(80);
+            sample.observed_ap_changes = Some(1);
+            sample.observed_ipv4_changes = Some(1);
+        }
+        assert_eq!(report.samples.len(), SAMPLES);
+        assert_eq!(report.events.len(), EVENTS);
+        let text = report.markdown().unwrap_or_else(|error| {
+            panic!(
+                "{error}: {} JSON bytes",
+                serde_json::to_string_pretty(&report).unwrap().len()
+            )
+        });
+        assert!(text.len() < 33_000);
+        let mut old = serde_json::to_value(&report).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("last_assembled");
+        fields.remove("last_recorded_input");
+        for sample in fields.get_mut("samples").unwrap().as_array_mut().unwrap() {
+            for name in [
+                "packet_assembly_ms",
+                "packet_assembly_max_ms",
+                "ordered_wait_ms",
+                "ordered_wait_max_ms",
+            ] {
+                sample.as_object_mut().unwrap().remove(name);
+            }
+        }
+        let migrated: StutterReport = serde_json::from_value(old).unwrap();
+        assert!(migrated.last_recorded_input.is_none());
+        assert!(
+            migrated.samples[0].packet_assembly_ms.is_none(),
+            "unknown old measurements must not become zero"
+        );
     }
 
     #[test]

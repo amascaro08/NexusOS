@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use nexus_media::{Error as MediaError, FrameSink, MailboxWriter, VideoDecoder};
+use nexus_proto::video_jitter::AccessUnitTiming;
 use parking_lot::Mutex;
 
 /// Access units the pump thread may queue ahead of the decoder before dropping.
@@ -68,6 +69,16 @@ impl DecodeLatency {
     }
 }
 
+/// One paired input-side observation. This identifies a decoder call, not its
+/// output frame: asynchronous/reordered decoder output is not mapped here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeInputTiming {
+    pub source: AccessUnitTiming,
+    pub generation: u32,
+    pub queue_wait_us: u64,
+    pub decode_call_us: u64,
+}
+
 /// Everything the decode thread reports back to the pipeline, accumulated since the last
 /// [`DecodeThread::take_feedback`] call.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -87,6 +98,7 @@ pub struct DecodeFeedback {
     pub queue_wait: DecodeLatency,
     pub decode_call: DecodeLatency,
     pub timing_samples_dropped: u32,
+    pub last_input: Option<DecodeInputTiming>,
     /// Size of the latest decoded frame, when one arrived.
     pub resolution: Option<(u32, u32)>,
 }
@@ -96,8 +108,8 @@ pub struct DecodeFeedback {
 const TIMING_CAPACITY: usize = 64;
 
 struct Timings {
-    tx: Sender<(u32, u64, u64)>,
-    rx: Receiver<(u32, u64, u64)>,
+    tx: Sender<(u32, u64, u64, Option<AccessUnitTiming>)>,
+    rx: Receiver<(u32, u64, u64, Option<AccessUnitTiming>)>,
     dropped: AtomicU32,
 }
 
@@ -113,22 +125,43 @@ impl Default for Timings {
 }
 
 impl Timings {
-    fn record(&self, generation: u32, wait: Duration, call: Duration) {
+    fn record(
+        &self,
+        generation: u32,
+        wait: Duration,
+        call: Duration,
+        source: Option<AccessUnitTiming>,
+    ) {
         if self
             .tx
-            .try_send((generation, wait.as_micros() as u64, call.as_micros() as u64))
+            .try_send((
+                generation,
+                wait.as_micros() as u64,
+                call.as_micros() as u64,
+                source,
+            ))
             .is_err()
         {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    fn take(&self, generation: u32) -> (DecodeLatency, DecodeLatency, u32) {
+    fn take(
+        &self,
+        generation: u32,
+    ) -> (DecodeLatency, DecodeLatency, u32, Option<DecodeInputTiming>) {
         let (mut count, mut wait_sum, mut wait_max, mut call_sum, mut call_max) = (0, 0, 0, 0, 0);
-        for (sample_generation, wait, call) in self.rx.try_iter().take(TIMING_CAPACITY) {
+        let mut last_input = None;
+        for (sample_generation, wait, call, source) in self.rx.try_iter().take(TIMING_CAPACITY) {
             if sample_generation != generation {
                 continue;
             }
+            last_input = source.map(|source| DecodeInputTiming {
+                source,
+                generation,
+                queue_wait_us: wait,
+                decode_call_us: call,
+            });
             count += 1;
             wait_sum += wait;
             wait_max = wait_max.max(wait);
@@ -139,6 +172,7 @@ impl Timings {
             DecodeLatency::from_window(count, wait_sum, wait_max),
             DecodeLatency::from_window(count, call_sum, call_max),
             self.dropped.swap(0, Ordering::Relaxed),
+            last_input,
         )
     }
 }
@@ -170,7 +204,7 @@ impl Shared {
     }
 
     fn take_feedback(&self) -> DecodeFeedback {
-        let (queue_wait, decode_call, timing_samples_dropped) =
+        let (queue_wait, decode_call, timing_samples_dropped, last_input) =
             self.timings.take(self.generation.load(Ordering::Acquire));
         let frames = self.frames.swap(0, Ordering::Relaxed);
         let queue_count = self.queue_count.swap(0, Ordering::Relaxed);
@@ -192,6 +226,7 @@ impl Shared {
             queue_wait,
             decode_call,
             timing_samples_dropped,
+            last_input,
             resolution: (packed != 0).then_some(((packed >> 32) as u32, packed as u32)),
         }
     }
@@ -207,6 +242,7 @@ enum Msg {
         data: Vec<u8>,
         t_received: Instant,
         generation: u32,
+        source: Option<AccessUnitTiming>,
     },
     Reset,
 }
@@ -269,6 +305,15 @@ impl DecodeThread {
     /// access unit and returns [`SubmitOutcome::DroppedFull`]; once the thread has exited
     /// every call returns [`SubmitOutcome::Unavailable`].
     pub fn submit(&self, au: &[u8], t_received: Instant) -> SubmitOutcome {
+        self.submit_observed(au, t_received, None)
+    }
+
+    pub fn submit_observed(
+        &self,
+        au: &[u8],
+        t_received: Instant,
+        source: Option<AccessUnitTiming>,
+    ) -> SubmitOutcome {
         let Some(tx) = self.tx.as_ref() else {
             return SubmitOutcome::Unavailable;
         };
@@ -276,6 +321,7 @@ impl DecodeThread {
             data: au.to_vec(),
             t_received,
             generation: self.shared.generation.load(Ordering::Acquire),
+            source,
         };
         match tx.try_send(msg) {
             Ok(()) => SubmitOutcome::Accepted,
@@ -385,6 +431,7 @@ fn run<D: VideoDecoder>(
                 data,
                 t_received,
                 generation,
+                source,
             } => {
                 apply_reset(&mut decoder, &mut applied_generation);
                 if generation != applied_generation {
@@ -393,7 +440,9 @@ fn run<D: VideoDecoder>(
                 let started = Instant::now();
                 let waited = started.saturating_duration_since(t_received);
                 let result = decoder.decode(&data, t_received);
-                shared.timings.record(generation, waited, started.elapsed());
+                shared
+                    .timings
+                    .record(generation, waited, started.elapsed(), source);
                 match result {
                     Ok(()) => {}
                     Err(
@@ -542,19 +591,107 @@ mod tests {
     fn paired_timings_are_bounded_and_distinguish_wait_from_decode_call() {
         let timings = Timings::default();
         for _ in 0..TIMING_CAPACITY + 3 {
-            timings.record(0, Duration::from_millis(12), Duration::from_millis(3));
+            timings.record(0, Duration::from_millis(12), Duration::from_millis(3), None);
         }
-        let (wait, call, dropped) = timings.take(0);
+        let (wait, call, dropped, _) = timings.take(0);
         assert_eq!(wait.samples, TIMING_CAPACITY as u32);
         assert_eq!(wait.avg_ms, 12.0);
         assert_eq!(call.avg_ms, 3.0);
         assert_eq!(dropped, 3);
-        let (wait, call, dropped) = timings.take(0);
+        let (wait, call, dropped, _) = timings.take(0);
         assert_eq!((wait.samples, call.samples, dropped), (0, 0, 0));
-        timings.record(0, Duration::from_secs(5), Duration::from_secs(2));
-        timings.record(1, Duration::from_millis(1), Duration::from_millis(2));
-        let (wait, call, _) = timings.take(1);
+        timings.record(0, Duration::from_secs(5), Duration::from_secs(2), None);
+        timings.record(1, Duration::from_millis(1), Duration::from_millis(2), None);
+        let (wait, call, _, _) = timings.take(1);
         assert_eq!((wait.samples, wait.avg_ms, call.avg_ms), (1, 1.0, 2.0));
+    }
+
+    #[test]
+    fn input_identity_and_timings_stay_paired_across_generation_changes() {
+        let timings = Timings::default();
+        let old = AccessUnitTiming {
+            rtp_timestamp: 123,
+            first_packet_ms: 1,
+            complete_ms: 5,
+            emitted_ms: 9,
+        };
+        let new = AccessUnitTiming {
+            rtp_timestamp: 456,
+            first_packet_ms: 10,
+            complete_ms: 15,
+            emitted_ms: 19,
+        };
+        timings.record(
+            0,
+            Duration::from_millis(50),
+            Duration::from_millis(20),
+            Some(old),
+        );
+        timings.record(
+            1,
+            Duration::from_millis(3),
+            Duration::from_millis(4),
+            Some(new),
+        );
+        let (wait, call, _, input) = timings.take(1);
+        assert_eq!((wait.avg_ms, call.avg_ms), (3.0, 4.0));
+        let input = input.unwrap();
+        assert_eq!(
+            (
+                input.source,
+                input.generation,
+                input.queue_wait_us,
+                input.decode_call_us
+            ),
+            (new, 1, 3000, 4000)
+        );
+        for i in 0..TIMING_CAPACITY + 1 {
+            let source = AccessUnitTiming {
+                rtp_timestamp: i as u32,
+                ..new
+            };
+            timings.record(
+                1,
+                Duration::from_micros(i as u64),
+                Duration::from_micros(i as u64 * 2),
+                Some(source),
+            );
+        }
+        let (_, _, omitted, input) = timings.take(1);
+        assert_eq!(omitted, 1);
+        let input = input.unwrap();
+        assert_eq!(input.source.rtp_timestamp, TIMING_CAPACITY as u32 - 1);
+        assert_eq!(
+            (input.queue_wait_us, input.decode_call_us),
+            (
+                (TIMING_CAPACITY - 1) as u64,
+                (TIMING_CAPACITY - 1) as u64 * 2
+            )
+        );
+        // Configuration-only calls have no picture identity; never reuse the previous AU.
+        timings.record(1, Duration::ZERO, Duration::ZERO, None);
+        assert!(timings.take(1).3.is_none());
+    }
+
+    #[test]
+    fn observed_input_reaches_the_actual_decode_thread() {
+        let h = harness(0);
+        let source = AccessUnitTiming {
+            rtp_timestamp: 9876,
+            first_packet_ms: 10,
+            complete_ms: 20,
+            emitted_ms: 30,
+        };
+        assert_eq!(
+            h.thread.submit_observed(&[7], Instant::now(), Some(source)),
+            SubmitOutcome::Accepted
+        );
+        wait_until(|| h.thread.shared.queue_count.load(Ordering::Relaxed) > 0);
+        let feedback = h.thread.take_feedback();
+        assert_eq!(feedback.last_input.unwrap().source, source);
+        assert_eq!(feedback.last_input.unwrap().generation, 0);
+        h.thread.reset();
+        assert!(h.thread.take_feedback().last_input.is_none());
     }
 
     #[test]

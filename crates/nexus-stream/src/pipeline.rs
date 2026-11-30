@@ -32,12 +32,14 @@ use nexus_proto::audio_jitter::{AudioJitterBuffer, Popped};
 use nexus_proto::rtp::parse_rtp_packet;
 use nexus_proto::streaming_config::StreamingConfig;
 use nexus_proto::streaming_types::StreamingStatsSnapshot;
-use nexus_proto::video_jitter::{Stats as VideoStats, VideoJitterBuffer};
+use nexus_proto::video_jitter::{AccessUnitTiming, Stats as VideoStats, VideoJitterBuffer};
 use nexus_webrtc::{MediaSink, RtcpSender};
 
 use crate::bitrate::{BitrateController, Interval};
 use crate::cadence::{Cadence, CadenceStats};
-use crate::decode_thread::{DecodeFeedback, DecodeLatency, DecodeThread, SubmitOutcome};
+use crate::decode_thread::{
+    DecodeFeedback, DecodeInputTiming, DecodeLatency, DecodeThread, SubmitOutcome,
+};
 
 const LOG: &str = "Video";
 
@@ -76,6 +78,15 @@ pub enum PipelineEvent {
 pub trait AuSink: Send {
     /// Hands over one access unit; must never block.
     fn submit(&mut self, au: &[u8], now_ms: u64) -> SubmitOutcome;
+    /// Picture AU identity/timing. Parameter-set-only submissions use `submit`.
+    fn submit_observed(
+        &mut self,
+        au: &[u8],
+        now_ms: u64,
+        _source: AccessUnitTiming,
+    ) -> SubmitOutcome {
+        self.submit(au, now_ms)
+    }
     /// Decoder feedback accumulated since the previous call.
     fn take_feedback(&mut self) -> DecodeFeedback {
         DecodeFeedback::default()
@@ -87,6 +98,15 @@ pub trait AuSink: Send {
 impl AuSink for DecodeThread {
     fn submit(&mut self, au: &[u8], _now_ms: u64) -> SubmitOutcome {
         DecodeThread::submit(self, au, Instant::now())
+    }
+
+    fn submit_observed(
+        &mut self,
+        au: &[u8],
+        _now_ms: u64,
+        source: AccessUnitTiming,
+    ) -> SubmitOutcome {
+        DecodeThread::submit_observed(self, au, Instant::now(), Some(source))
     }
 
     fn take_feedback(&mut self) -> DecodeFeedback {
@@ -123,13 +143,21 @@ pub struct DecodeStats {
     /// Observed per-second rates in the latest bitrate window.
     pub assembled_aus_per_second: f64,
     pub decoded_frames_per_second: f64,
-    /// Last 256 stage intervals, in transport-clock milliseconds; not display timing.
+    /// Last 256 ordered AU-release/accepted-input intervals in transport-clock ms;
+    /// legacy assembly naming does not mean packet-completion cadence or display timing.
     pub assembly_intervals: CadenceStats,
     pub submit_intervals: CadenceStats,
     /// Latest window's jitter wait: first RTP packet of an access unit seen by the
     /// `VideoJitterBuffer` → access unit emitted (PORTING_PLAN §4 "jitter wait"). Counted
     /// for every emitted access unit, gated or not; refreshed with the bitrate window.
     pub jitter: DecodeLatency,
+    /// First packet to observed internally complete packet set.
+    pub packet_assembly: DecodeLatency,
+    /// Observed complete packet set to ordered release behind earlier frames.
+    pub ordered_wait: DecodeLatency,
+    pub last_assembled: Option<AccessUnitTiming>,
+    /// Latest bounded input-call sample; no identity is inferred for decoded output.
+    pub last_decode_input: Option<DecodeInputTiming>,
     /// Frames the decoder delivered, cumulative since `reset`.
     pub frames_decoded: u32,
     /// Access units the decoder rejected, cumulative since `reset`.
@@ -202,6 +230,10 @@ pub struct NativeMediaPipeline {
     jitter_samples: u32,
     jitter_sum_ms: u64,
     jitter_max_ms: u64,
+    assembly_sum_ms: u64,
+    assembly_max_ms: u64,
+    ordered_sum_ms: u64,
+    ordered_max_ms: u64,
 }
 
 impl NativeMediaPipeline {
@@ -253,6 +285,10 @@ impl NativeMediaPipeline {
             jitter_samples: 0,
             jitter_sum_ms: 0,
             jitter_max_ms: 0,
+            assembly_sum_ms: 0,
+            assembly_max_ms: 0,
+            ordered_sum_ms: 0,
+            ordered_max_ms: 0,
         }
     }
 
@@ -304,6 +340,10 @@ impl NativeMediaPipeline {
         self.jitter_samples = 0;
         self.jitter_sum_ms = 0;
         self.jitter_max_ms = 0;
+        self.assembly_sum_ms = 0;
+        self.assembly_max_ms = 0;
+        self.ordered_sum_ms = 0;
+        self.ordered_max_ms = 0;
     }
 
     /// `stats()`: the snapshot of the last completed window.
@@ -360,13 +400,23 @@ impl NativeMediaPipeline {
             jitter_samples,
             jitter_sum_ms,
             jitter_max_ms,
+            assembly_sum_ms,
+            assembly_max_ms,
+            ordered_sum_ms,
+            ordered_max_ms,
             ..
         } = self;
         let mut want_keyframe = false;
-        let outcome = video_jitter.receive_with_wait(
+        let outcome = video_jitter.receive_observed(
             packet,
             now_ms,
-            |au, wait_ms| {
+            |au, source| {
+                let wait_ms = source.total_wait_ms();
+                decode_stats.last_assembled = Some(source);
+                *assembly_sum_ms += source.assembly_ms();
+                *assembly_max_ms = (*assembly_max_ms).max(source.assembly_ms());
+                *ordered_sum_ms += source.ordered_wait_ms();
+                *ordered_max_ms = (*ordered_max_ms).max(source.ordered_wait_ms());
                 assembly_cadence.record(now_ms);
                 if let Some(last) = last_assembly_ms.replace(now_ms) {
                     *window_assembly_gap_ms =
@@ -391,7 +441,7 @@ impl NativeMediaPipeline {
                     }
                     *gate_until_idr = false;
                 }
-                match video_sink.submit(au, now_ms) {
+                match video_sink.submit_observed(au, now_ms, source) {
                     SubmitOutcome::Accepted => {
                         submit_cadence.record(now_ms);
                         if let Some(last) = *last_submit_ms {
@@ -531,6 +581,20 @@ impl NativeMediaPipeline {
                 self.jitter_sum_ms * 1000,
                 self.jitter_max_ms * 1000,
             );
+            self.decode_stats.packet_assembly = DecodeLatency::from_window(
+                self.jitter_samples,
+                self.assembly_sum_ms * 1000,
+                self.assembly_max_ms * 1000,
+            );
+            self.decode_stats.ordered_wait = DecodeLatency::from_window(
+                self.jitter_samples,
+                self.ordered_sum_ms * 1000,
+                self.ordered_max_ms * 1000,
+            );
+            self.assembly_sum_ms = 0;
+            self.assembly_max_ms = 0;
+            self.ordered_sum_ms = 0;
+            self.ordered_max_ms = 0;
             self.bitrate_window_start_ms = Some(now_ms);
             self.bitrate_window_bytes = 0;
             self.frames_this_window = 0;
@@ -557,6 +621,11 @@ impl NativeMediaPipeline {
                     decoded_fps = self.decode_stats.decoded_frames_per_second,
                     queue_wait_ms = self.decode_stats.queue_wait.avg_ms,
                     decode_call_ms = self.decode_stats.decode_call.avg_ms,
+                    packet_assembly_ms = self.decode_stats.packet_assembly.avg_ms,
+                    packet_assembly_max_ms = self.decode_stats.packet_assembly.max_ms,
+                    ordered_wait_ms = self.decode_stats.ordered_wait.avg_ms,
+                    ordered_wait_max_ms = self.decode_stats.ordered_wait.max_ms,
+                    last_input_rtp = self.decode_stats.last_decode_input.map(|t| t.source.rtp_timestamp),
                     max_decode_ms = format_args!("{:.1}", self.max_decode_ms),
                     dropped = self.video_stats.dropped,
                     nacks = self.video_stats.nacks,
@@ -652,6 +721,7 @@ impl NativeMediaPipeline {
         if feedback.queue_wait.samples > 0 {
             self.decode_stats.queue_wait = feedback.queue_wait;
             self.decode_stats.decode_call = feedback.decode_call;
+            self.decode_stats.last_decode_input = feedback.last_input;
         }
         self.decode_stats.decode_errors += feedback.errors;
         if feedback.decode.samples > 0 {
@@ -1240,6 +1310,35 @@ mod tests {
             s.events.try_recv(),
             Ok(PipelineEvent::StatsChanged(_))
         ));
+    }
+
+    #[test]
+    fn stats_distinguish_packet_assembly_from_ordered_hold_and_clear_each_window() {
+        let mut h = harness(true);
+        h.pipeline.tick(0);
+        for (packet, time) in [
+            (rtp_packet(1, 1000, true, &[0x65, 1]), 0),
+            (rtp_packet(2, 2000, false, &[0x5c, 0x81, 2]), 10),
+            (rtp_packet(4, 3000, true, &[0x41, 3]), 20),
+            (rtp_packet(3, 2000, true, &[0x5c, 0x41, 4]), 50),
+        ] {
+            h.pipeline.push_video_rtp(&packet, time);
+        }
+        h.pipeline.tick(1000);
+        let stats = h.pipeline.decode_stats();
+        assert_eq!(stats.packet_assembly.samples, 3);
+        assert_eq!(stats.packet_assembly.max_ms, 40.0);
+        assert_eq!(stats.ordered_wait.max_ms, 30.0);
+        assert!(
+            (stats.packet_assembly.avg_ms + stats.ordered_wait.avg_ms - stats.jitter.avg_ms).abs()
+                < 0.001
+        );
+        assert_eq!(stats.last_assembled.unwrap().rtp_timestamp, 3000);
+        h.pipeline.tick(2000);
+        assert_eq!(h.pipeline.decode_stats().packet_assembly.samples, 0);
+        assert_eq!(h.pipeline.decode_stats().ordered_wait.samples, 0);
+        h.pipeline.reset();
+        assert!(h.pipeline.decode_stats().last_assembled.is_none());
     }
 
     #[test]

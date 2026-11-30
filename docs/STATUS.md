@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-11-30 · version 0.1.30 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-11-30 · version 0.1.31 (hardware baseline: 0.1.24)_
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation
@@ -24,7 +24,12 @@ native rendering are tested; physical Ally UX validation remains outstanding.
 v0.1.30 fixes nested-rail D-pad scrolling and dashboard B/Back routing, preserves
 Search and game focus on return, isolates overlay input, and adds bounded cancellable
 wake-and-connect intent. Deterministic UI/state tests cover the reported regressions;
-physical controller acceptance remains pending.
+The owner subsequently reported that the new build worked well. Detailed live-wake
+coverage and measured performance/battery acceptance remain pending.
+v0.1.31 separates observed packet assembly from ordered-release waiting and carries
+RTP/transport-clock evidence into paired decoder-input timing. It does not associate
+identity with decoder output, pacing, mailbox or display; device power/timing
+measurements remain pending.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
 implemented; they must be extended rather than rebuilt.
 

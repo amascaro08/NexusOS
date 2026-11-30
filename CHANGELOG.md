@@ -2,6 +2,27 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.31] - 2026-11-30
+
+### Added
+- Separate packet assembly and ordered-release wait measurements in detailed stats,
+  health logs and structured stutter reports. A complete later frame can wait behind
+  an older incomplete frame; the previous total jitter wait combined these stages.
+- RTP timestamp and transport-clock observations now accompany picture access units
+  through the bounded decoder-input queue, paired with queue-wait/decode-call timing.
+  Generation filtering and bounded diagnostic omission counters remain in force.
+- Reports retain the latest assembled/recorded-input observations. Missing measurements
+  in old reports remain unavailable; long reports can use compact JSON within the
+  existing 32 KB payload cap without dropping bounded history.
+
+### Clarified
+- AU rate/cadence labels describe ordered releases, not packet completion or display.
+  RTP identity currently ends at the decoder input call. Reordered/asynchronous decoded
+  output, pacer/mailbox and actual display association remain future work.
+
+No pacing, recovery, bitrate, quality or connection defaults changed. The owner reported
+v0.1.30 worked well; these observations extend diagnostics around that working baseline.
+
 ## [0.1.30] - 2026-11-30
 
 ### Fixed
