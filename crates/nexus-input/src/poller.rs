@@ -10,15 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nexus_proto::input::gamepad::RawGamepadState;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use crate::native::SharedGamepad;
 use crate::source::NativeGamepadSample;
 
 /// Sample period while the UI owns the controller.
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
-/// Wake-up period while paused (a stream owns the controller).
-const PAUSED_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Whether a controller state holds input the UI reacts to (a pressed navigation
 /// button, a deflected stick). Analog noise below that must not wake the UI.
@@ -27,10 +25,16 @@ pub type Engaged = fn(&RawGamepadState) -> bool;
 #[derive(Default)]
 struct Shared {
     sample: Mutex<NativeGamepadSample>,
-    paused: AtomicBool,
+    lifecycle: Mutex<Lifecycle>,
+    changed: Condvar,
     /// Wake on every change, not only on engaged input (a live controller view).
     live: AtomicBool,
-    stop: AtomicBool,
+}
+
+#[derive(Default)]
+struct Lifecycle {
+    paused: bool,
+    stop: bool,
 }
 
 /// Samples the controller on a background thread; see the module documentation.
@@ -50,7 +54,7 @@ impl GamepadPoller {
         let thread_shared = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("ui-gamepad".into())
-            .spawn(move || run(&thread_shared, &pad, &wake, engaged))?;
+            .spawn(move || run(&thread_shared, &|| pad.sample(), &wake, engaged))?;
         Ok(Self { shared })
     }
 
@@ -68,7 +72,11 @@ impl GamepadPoller {
 
     /// Pauses sampling while a stream reads the controller.
     pub fn set_paused(&self, paused: bool) {
-        self.shared.paused.store(paused, Ordering::Relaxed);
+        let mut state = self.shared.lifecycle.lock();
+        if state.paused != paused {
+            state.paused = paused;
+            self.shared.changed.notify_one();
+        }
     }
 
     /// Wake on every change of the controller state (a live controller view).
@@ -79,7 +87,8 @@ impl GamepadPoller {
 
 impl Drop for GamepadPoller {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.lifecycle.lock().stop = true;
+        self.shared.changed.notify_one();
     }
 }
 
@@ -103,18 +112,29 @@ fn should_wake(
         || live
 }
 
-fn run(shared: &Shared, pad: &SharedGamepad, wake: &dyn Fn(), engaged: Engaged) {
+fn run(
+    shared: &Shared,
+    sample: &dyn Fn() -> NativeGamepadSample,
+    wake: &dyn Fn(),
+    engaged: Engaged,
+) {
     let mut sampling = false;
-    while !shared.stop.load(Ordering::Relaxed) {
-        if shared.paused.load(Ordering::Relaxed) {
+    loop {
+        let mut state = shared.lifecycle.lock();
+        while state.paused && !state.stop {
             if std::mem::take(&mut sampling) {
                 *shared.sample.lock() = NativeGamepadSample::default();
             }
-            std::thread::sleep(PAUSED_INTERVAL);
-            continue;
+            // The streaming worker owns input. Resume and Drop signal this wait;
+            // no periodic wakeup is needed to check the same paused flag.
+            shared.changed.wait(&mut state);
         }
+        if state.stop {
+            break;
+        }
+        drop(state);
         sampling = true;
-        let sample = pad.sample();
+        let sample = sample();
         let live = shared.live.load(Ordering::Relaxed);
         let woke = {
             let mut current = shared.sample.lock();
@@ -125,7 +145,12 @@ fn run(shared: &Shared, pad: &SharedGamepad, wake: &dyn Fn(), engaged: Engaged) 
         if woke {
             wake();
         }
-        std::thread::sleep(POLL_INTERVAL);
+        let mut state = shared.lifecycle.lock();
+        if !state.paused && !state.stop {
+            // Retain the active sampling interval, but interrupt it immediately
+            // for pause/shutdown rather than waiting for the next poll.
+            shared.changed.wait_for(&mut state, POLL_INTERVAL);
+        }
     }
 }
 
@@ -148,6 +173,45 @@ mod tests {
 
     fn stick_engaged(state: &RawGamepadState) -> bool {
         state.left_thumb.x.abs() > 0.5
+    }
+
+    #[test]
+    fn pause_resume_and_drop_interrupt_waits_without_sampling_while_paused() {
+        let shared = Arc::new(Shared::default());
+        let poller = GamepadPoller {
+            shared: shared.clone(),
+        };
+        poller.set_paused(true);
+        let (sampled_tx, sampled_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let worker_shared = shared.clone();
+        let worker = std::thread::spawn(move || {
+            run(
+                &worker_shared,
+                &|| {
+                    sampled_tx.send(()).unwrap();
+                    release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                    sample(GamepadButtons::NONE, 0.0)
+                },
+                &|| {},
+                stick_engaged,
+            )
+        });
+        assert!(sampled_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        poller.set_paused(false);
+        sampled_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        // Pause during an in-flight sample. Once it completes there must be no
+        // further backend reads until explicitly resumed.
+        poller.set_paused(true);
+        release_tx.send(()).unwrap();
+        assert!(sampled_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        poller.set_paused(false);
+        sampled_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        poller.set_paused(true);
+        release_tx.send(()).unwrap();
+        assert!(sampled_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        drop(poller);
+        worker.join().unwrap();
     }
 
     #[test]
