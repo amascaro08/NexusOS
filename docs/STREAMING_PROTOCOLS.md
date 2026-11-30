@@ -56,6 +56,7 @@ POST /v5/sessions/{cloud|home}/play        {titleId | serverId, settings{osName,
      X-MS-Device-Info: {… displayInfo 1920×1080 …, os.name: android|windows|tizen}
 GET  /v5/sessions/{kind}/{id}/state        poll: Provisioning → [WaitingForResources(queue)] →
                                            ReadyToConnect → (cloud: POST …/connect {userToken}) → Provisioned
+GET  /v5/sessions/home/{id}/configuration optional traversal allowlist (2 s / 64 KB)
 POST /v5/sessions/{kind}/{id}/sdp          {messageType: offer, sdp, configuration{channels…}}
 GET  /v5/sessions/{kind}/{id}/sdp          → answer
 POST /v5/sessions/{kind}/{id}/ice          local candidates
@@ -77,9 +78,10 @@ DELETE /v5/sessions/{kind}/{id}            on disconnect; stale sessions are cle
   resolution change), `message` (handshake, client capabilities, title events), `chat`.
 * ICE: host and server-reflexive candidates (public STUN `stun.l.google.com:19302`, the
   a historical reference-client default), exchanged through the `/ice` endpoints above.
-  NexusOS currently does not use TURN or session-provided traversal configuration.
-  This is an implementation limitation, not proof of the current official client's
-  behavior or the cause of a specific WAN failure. See the [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md).
+  v0.1.32 also uses valid STUN addresses and explicit console endpoints from optional
+  session configuration, retaining baseline fallback and the original ICE candidates.
+  No TURN relay is configured; neither relay behavior of the official client nor the
+  cause of a specific WAN failure is inferred. See the [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md).
 * Adaptive bitrate is decided by the server; NexusOS reports network feedback (RTCP) and
   requests keyframes on loss. The diagnostics overlay shows negotiated resolution, bitrate,
   RTT, jitter, packet loss, decode/render timings and drops.

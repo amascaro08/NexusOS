@@ -270,6 +270,10 @@ impl StreamSession {
             .await
     }
 
+    pub async fn traversal(&self) -> Result<nexus_proto::traversal::SessionTraversal> {
+        self.api.session_traversal(&self.session_path).await
+    }
+
     /// `exchangeSdp`: posts the local offer and returns the remote answer.
     pub async fn exchange_sdp(&self, local_sdp: &str) -> Result<String> {
         self.api

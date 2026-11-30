@@ -105,6 +105,9 @@ pub trait Transport: Send + Sync {
     /// the receiver they get at construction.
     fn events(&self) -> Receiver<TransportEvent>;
 
+    /// Set per-session STUN before creating the peer; empty resets the baseline.
+    fn configure_stun_servers(&self, _servers: &[String]) {}
+
     fn create_offer(&self, config: &StreamingConfig) -> Result<SessionDescription>;
     fn set_local_description(&self, description: &SessionDescription) -> Result<()>;
     fn set_remote_description(&self, description: &SessionDescription) -> Result<()>;

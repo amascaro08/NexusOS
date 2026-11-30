@@ -257,6 +257,31 @@ impl XCloudApiClient {
         Ok(StreamStateResponse::from_json(&object))
     }
 
+    /// Optional xHome hints only: discard media keys and never expose raw response/errors.
+    /// Duration and response limits also apply when the service lacks this endpoint.
+    pub async fn session_traversal(
+        &self,
+        session_path: &str,
+    ) -> Result<nexus_proto::traversal::SessionTraversal> {
+        let request = HttpRequest {
+            url: format!("{}{session_path}/configuration", self.base_host()),
+            headers: self.auth_headers(),
+            timeout: Duration::from_secs(2),
+            response_limit: Some(64 * 1024),
+            ..Default::default()
+        };
+        let response = tokio::time::timeout(Duration::from_secs(2), self.transport.send(request))
+            .await
+            .map_err(|_| Error::Other("Traversal configuration unavailable".into()))?
+            .map_err(|_| Error::Other("Traversal configuration unavailable".into()))?;
+        if response.status != 200 || response.body.len() > 64 * 1024 {
+            return Err(Error::Other("Traversal configuration unavailable".into()));
+        }
+        let value = serde_json::from_slice::<Value>(&response.body)
+            .map_err(|_| Error::Other("Traversal configuration unavailable".into()))?;
+        Ok(nexus_proto::traversal::SessionTraversal::from_configuration(&value))
+    }
+
     /// `GET <sessionPath>/waittime/<titleId>`. A 204, a 404 or an empty body
     /// means "no estimate" and yields the default response.
     pub async fn get_wait_time(
@@ -777,6 +802,50 @@ mod tests {
             client.base_host(),
             "https://westus.gssv-play-prod.xboxlive.com"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn traversal_is_bounded_optional_and_never_returns_raw_service_errors() {
+        let http = Arc::new(FakeTransport::new());
+        let api = client(&http);
+        http.enqueue_json("/configuration", r#"{"serverDetails":{"stunServerAddresses":["stun:example.test:3478"],"srtp":{"key":"SECRET"}}}"#, 200);
+        assert_eq!(
+            api.session_traversal("/v5/sessions/home/ABC")
+                .await
+                .unwrap()
+                .stun_servers,
+            ["stun:example.test:3478"]
+        );
+        let req = http.requests().pop().unwrap();
+        assert_eq!(req.response_limit, Some(65536));
+        assert!(req.url.ends_with("/v5/sessions/home/ABC/configuration"));
+        for body in ["SECRET".into(), "x".repeat(65537)] {
+            http.enqueue_json("/configuration", &body, 200);
+            let error = api
+                .session_traversal("/v5/sessions/home/ABC")
+                .await
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(!error.contains("SECRET"));
+        }
+        http.enqueue_json("/configuration", "SECRET", 403);
+        assert!(
+            !api.session_traversal("/v5/sessions/home/ABC")
+                .await
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("SECRET")
+        );
+        http.enqueue_json_delayed("/configuration", "{}", 10000);
+        let start = tokio::time::Instant::now();
+        assert!(
+            api.session_traversal("/v5/sessions/home/ABC")
+                .await
+                .is_err()
+        );
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
     }
 
     #[tokio::test]
