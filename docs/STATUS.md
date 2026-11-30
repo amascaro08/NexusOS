@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-12-01 · version 0.1.34 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-01 · version 0.1.35 (hardware baseline: 0.1.24)_
 
 v0.1.34 adds one-shot xHome HTTP 401 credential recovery and tracks each selected
 Wi-Fi activation through NetworkManager rather than the departing adapter state.
@@ -13,6 +13,17 @@ BrowserCompatible attempts stall in ICE Checking. It also captured the 401 error
 an adapter-incompatible saved Wi-Fi profile, and rapid console-list retries.
 v0.1.34 filters saved profiles by the adapter’s AvailableConnections and preserves
 retry backoff across in-flight loads. Successful hotspot playback remains unverified.
+
+v0.1.35 addresses a reproduced full video jitter-queue stall and upgrades the
+native WebRTC stack to 0.21.2 after two ICE interoperability reproductions failed
+on 0.21.1 and passed on 0.21.2. Automatic Wi-Fi tuning now prechecks authorization
+without interaction, bounds helper execution, and matches canonical helper paths.
+The owner subsequently confirmed Edge and native v0.1.34 hotspot connections, but
+native startup was slow and a later video stall triggered an unsuccessful reconnect.
+The new export shows RTP continuing while assembly/decoder progress stops; the
+queue fix is consistent with that symptom, but queue fullness was not captured.
+New-build hardware acceptance, sustained hotspot playback, and measured gains
+remain pending; this does not establish the cause of every prior ICE failure.
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation

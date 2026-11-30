@@ -382,7 +382,8 @@ cat > '$WIFI_RULE' <<'RULE'
 // saving off while streaming. Remove with: nexusos --disable-wifi-tuning
 polkit.addRule(function(action, subject) {
   if (action.id == "org.freedesktop.policykit.exec" &&
-      action.lookup("program") == "$WIFI_HELPER" &&
+      (action.lookup("program") == "$WIFI_HELPER" ||
+       action.lookup("program") == "/var/usrlocal/libexec/nexusos-wifi-powersave") &&
       subject.isInGroup("wheel") && subject.local && subject.active) {
     return polkit.Result.YES;
   }

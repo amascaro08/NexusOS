@@ -11,7 +11,8 @@
 //! `pkexec` without a password. Without it nothing changes and the log says how to enable.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// The privileged helper installed by `nexusos --enable-wifi-tuning`.
 pub const HELPER: &str = "/usr/local/libexec/nexusos-wifi-powersave";
@@ -71,21 +72,87 @@ pub fn helper_installed() -> bool {
 
 /// Turns power save on or off through the helper (no password with the polkit rule).
 pub fn set_power_save(on: bool) -> Result<(), String> {
-    if !helper_installed() {
+    set_power_save_with(
+        Path::new(HELPER),
+        Path::new("pkcheck"),
+        Path::new("pkexec"),
+        on,
+        Duration::from_secs(3),
+    )
+}
+
+/// Check the existing polkit grant without allowing an authentication dialog before
+/// invoking pkexec. stdin=null alone does not suppress a desktop authentication agent.
+fn set_power_save_with(
+    helper: &Path,
+    checker: &Path,
+    executor: &Path,
+    on: bool,
+    timeout: Duration,
+) -> Result<(), String> {
+    if !helper.is_file() {
         return Err("Wi-Fi tuning is not enabled (run `nexusos --enable-wifi-tuning` once)".into());
     }
-    let status = Command::new("pkexec")
-        .arg(HELPER)
-        .arg(if on { "on" } else { "off" })
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("pkexec: {e}"))?;
+    // pkexec checks the real path. Bazzite redirects /usr/local into /var/usrlocal.
+    let helper = helper
+        .canonicalize()
+        .map_err(|_| "Wi-Fi tuning helper is unavailable".to_owned())?;
+    let mut check = Command::new(checker);
+    check
+        .args(["--action-id", "org.freedesktop.policykit.exec", "--process"])
+        .arg(std::process::id().to_string())
+        .args(["--detail", "program"])
+        .arg(&helper)
+        .args(["--detail", "user", "root"]);
+    // Deliberately omit --allow-user-interaction and --enable-internal-agent.
+    let allowed = bounded_status(&mut check, timeout)
+        .map_err(|_| "Wi-Fi tuning permission could not be checked without prompting".to_owned())?;
+    if !allowed.success() {
+        return Err("Wi-Fi tuning needs its one-time setup; automatic tuning skipped without asking for a password".into());
+    }
+    let status = bounded_status(
+        Command::new(executor)
+            .arg("--disable-internal-agent")
+            .arg(&helper)
+            .arg(if on { "on" } else { "off" }),
+        timeout,
+    )
+    .map_err(|e| format!("pkexec: {e}"))?;
     if status.success() {
         Ok(())
     } else {
         Err(format!("the Wi-Fi helper failed ({status})"))
+    }
+}
+
+fn bounded_status(command: &mut Command, timeout: Duration) -> std::io::Result<ExitStatus> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        let status = match child.try_wait() {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
+        if let Some(status) = status {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "Wi-Fi tuning helper timed out",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -167,5 +234,96 @@ mod tests {
         assert_eq!(parse_power_save("Power save: on\n"), Some(true));
         assert_eq!(parse_power_save("\tPower save: off"), Some(false));
         assert_eq!(parse_power_save("command failed"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn denied_or_unavailable_permission_never_launches_the_privileged_helper() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("helper");
+        let checker = dir.path().join("checker");
+        let executor = dir.path().join("executor");
+        std::fs::write(&helper, "test helper").unwrap();
+        std::fs::write(
+            &checker,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nexit 2\n",
+        )
+        .unwrap();
+        std::fs::write(&executor, "#!/bin/sh\ntouch \"$0.called\"\n").unwrap();
+        for path in [&checker, &executor] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert!(
+            set_power_save_with(&helper, &checker, &executor, false, Duration::from_secs(1))
+                .is_err()
+        );
+        assert!(!executor.with_extension("called").exists());
+        let args = std::fs::read_to_string(checker.with_extension("args")).unwrap();
+        assert!(args.contains("org.freedesktop.policykit.exec"));
+        assert!(args.contains(helper.canonicalize().unwrap().to_str().unwrap()));
+        assert!(
+            !args.contains("--allow-user-interaction") && !args.contains("--enable-internal-agent")
+        );
+        std::fs::remove_file(&checker).unwrap();
+        assert!(
+            set_power_save_with(&helper, &checker, &executor, true, Duration::from_secs(1))
+                .is_err()
+        );
+        assert!(!executor.with_extension("called").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_grant_allows_tuning_but_a_hung_check_is_bounded() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("helper");
+        let checker = dir.path().join("checker");
+        let executor = dir.path().join("executor");
+        std::fs::write(&helper, "test helper").unwrap();
+        std::fs::write(
+            &checker,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &executor,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n",
+        )
+        .unwrap();
+        for path in [&checker, &executor] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let alias = dir.path().join("symlinked-helper");
+        std::os::unix::fs::symlink(&helper, &alias).unwrap();
+        set_power_save_with(&alias, &checker, &executor, false, Duration::from_secs(1)).unwrap();
+        let check_args = std::fs::read_to_string(checker.with_extension("args")).unwrap();
+        assert!(check_args.contains(helper.canonicalize().unwrap().to_str().unwrap()));
+        assert!(!check_args.contains("symlinked-helper"));
+        let args = std::fs::read_to_string(executor.with_extension("args")).unwrap();
+        assert_eq!(
+            args.lines().collect::<Vec<_>>(),
+            vec![
+                "--disable-internal-agent",
+                helper.canonicalize().unwrap().to_str().unwrap(),
+                "off"
+            ]
+        );
+        std::fs::remove_file(executor.with_extension("args")).unwrap();
+        std::fs::write(&checker, "#!/bin/sh\nexec sleep 10\n").unwrap();
+        let started = Instant::now();
+        assert!(
+            set_power_save_with(
+                &helper,
+                &checker,
+                &executor,
+                true,
+                Duration::from_millis(60)
+            )
+            .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!executor.with_extension("args").exists());
     }
 }
