@@ -88,6 +88,8 @@ struct Credentials {
 pub struct XCloudApiClient {
     transport: Arc<dyn HttpTransport>,
     credentials: Mutex<Credentials>,
+    home_auth: Option<Arc<crate::auth::MicrosoftAuthService>>,
+    recovery: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for XCloudApiClient {
@@ -105,7 +107,15 @@ impl XCloudApiClient {
         Self {
             transport,
             credentials: Mutex::new(Credentials::default()),
+            home_auth: None,
+            recovery: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// xHome-only recovery; cloud clients retain their existing offering selection.
+    pub fn with_home_auth(mut self, auth: Arc<crate::auth::MicrosoftAuthService>) -> Self {
+        self.home_auth = Some(auth);
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, Credentials> {
@@ -170,9 +180,67 @@ impl XCloudApiClient {
         body: Vec<u8>,
         library_style_headers: bool,
     ) -> Result<HttpResponse> {
-        let (url, headers) = {
+        let (response, rejected, original_host) = self
+            .request_once(method, path, body.clone(), library_style_headers, None)
+            .await?;
+        if response.status != 401 || rejected.is_empty() || self.home_auth.is_none() {
+            return Ok(response);
+        }
+        let _recovery = self.recovery.lock().await;
+        // A simultaneous request can finish recovery while this one waits.
+        if self.gs_token() == rejected {
+            let auth = self.home_auth.as_ref().expect("checked above");
+            let tokens = auth.renew_rejected_home_token(&rejected).await.map_err(|_| {
+                Error::Auth("Xbox rejected the Remote Play login and it could not be renewed. Check your connection, then sign out and sign in again if this continues.".into())
+            })?;
+            if tokens.xhome_token.is_empty() || tokens.xhome_host.is_empty() {
+                return Err(Error::Auth(
+                    "Remote Play login is unavailable. Sign out and sign in again.".into(),
+                ));
+            }
+            // Sign-out may have cleared the client while renewal was in flight.
+            if self.gs_token().is_empty() {
+                return Err(Error::Auth("Remote Play sign-in was cancelled.".into()));
+            }
+            let existing_session = path.contains("/sessions/") && !path.ends_with("/play");
+            let host = if existing_session {
+                &original_host
+            } else {
+                &tokens.xhome_host
+            };
+            self.update_credentials(host, &tokens.xhome_token);
+            tracing::info!(target: LOG, "Renewed rejected Remote Play credentials; retrying request once");
+        }
+        if self.gs_token().is_empty() {
+            return Err(Error::Auth("Remote Play sign-in was cancelled.".into()));
+        }
+        // Never recursively recover: a second 401 must reach the caller.
+        // An existing session belongs to its original regional host, even if renewal
+        // selected a different default region. New /play requests use the new host.
+        let host = (path.contains("/sessions/") && !path.ends_with("/play"))
+            .then_some(original_host.as_str());
+        let (response, _, _) = self
+            .request_once(method, path, body, library_style_headers, host)
+            .await?;
+        if response.status == 401 {
+            return Err(Error::Auth("Xbox still rejected the Remote Play login after renewal. Sign out and sign in again.".into()));
+        }
+        Ok(response)
+    }
+
+    async fn request_once(
+        &self,
+        method: &str,
+        path: &str,
+        body: Vec<u8>,
+        library_style_headers: bool,
+        host: Option<&str>,
+    ) -> Result<(HttpResponse, String, String)> {
+        let (url, headers, token, base_host) = {
             let credentials = self.lock();
-            let url = format!("{}{}", credentials.base_host, path);
+            let base_host = host.unwrap_or(&credentials.base_host).to_owned();
+            let token = credentials.gs_token.clone();
+            let url = format!("{base_host}{path}");
             let headers = if library_style_headers {
                 vec![
                     ("Accept".to_owned(), "application/json".to_owned()),
@@ -182,12 +250,25 @@ impl XCloudApiClient {
                     ),
                 ]
             } else {
-                drop(credentials);
-                self.auth_headers()
+                vec![
+                    ("Accept".to_owned(), "application/json".to_owned()),
+                    ("Content-Type".to_owned(), "application/json".to_owned()),
+                    ("X-Gssv-Client".to_owned(), "XboxComBrowser".to_owned()),
+                    (
+                        "X-MS-Device-Info".to_owned(),
+                        if credentials.device_info.is_empty() {
+                            device_info_for(&credentials.preferences)
+                        } else {
+                            credentials.device_info.clone()
+                        },
+                    ),
+                    ("Authorization".to_owned(), format!("Bearer {token}")),
+                ]
             };
-            (url, headers)
+            (url, headers, token, base_host)
         };
-        self.transport
+        let response = self
+            .transport
             .send(HttpRequest {
                 method: method.to_owned(),
                 url,
@@ -195,7 +276,8 @@ impl XCloudApiClient {
                 body,
                 ..HttpRequest::default()
             })
-            .await
+            .await?;
+        Ok((response, token, base_host))
     }
 
     // ------------------------------------------------------------------
@@ -780,6 +862,186 @@ mod tests {
         let client = XCloudApiClient::new(transport.clone());
         client.update_credentials("https://host", "GS");
         client
+    }
+
+    fn recovering_home(
+        fake: &Arc<FakeTransport>,
+    ) -> (XCloudApiClient, Arc<crate::token_store::MemoryTokenStore>) {
+        use crate::token_store::TokenStore;
+        let store = Arc::new(crate::token_store::MemoryTokenStore::default());
+        store.save_refresh_token("REFRESH").unwrap();
+        store
+            .save_stream_tokens(&crate::auth::StreamTokens {
+                xhome_token: "GS".into(),
+                xhome_host: "https://host".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let auth = Arc::new(crate::auth::MicrosoftAuthService::new(
+            fake.clone(),
+            store.clone(),
+        ));
+        (client(fake).with_home_auth(auth), store)
+    }
+
+    fn queue_home_renewal(fake: &FakeTransport) {
+        fake.enqueue_json(
+            "oauth2/v2.0/token",
+            r#"{"access_token":"MSA","refresh_token":"ROTATED"}"#,
+            200,
+        );
+        fake.enqueue_json("user.auth.xboxlive.com", r#"{"Token":"USER"}"#, 200);
+        fake.enqueue_json("xsts.auth.xboxlive.com", r#"{"Token":"WEB"}"#, 200);
+        fake.enqueue_json("xsts.auth.xboxlive.com", r#"{"Token":"STREAM"}"#, 200);
+        fake.enqueue_json("xhome.gssv", r#"{"gsToken":"NEW","offeringSettings":{"regions":[{"baseUri":"https://renewed","isDefault":true}]}}"#, 200);
+        fake.enqueue_json("xgpuweb.gssv", r#"{"gsToken":"CLOUD"}"#, 200);
+        fake.enqueue_json("xgpuwebf2p.gssv", r#"{"gsToken":"F2P"}"#, 200);
+    }
+
+    #[tokio::test]
+    async fn home_401_renews_and_replays_rejected_request_once() {
+        use crate::token_store::TokenStore;
+        let fake = Arc::new(FakeTransport::new());
+        let (client, store) = recovering_home(&fake);
+        fake.enqueue_json("/play", "{}", 401);
+        queue_home_renewal(&fake);
+        fake.enqueue_json(
+            "/play",
+            r#"{"sessionId":"S","sessionPath":"/v5/sessions/home/S"}"#,
+            200,
+        );
+        client
+            .start_stream(StreamKind::Home, "CONSOLE", &StreamPreferences::default())
+            .await
+            .unwrap();
+        let requests = fake.requests();
+        let play: Vec<_> = requests
+            .iter()
+            .filter(|r| r.url.ends_with("/play"))
+            .collect();
+        assert_eq!(play.len(), 2);
+        assert_eq!(header(&play[0].headers, "Authorization"), "Bearer GS");
+        assert_eq!(header(&play[1].headers, "Authorization"), "Bearer NEW");
+        assert!(play[1].url.starts_with("https://renewed/"));
+        assert_eq!(play[0].body, play[1].body);
+        assert_eq!(store.load_refresh_token().unwrap(), "ROTATED");
+    }
+
+    #[tokio::test]
+    async fn existing_session_keeps_regional_host_after_recovery() {
+        let fake = Arc::new(FakeTransport::new());
+        let (client, _) = recovering_home(&fake);
+        fake.enqueue_json("/state", "{}", 401);
+        queue_home_renewal(&fake);
+        fake.enqueue_json("/state", r#"{"state":"Provisioned"}"#, 200);
+        client
+            .get_session_state("/v5/sessions/home/S")
+            .await
+            .unwrap();
+        assert_eq!(client.base_host(), "https://host");
+        for request in fake.requests().iter().filter(|r| r.url.ends_with("/state")) {
+            assert!(request.url.starts_with("https://host/"));
+        }
+    }
+
+    #[tokio::test]
+    async fn repeated_401_stops_with_sign_in_guidance_and_no_loop() {
+        let fake = Arc::new(FakeTransport::new());
+        let (client, _) = recovering_home(&fake);
+        fake.enqueue_json("/home", "{}", 401);
+        queue_home_renewal(&fake);
+        fake.enqueue_json("/home", r#"{"secret":"MUST_NOT_SURFACE"}"#, 401);
+        let error = client.get_consoles().await.unwrap_err();
+        assert!(matches!(error, Error::Auth(_)));
+        assert!(error.to_string().contains("Sign out and sign in"));
+        assert!(!error.to_string().contains("MUST_NOT_SURFACE"));
+        assert_eq!(
+            fake.requests()
+                .iter()
+                .filter(|r| r.url.contains("oauth2/v2.0/token"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            fake.requests()
+                .iter()
+                .filter(|r| r.url.ends_with("/home"))
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn renewal_failure_preserves_saved_login_and_does_not_replay() {
+        use crate::token_store::TokenStore;
+        let fake = Arc::new(FakeTransport::new());
+        let (client, store) = recovering_home(&fake);
+        fake.enqueue_json("/home", "{}", 401);
+        fake.enqueue_error("oauth2/v2.0/token", "private upstream details");
+        let error = client.get_consoles().await.unwrap_err();
+        assert!(matches!(error, Error::Auth(_)));
+        assert!(!error.to_string().contains("private upstream"));
+        assert_eq!(store.load_refresh_token().unwrap(), "REFRESH");
+        assert_eq!(fake.request_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn newer_stored_home_token_is_reused_without_rotating_again() {
+        use crate::token_store::TokenStore;
+        let fake = Arc::new(FakeTransport::new());
+        let (client, store) = recovering_home(&fake);
+        let mut tokens = store.load_stream_tokens().unwrap();
+        tokens.xhome_token = "ALREADY_RENEWED".into();
+        store.save_stream_tokens(&tokens).unwrap();
+        fake.enqueue_json("/home", "{}", 401);
+        fake.enqueue_json("/home", r#"{"results":[]}"#, 200);
+        client.get_consoles().await.unwrap();
+        assert_eq!(fake.request_count(), 2);
+        assert_eq!(
+            header(&fake.requests()[1].headers, "Authorization"),
+            "Bearer ALREADY_RENEWED"
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_rejections_share_one_refresh_token_rotation() {
+        let fake = Arc::new(FakeTransport::new());
+        let (client, _) = recovering_home(&fake);
+        queue_home_renewal(&fake);
+        let auth = client.home_auth.as_ref().unwrap();
+        let (a, b) = tokio::join!(
+            auth.renew_rejected_home_token("GS"),
+            auth.renew_rejected_home_token("GS")
+        );
+        assert_eq!(a.unwrap().xhome_token, "NEW");
+        assert_eq!(b.unwrap().xhome_token, "NEW");
+        assert_eq!(
+            fake.requests()
+                .iter()
+                .filter(|r| r.url.contains("oauth2/v2.0/token"))
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn non_401_and_unconfigured_cloud_do_not_renew() {
+        for status in [403, 500] {
+            let fake = Arc::new(FakeTransport::new());
+            let (client, _) = recovering_home(&fake);
+            fake.enqueue_json("/home", "{}", status);
+            assert!(
+                matches!(client.get_consoles().await, Err(Error::Status { status: code, .. }) if code == status)
+            );
+            assert_eq!(fake.request_count(), 1);
+        }
+        let fake = Arc::new(FakeTransport::new());
+        fake.enqueue_json("/titles", "{}", 401);
+        assert!(matches!(
+            client(&fake).get_cloud_titles().await,
+            Err(Error::Status { status: 401, .. })
+        ));
+        assert_eq!(fake.request_count(), 1);
     }
 
     fn request_body(transport: &FakeTransport, url_part: &str) -> Vec<u8> {

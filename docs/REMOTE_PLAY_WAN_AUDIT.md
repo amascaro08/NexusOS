@@ -150,3 +150,20 @@ connection acceptance remain unmeasured.
    do not infer relay use, symmetric NAT or a codec cause from Open NAT or a
    successful signaling request alone. Initial connection failure remains distinct
    from playback stutter capture.
+
+## December 1 owner retest and v0.1.34
+
+The owner observed signalling HTTP 401 on multiple Wi-Fi networks. A subsequent
+Desktop Mode reconnect worked normally, but the Optus hotspot still reported
+“console session started, but no network path was confirmed”. Waking the console
+succeeds; neither that nor signalling success establishes a native media path.
+The same-Ally Xbox website comparison remains untested; no new log export was
+received at this point. The root cause of the hotspot failure remains unconfirmed.
+
+v0.1.34 adds bounded xHome token recovery on HTTP 401, serializes refresh-token
+rotation, preserves existing session hosts, and classifies persistent rejection as
+authentication failure rather than retryable signalling. This is not evidence of
+a hotspot traversal fix. Its separate Wi-Fi change tracks the requested activation
+as documented by [NetworkManager](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Connection.Active.html), confirms adapter ownership and SSID, and preserves profiles after unsuccessful
+handover. The owner switches networks using the NexusOS panel. Device acceptance
+for both changes still requires an updated-build retest.

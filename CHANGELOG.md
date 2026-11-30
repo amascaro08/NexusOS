@@ -2,6 +2,26 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.34] - 2026-12-01
+
+### Fixed
+- Remote Play requests can renew a rejected xHome login and replay the rejected
+  request once. Concurrent renewals share a refresh-token lock and reuse a newer
+  saved bundle. A second rejection stops with sign-in guidance instead of spending
+  the media/network retry budget on the same credentials. Renewal failures retain
+  the saved login; cloud offering selection and non-401 responses are unchanged.
+- Existing session requests retain their regional host during token recovery;
+  the /connect step reads the latest stored MSA token after renewal.
+- Wi-Fi switching tracks the requested NetworkManager ActiveConnection, rather than
+  interpreting the departing connection's adapter transitions as failure. Success
+  requires that activation to own the adapter and match the selected SSID. A failed
+  or timed-out switch no longer deletes a newly saved network profile.
+
+The owner reports normal connection after a Desktop Mode reconnect, but the Optus
+hotspot still reaches “console session started, but no network path was confirmed”.
+This release addresses authentication recovery and Wi-Fi handover; a successful
+hotspot stream and physical Wi-Fi switching validation remain unconfirmed.
+
 ## [0.1.33] - 2026-11-30
 
 ### Added

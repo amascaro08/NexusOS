@@ -21,6 +21,24 @@ pub enum Security {
     Wep,
 }
 
+/// NetworkManager's ActiveConnection state belongs to the requested activation,
+/// unlike Device.State, which also describes the departing connection.
+#[cfg(any(target_os = "linux", test))]
+fn activation_result(
+    state: u32,
+    owns_device: bool,
+    expected_ssid: bool,
+) -> Option<Result<(), String>> {
+    match state {
+        2 if owns_device && expected_ssid => Some(Ok(())),
+        3 | 4 => Some(Err(
+            "Couldn't connect to the selected network. Try again or check its saved password."
+                .into(),
+        )),
+        _ => None,
+    }
+}
+
 impl Security {
     pub fn needs_password(self) -> bool {
         matches!(self, Security::Psk | Security::Sae)
@@ -190,9 +208,8 @@ mod imp {
     const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
     const DEVICE_TYPE_WIFI: u32 = 2;
-    const STATE_DISCONNECTED: u32 = 30;
     const STATE_ACTIVATED: u32 = 100;
-    const STATE_FAILED: u32 = 120;
+    const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 
     type Settings = HashMap<String, HashMap<String, OwnedValue>>;
 
@@ -469,15 +486,13 @@ mod imp {
                 .iter()
                 .find(|(s, _)| s == ssid)
                 .map(|(_, p)| p.clone());
-            let mut created: Option<String> = None;
-            match (&saved, password) {
+            let active: OwnedObjectPath = match (&saved, password) {
                 (Some(path), None) => {
                     let conn = OwnedObjectPath::try_from(path.as_str()).map_err(e)?;
                     let dev_path = OwnedObjectPath::try_from(dev.as_str()).map_err(e)?;
                     let ap_path = OwnedObjectPath::try_from(ap.as_str()).map_err(e)?;
-                    let _: OwnedObjectPath = root
-                        .call("ActivateConnection", &(conn, dev_path, ap_path))
-                        .map_err(e)?;
+                    root.call("ActivateConnection", &(conn, dev_path, ap_path))
+                        .map_err(e)?
                 }
                 _ => {
                     // A new password for a saved network replaces the saved one.
@@ -513,45 +528,38 @@ mod imp {
                     }
                     let dev_path = OwnedObjectPath::try_from(dev.as_str()).map_err(e)?;
                     let ap_path = OwnedObjectPath::try_from(ap.as_str()).map_err(e)?;
-                    let (path, _active): (OwnedObjectPath, OwnedObjectPath) = root
+                    let (_path, active): (OwnedObjectPath, OwnedObjectPath) = root
                         .call("AddAndActivateConnection", &(settings, dev_path, ap_path))
                         .map_err(e)?;
-                    created = Some(path.to_string());
+                    active
                 }
-            }
-            let result = self.wait_connected(&dev, ssid);
-            if result.is_err()
-                && let Some(path) = created
-            {
-                // Don't keep a connection with a wrong password.
-                if let Ok(c) = proxy(&self.conn, &path, CONNECTION) {
-                    let _ = c.call_method("Delete", &());
-                }
-            }
-            result
+            };
+            self.wait_connected(&dev, active.as_str(), ssid)
         }
 
-        fn wait_connected(&self, dev: &str, ssid: &str) -> Result<(), String> {
+        fn wait_connected(&self, dev: &str, active_path: &str, ssid: &str) -> Result<(), String> {
             let device = proxy(&self.conn, dev, DEVICE)?;
+            let active = proxy(&self.conn, active_path, ACTIVE)?;
             let deadline = Instant::now() + Duration::from_secs(40);
-            let mut was_connecting = false;
             while Instant::now() < deadline {
-                let state: u32 = device.get_property("State").unwrap_or(0);
-                if state == STATE_ACTIVATED {
-                    let current = self
-                        .list()
-                        .ok()
-                        .and_then(|l| l.networks.into_iter().find(|n| n.active))
-                        .map(|n| n.ssid);
-                    if current.as_deref() == Some(ssid) || current.is_none() {
-                        return Ok(());
-                    }
-                }
-                if state > STATE_DISCONNECTED && state < STATE_ACTIVATED {
-                    was_connecting = true;
-                }
-                if state == STATE_FAILED || (was_connecting && state <= STATE_DISCONNECTED) {
-                    return Err("Couldn't connect. Check the password and try again.".into());
+                // Track the requested activation, not the old network's device states
+                // during handover (deactivating -> disconnected is normal).
+                let state: u32 = active.get_property("State").map_err(|_| {
+                    "The requested Wi-Fi connection ended. Try connecting again.".to_owned()
+                })?;
+                let owner = device
+                    .get_property::<OwnedObjectPath>("ActiveConnection")
+                    .ok();
+                let ap = proxy(&self.conn, dev, WIRELESS)?
+                    .get_property::<OwnedObjectPath>("ActiveAccessPoint")
+                    .ok();
+                let current = ap.and_then(|p| self.ap_info(p.as_str()).map(|a| a.0));
+                if let Some(result) = activation_result(
+                    state,
+                    owner.as_ref().is_some_and(|p| p.as_str() == active_path),
+                    current.as_deref() == Some(ssid),
+                ) {
+                    return result;
                 }
                 std::thread::sleep(Duration::from_millis(300));
             }
@@ -598,6 +606,18 @@ impl Nm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handover_tracks_requested_activation_and_confirms_association() {
+        // The departing network can be active/disconnecting while the new one queues.
+        assert_eq!(activation_result(1, false, false), None);
+        assert_eq!(activation_result(1, true, false), None);
+        assert_eq!(activation_result(2, false, true), None);
+        assert_eq!(activation_result(2, true, false), None);
+        assert_eq!(activation_result(2, true, true), Some(Ok(())));
+        assert!(activation_result(3, false, false).unwrap().is_err());
+        assert!(activation_result(4, false, false).unwrap().is_err());
+    }
 
     #[test]
     fn security_from_ap_flags() {

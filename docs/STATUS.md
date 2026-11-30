@@ -1,6 +1,13 @@
 # Development status
 
-_Last reviewed: 2026-11-30 · version 0.1.33 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-01 · version 0.1.34 (hardware baseline: 0.1.24)_
+
+v0.1.34 adds one-shot xHome HTTP 401 credential recovery and tracks each selected
+Wi-Fi activation through NetworkManager rather than the departing adapter state.
+Mock HTTP/state regressions cover these paths; physical Ally retesting is pending.
+On December 1 the owner reported normal connection after reconnecting in Desktop
+Mode, while the hotspot still times out before peer confirmation. No successful
+hotspot playback or diagnostic export has been received; that issue remains open.
 
 The owner reports working Remote Play on physical original ROG Ally hardware, with
 occasional video stutters. The feature table below is the original implementation

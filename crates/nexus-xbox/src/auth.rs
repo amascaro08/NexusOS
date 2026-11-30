@@ -91,6 +91,7 @@ struct GssvLogin {
 pub struct MicrosoftAuthService {
     transport: Arc<dyn HttpTransport>,
     store: Arc<dyn TokenStore>,
+    renewal: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for MicrosoftAuthService {
@@ -102,7 +103,11 @@ impl std::fmt::Debug for MicrosoftAuthService {
 
 impl MicrosoftAuthService {
     pub fn new(transport: Arc<dyn HttpTransport>, store: Arc<dyn TokenStore>) -> Self {
-        Self { transport, store }
+        Self {
+            transport,
+            store,
+            renewal: Arc::default(),
+        }
     }
 
     pub fn token_store(&self) -> &Arc<dyn TokenStore> {
@@ -473,6 +478,22 @@ impl MicrosoftAuthService {
 
     /// Re-derive stream tokens from the stored refresh token.
     pub async fn refresh_stream_tokens(&self) -> Result<StreamTokens> {
+        let _renewal = self.renewal.lock().await;
+        self.refresh_stream_tokens_locked().await
+    }
+
+    /// A rejected xHome token may already have been replaced by another request or
+    /// launch renewal. Serialize refresh-token rotation and reuse that newer bundle.
+    pub async fn renew_rejected_home_token(&self, rejected: &str) -> Result<StreamTokens> {
+        let _renewal = self.renewal.lock().await;
+        let stored = self.restore_stream_tokens()?;
+        if !stored.xhome_token.is_empty() && stored.xhome_token != rejected {
+            return Ok(stored);
+        }
+        self.refresh_stream_tokens_locked().await
+    }
+
+    async fn refresh_stream_tokens_locked(&self) -> Result<StreamTokens> {
         let refresh_token = self.store.load_refresh_token()?;
         if refresh_token.is_empty() {
             return Err(Error::Auth("No stream token available.".to_owned()));

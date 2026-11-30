@@ -70,6 +70,15 @@ use crate::{Error, Result};
 const LOG: &str = "Streaming";
 const CONTROLLER_LOG: &str = "StreamController";
 
+fn signaling_error_code(error: &nexus_xbox::Error) -> StreamErrorCode {
+    match error {
+        nexus_xbox::Error::Auth(_) | nexus_xbox::Error::Status { status: 401, .. } => {
+            StreamErrorCode::Authentication
+        }
+        _ => StreamErrorCode::Signaling,
+    }
+}
+
 /// `m_maxAttempts`: a session can come up with a dead media path (ICE connects, DTLS
 /// never answers); a fresh session re-rolls that server-side fault.
 pub const MAX_ATTEMPTS: u32 = 2;
@@ -907,7 +916,7 @@ impl Shared {
         let start = match start {
             Ok(response) => response,
             Err(error) => {
-                self.fail_now(StreamErrorCode::Signaling, error.to_string());
+                self.fail_now(signaling_error_code(&error), error.to_string());
                 return;
             }
         };
@@ -960,11 +969,19 @@ impl Shared {
             }
             match initial {
                 Err(error) => {
-                    self.fail_now(StreamErrorCode::Signaling, error.to_string());
+                    self.fail_now(signaling_error_code(&error), error.to_string());
                     return;
                 }
                 Ok(SessionState::ReadyToConnect) => {
                     self.set_lifecycle_now(StreamLifecycleState::ReadyToConnect);
+                    // A preceding xHome 401 recovery may have replaced the MSA token
+                    // after this attempt captured it. /connect must use that renewal.
+                    let msa_user_token = self
+                        .auth
+                        .as_ref()
+                        .and_then(|auth| auth.token_store().load_msa_token().ok())
+                        .filter(|token| !token.is_empty())
+                        .unwrap_or(msa_user_token);
                     if msa_user_token.is_empty() {
                         self.fail_now(
                             StreamErrorCode::Authentication,
@@ -985,7 +1002,7 @@ impl Shared {
                         )
                         .await
                     {
-                        self.fail_now(StreamErrorCode::Signaling, error.to_string());
+                        self.fail_now(signaling_error_code(&error), error.to_string());
                         return;
                     }
                 }
@@ -1049,7 +1066,7 @@ impl Shared {
         let answer_sdp = match session.exchange_sdp(&processed_sdp).await {
             Ok(answer) => answer,
             Err(error) => {
-                self.fail_now(StreamErrorCode::Signaling, error.to_string());
+                self.fail_now(signaling_error_code(&error), error.to_string());
                 return;
             }
         };
@@ -1119,7 +1136,7 @@ impl Shared {
             }
             Err(error) => {
                 self.fail_now(
-                    StreamErrorCode::Signaling,
+                    signaling_error_code(&error),
                     format!("ICE exchange failed: {error}"),
                 );
                 return;
@@ -3171,6 +3188,54 @@ mod tests {
         assert!(connect.body_text().contains("msa-token"));
         assert_eq!(fake.candidates_added_before_remote_description(), 0);
         assert_eq!(fake.remote_candidates().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejected_login_is_not_retried_as_a_network_failure() {
+        let http = Arc::new(FakeHttp::new());
+        http.enqueue_json("/play", "{}", 401);
+        let fake = Arc::new(FakeTransport::new());
+        let orchestrator =
+            SignalingOrchestrator::new(Some(api_with(&http)), None, fake.clone()).unwrap();
+        orchestrator.set_home_api(Some(api_with(&http)));
+        let mut events = orchestrator.subscribe();
+        orchestrator.connect_stream(StreamKind::Home, "CONSOLE", "msa-token");
+        wait_for_lifecycle(&mut events, StreamLifecycleState::Failed).await;
+        assert_eq!(
+            orchestrator.last_error().code,
+            StreamErrorCode::Authentication
+        );
+        assert_eq!(orchestrator.attempt(), 1);
+        assert_eq!(fake.offers_created(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connect_step_uses_the_latest_msa_token_after_home_renewal() {
+        use nexus_xbox::token_store::{MemoryTokenStore, TokenStore};
+        let http = Arc::new(FakeHttp::new());
+        http.enqueue_json("/play", PLAY_RESPONSE, 200);
+        http.enqueue_json("/state", r#"{"state":"ReadyToConnect"}"#, 200);
+        http.enqueue_for("POST", "/connect", Reply::new(202, Vec::new()));
+        http.enqueue_json("/state", r#"{"state":"Provisioned"}"#, 200);
+        let store = Arc::new(MemoryTokenStore::default());
+        store.save_msa_token("renewed-msa").unwrap();
+        let auth = Arc::new(MicrosoftAuthService::new(http.clone(), store));
+        let fake = Arc::new(FakeTransport::new());
+        fake.set_offer_error(Some("stop after provisioning"));
+        let orchestrator =
+            SignalingOrchestrator::new(Some(api_with(&http)), Some(auth), fake).unwrap();
+        orchestrator.set_home_api(Some(api_with(&http)));
+        orchestrator.shared.state.lock().max_attempts = 1;
+        let mut events = orchestrator.subscribe();
+        orchestrator.connect_stream(StreamKind::Home, "CONSOLE", "stale-msa");
+        wait_for_lifecycle(&mut events, StreamLifecycleState::Failed).await;
+        let connect = http
+            .requests()
+            .into_iter()
+            .find(|r| r.url.ends_with("/connect"))
+            .unwrap();
+        assert!(connect.body_text().contains("renewed-msa"));
+        assert!(!connect.body_text().contains("stale-msa"));
     }
 
     #[tokio::test(start_paused = true)]
