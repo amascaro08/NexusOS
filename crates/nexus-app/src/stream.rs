@@ -1235,13 +1235,22 @@ impl HostCore {
             return;
         }
         let serial = self.frames.serial.load(Ordering::Relaxed);
-        match self
-            .watchdog
-            .observe(now, self.controller.lifecycle_state(), serial)
-        {
+        let remote_play = self.snapshot.read().is_home;
+        let action = if remote_play {
+            self.watchdog.observe_with_startup_recovery(
+                now,
+                self.controller.lifecycle_state(),
+                serial,
+                true,
+            )
+        } else {
+            self.watchdog
+                .observe(now, self.controller.lifecycle_state(), serial)
+        };
+        match action {
             Action::None => {}
             Action::RequestKeyframe => {
-                tracing::info!(target: LOG, "no video for 3 s; asking for a keyframe");
+                tracing::info!(target: LOG, "video recovery requested; asking for a keyframe");
                 self.controller
                     .orchestrator()
                     .signal(RuntimeSignal::VideoRecoveryNeeded);
@@ -1250,7 +1259,13 @@ impl HostCore {
                 let Some(command) = self.snapshot.read().last_start.clone() else {
                     return;
                 };
-                tracing::warn!(target: LOG, "{reason}; reconnecting automatically");
+                {
+                    let s = self.snapshot.read();
+                    tracing::warn!(target: LOG, video_serial = serial, stats_ready = s.pipeline_stats_ready,
+                        packets = s.video_stats.packets, decode_errors = s.decode_stats.decode_errors,
+                        decoded_available = s.decoded_available_serial,
+                        "{reason}; reconnecting automatically");
+                }
                 self.controller.stop_streaming();
                 if self.controller.take_stream_ended() {
                     self.on_stream_ended();

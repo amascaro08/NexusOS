@@ -1,0 +1,85 @@
+# Native Remote Play outside the home
+
+Reviewed 2026-11-30 against NexusOS `9ab3ca2` (unreleased 0.1.31).
+
+## Product constraint and observed comparison
+
+Remote Play stays inside NexusOS's native Rust/WebRTC/media/UI pipeline. The Xbox
+website is a protocol and behavior reference, not a browser handoff or embedded web
+replacement. The owner confirmed Xbox Remote Play at xbox.com/remoteplay works on
+an iPhone's cellular connection. NexusOS on the Ally through the phone's Optus
+hotspot never shows the Xbox picture and eventually reconnects. Xbox reports Open
+NAT. These are owner observations, not an instrumented paired test.
+
+This establishes that an internet path works for the phone/browser client. It does
+not establish that a tethered client has the same address family, NAT mapping,
+selected route, codec or session negotiation. Do not infer that port forwarding,
+a carrier block, a relay requirement or decoder failure is the cause.
+
+## How the connection is established
+
+Microsoft's service authenticates the account and starts an xHome session on the
+owned console. Session signaling exchanges media descriptions and candidate
+endpoints. ICE checks possible network paths; STUN helps discover mapped addresses.
+A TURN relay is a distinct option requiring an authorized server and credentials,
+not a generic server URL to substitute. After a path and encrypted transport are
+established, control/message/input channels and the video decoder must start too.
+A successful session HTTP request or ICE check alone is not proof of a picture.
+See [ICE, RFC 8445](https://www.rfc-editor.org/rfc/rfc8445).
+
+Microsoft documents the browser Remote Play product in its
+[April 2025 announcement](https://news.xbox.com/en-us/2025/04/16/xbox-april-update-buy-games-xbx-app-stream-your-own-game-console/).
+It does not document the proprietary xHome handshake there. The public Xbox
+`play/consoles` page was also inspected without signing in: 39 initial script URLs
+were checked. Its [8128.1aca8038 client chunk](https://assets.play.xbox.com/playxbox/static/js/8128.1aca8038.chunk.js)
+passes session `serverDetails` as connection `serverInfo` and contains IPv4/IPv6
+endpoint and `stunServerAddresses` fields. Retrieved bytes had SHA-256
+`b8f69c5f1c14e589eb665b84ad36dcff54f25e82cbac2640998a8766b32e50d2`.
+This verifies the fields exist in a current public client bundle; it does not prove
+which runtime route/relay or candidate wire representation the owner's successful
+session selected. Lazy-loaded modules were not exhaustively inspected. The
+comparisons below include primary open-source implementation observations. No
+authenticated website capture from the owner's phone/Ally was available.
+
+## Verified differences and existing coverage
+
+| Area | NexusOS today | Evidence and implication |
+| --- | --- | --- |
+| Native transport | Rust WebRTC plus native H.264/Opus pipeline | Browser transport concepts can be implemented here; no browser architecture is required. |
+| STUN configuration | `WebRtcTransport::try_new` fixes Google STUN; no session override | iGreenLight reads `serverDetails.stunServerAddresses` before peer creation. Session-provided traversal configuration is a concrete missing capability, not yet a diagnosed cause. |
+| Console address candidates | Uses `/ice` candidates and Teredo-derived IPv4 endpoints | Better xCloud observes `/configuration` and adds the returned console IPv4/IPv6 endpoints. NexusOS has no `/configuration` request/parsing path. |
+| Candidate wire format | Removes `a=`, includes username fragment, normalizes/deduplicates, sends serialized candidate entries and an end marker | Already covered in `nexus-proto/models.rs` and `nexus-xbox/client.rs`; do not blindly replace the working wire shape with a different client's representation. |
+| Address family | Prefers one outbound family (IPv4 default), preserving an earlier working-console workaround | Investigate IPv6-only/translated tethering with actual local/remote candidate-family and selected-pair evidence. Do not enable all families indiscriminately and regress LAN. |
+| Connection status | A peer explicitly reporting Failed aborts, but a 30-second peer wait can still continue into Connected | This inherited timeout path can overstate progress. Separate actual peer establishment, control readiness, packets, decoder output and displayed first frame in the next connection-state increment. |
+| First-picture recovery (0.1.31) | Shows waiting/counter-based state; Remote Play can request a keyframe at 3/10/17 seconds through the control-ready gate | Helps recover or identify startup stage, but cannot repair a missing network path. Existing 20-second no-picture deadline and reconnect limits remain. |
+
+Primary source comparisons, pinned for reproducibility:
+
+- [Better xCloud f883d59](https://github.com/redphx/better-xcloud/blob/f883d590f15e17cf26d5612128e84d5e1cd8f04b/better-xcloud.user.js): configuration interception and console-address candidates.
+- [iGreenLight ICE helpers 83365f2](https://github.com/andreencar/iGreenLight/blob/83365f249ea59c6bff2b84691e2b31e64b44f9f1/Sources/Streaming/ICE.swift): session STUN parsing and outbound candidate normalization.
+- [iGreenLight stream setup 83365f2](https://github.com/andreencar/iGreenLight/blob/83365f249ea59c6bff2b84691e2b31e64b44f9f1/Sources/Streaming/StreamSession.swift): configuration before peer creation and supplemental console endpoints.
+
+These projects were studied for behavior only; no implementation was copied.
+
+## Next native increment and acceptance
+
+1. Add a bounded, optional xHome `/configuration` fetch after provisioning. Parse
+   only traversal fields into a typed allowlist. The response may contain media
+   secrets: never log, persist or attach the raw response. Missing/unsupported
+   configuration must preserve the existing LAN fallback.
+2. Configure native ICE before peer creation from supported validated STUN entries,
+   and supplement console candidates with valid service-returned endpoints without
+   removing the original `/ice` list. Do not invent TURN credentials or change cloud
+   defaults as a side effect. Preserve cancellation and total startup bounds.
+3. Record stage and candidate-type/family counts and selected-path characteristics
+   without public IPs, credentials or raw SDP. A timeout must not claim that ICE
+   succeeded. Keep startup failure distinct from a playback stutter report.
+4. Compare the Xbox website and NexusOS on the **same Ally hotspot connection**,
+   sequentially with the previous session closed. This is a diagnostic comparison
+   only; shipped play remains native. If the website also fails on the Ally, the
+   phone's direct-cellular success does not isolate a NexusOS-specific failure.
+5. Retest working downstairs/upstairs mesh Remote Play, cloud streaming, cancelled
+   attempts, missing/malformed configuration, credential expiry, ICE timeout, first
+   video and repeated reconnect caps. Retest on the actual Ally/Optus hotspot before
+   claiming the user's issue fixed. Test network/route and codec evidence rather
+   than treating Open NAT as an end-to-end guarantee.

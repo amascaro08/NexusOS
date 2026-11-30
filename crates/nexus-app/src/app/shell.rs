@@ -812,7 +812,12 @@ impl App {
                 self.controllers.session.send(SessionCommand::SignOut);
             }
             DashAction::ExportDiagnostics => self.save_logs(now),
-            DashAction::ConfigureReporting => self.nexus.report_setup = true,
+            DashAction::ConfigureReporting => {
+                self.nexus.report_setup = true;
+                if let Some(r) = &self.nexus.reporter {
+                    r.send(crate::reporting::Command::Probe);
+                }
+            }
             DashAction::PreviewStutterReport => {
                 self.nexus.report_preview = self
                     .nexus
@@ -1349,6 +1354,11 @@ impl App {
             egui::ScrollArea::vertical().max_height(height - 40.0).show(ui, |ui| {
             ui.label("Reports are PUBLIC issues in amascaro08/NexusOS, submitted using your GitHub account. They contain structured timing/counter and battery/network-quality measurements, app version and OS. Automatic uploads are off until you enable them in Settings.");
             ui.label(status);
+            if reporting_button(ui, "Check saved credential").clicked()
+                && let Some(r) = &self.nexus.reporter { r.send(crate::reporting::Command::Probe); }
+            ui.small("If the desktop wallet cannot unlock in Gaming Mode, you can explicitly keep a copy in a local file readable only by your Linux user. It is not encrypted. It is never included in logs, reports or builds. Use the same NexusOS installation in both modes.");
+            if reporting_button(ui, "Use saved token in Gaming Mode").clicked()
+                && let Some(r) = &self.nexus.reporter { r.send(crate::reporting::Command::UseSavedOnDevice); }
             if reporting_button(ui, "Create a fine-grained GitHub token").clicked() {
                 let _ = open::that_in_background("https://github.com/settings/personal-access-tokens/new");
             }
@@ -1370,6 +1380,10 @@ impl App {
                 if reporting_button(ui, "Save credential").clicked()
                     && let Some(r) = &self.nexus.reporter {
                     r.send(crate::reporting::Command::Configure(std::mem::take(&mut self.nexus.report_token)));
+                }
+                if reporting_button(ui, "Save token on this device").clicked()
+                    && let Some(r) = &self.nexus.reporter {
+                    r.send(crate::reporting::Command::ConfigureDevice(std::mem::take(&mut self.nexus.report_token)));
                 }
                 if reporting_button(ui, "Remove credential").clicked() {
                     let mut settings = self.controllers.settings.read().clone();
@@ -1701,18 +1715,27 @@ mod zoom_tests {
             crate::settings::SettingsStore::in_memory(settings),
         );
         app.nexus.report_setup = true;
-        app.nexus.report_token = "github_pat_privateDraft".into();
+        app.nexus.report_token.clear();
+        let mut pasted = false;
         let mut h = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
             .with_context_setup(crate::theme::apply)
             .build_ui(|ui| {
                 app.reporting_windows(ui.ctx());
+                pasted |= app.nexus.report_token == "github_pat_privateDraft";
                 crate::ui::focus_nav::end_frame(ui.ctx());
             });
         h.run_steps(3);
         assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
-        h.get_by_label("Paste token");
+        h.get_by_label("Paste token").click();
+        h.run_steps(2);
+        h.input_mut()
+            .events
+            .push(egui::Event::Paste("github_pat_privateDraft".into()));
+        h.run_steps(2);
         h.get_by_label("Save credential");
+        h.get_by_label("Use saved token in Gaming Mode");
+        h.get_by_label("Check saved credential");
         if let Ok(dir) = std::env::var("NEXUSOS_SHOT_DIR") {
             std::fs::create_dir_all(&dir).unwrap();
             h.render()
@@ -1723,6 +1746,7 @@ mod zoom_tests {
         h.get_by_label("Close reporting setup").click();
         h.run_steps(2);
         drop(h);
+        assert!(pasted, "Paste must reach the focused password field");
         assert!(!app.nexus.report_setup && app.nexus.report_token.is_empty());
     }
 }

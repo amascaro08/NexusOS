@@ -82,6 +82,9 @@ struct Cli {
     /// Flash the controller lights red, green and blue, report each step, then restore.
     #[arg(long)]
     test_rgb: bool,
+    /// Store a reporting token using hidden terminal input for Desktop/Gaming Mode.
+    #[arg(long)]
+    configure_github_reporting: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -111,6 +114,20 @@ fn main() -> ExitCode {
         );
     }
     let cli = Cli::parse();
+    if cli.configure_github_reporting {
+        return match nexus_app::reporting::configure_device_interactively() {
+            Ok(()) => {
+                println!(
+                    "Reporting credential saved on this device. Open reporting setup to check it. Upload preference unchanged."
+                );
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let log_path = init_logging();
     tracing::info!(target: LOG, "NexusOS {APP_VERSION} starting");
     if let Some(path) = &log_path {

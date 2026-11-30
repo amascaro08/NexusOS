@@ -29,7 +29,11 @@ coverage and measured performance/battery acceptance remain pending.
 v0.1.31 separates observed packet assembly from ordered-release waiting and carries
 RTP/transport-clock evidence into paired decoder-input timing. It does not associate
 identity with decoder output, pacing, mailbox or display; device power/timing
-measurements remain pending.
+measurements remain pending. It also adds explicit credential accessibility checks
+and an opt-in private device token copy for Desktop/Gaming Mode wallet differences,
+plus visible first-video status and bounded Remote Play startup keyframe requests.
+The owner reports no Xbox picture over an iPhone/Optus hotspot (Xbox NAT Open);
+root cause remains unconfirmed pending local logs and physical retesting.
 Existing reconnect, frame pacing, Wi-Fi settings/tuning and quick connect are already
 implemented; they must be extended rather than rebuilt.
 
