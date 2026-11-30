@@ -238,3 +238,24 @@ private storage, mock HTTP outcomes and controller modal navigation/rendering.
 No live issue was posted during these tests. Handheld/keyring validation, measured
 power impact and actual display feedback remain outstanding; this increment makes
 future investigation reproducible without claiming a stutter root-cause fix.
+
+## v0.1.31 input-timing increment
+
+The jitter buffer now records when a queued packet set was first observed internally
+assemblable, separately from its later ordered release. Only the frame changed by a
+packet is checked; ordering scratch is reused and payloads are not copied for this
+observation. Existing emission, 200 ms recovery hold, NACK and IDR behaviour remain.
+RTP/transport-clock metadata then stays paired with input queue/call timing through
+the bounded 64-sample diagnostic channel, with generation filtering and omission counts.
+
+This is input-side correlation only. FFmpeg currently labels frames received from a
+decode call with that call's timestamps; this cannot establish source identity for
+buffered/reordered output. VideoToolbox's per-submission callback context is a useful
+future propagation point. Neither backend has the complete RTP identity path yet.
+Keep callback-age estimates distinct from exact source/output/display association;
+implement backend mapping before changing timestamp pacing.
+
+Tests cover blocked later frames, duplicates, sequence/RTP wrap, late recovery, timeout
+and IDR recovery, window reset, generation/diagnostic overflow pairing, actual decode
+thread handoff, report bounds and older cached-report compatibility. The owner reported
+v0.1.30 worked well; no new hardware power or timing measurements were supplied.

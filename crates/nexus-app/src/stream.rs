@@ -543,6 +543,15 @@ impl AuSink for DecoderHandle {
         self.0.submit(au, Instant::now())
     }
 
+    fn submit_observed(
+        &mut self,
+        au: &[u8],
+        _now_ms: u64,
+        source: nexus_proto::video_jitter::AccessUnitTiming,
+    ) -> SubmitOutcome {
+        self.0.submit_observed(au, Instant::now(), Some(source))
+    }
+
     fn take_feedback(&mut self) -> DecodeFeedback {
         self.0.take_feedback()
     }

@@ -322,7 +322,7 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
         ("Decoder errors", d.decode_errors.to_string()),
         ("Frames decoded", d.frames_decoded.to_string()),
         (
-            "Assembled access units / s",
+            "Released access units / s",
             format!("{:.1}", d.assembled_aus_per_second),
         ),
         (
@@ -330,12 +330,23 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             format!("{:.1}", d.decoded_frames_per_second),
         ),
         (
-            "AU cadence · avg/p50/p95/p99/max",
+            "AU release · avg/p50/p95/p99/max",
             cadence_text(d.assembly_intervals),
         ),
         (
             "Input cadence · avg/p50/p95/p99/max",
             cadence_text(d.submit_intervals),
+        ),
+        (
+            "Packet assembly · avg / max",
+            latency_text(d.packet_assembly),
+        ),
+        ("Ordered wait · avg / max", latency_text(d.ordered_wait)),
+        (
+            "Input RTP timestamp / gen",
+            d.last_decode_input.map_or("Unavailable".into(), |t| {
+                format!("{:08x} / {}", t.source.rtp_timestamp, t.generation)
+            }),
         ),
         ("Decode queue wait · avg / max", latency_text(d.queue_wait)),
         ("Decode call · avg / max", latency_text(d.decode_call)),

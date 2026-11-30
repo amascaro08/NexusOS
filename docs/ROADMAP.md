@@ -239,4 +239,14 @@ through every phase. Existing working components stay unless an ADR justifies a 
 - [x] Keep guide input and Back within the top overlay; remove hidden browse targets.
 - [x] Offer visible wake cancellation and enforce a 45-second foreground wait deadline.
 - [x] Clear stale wake intent on competing gameplay/sign-out; block duplicate wake requests.
-- [ ] Validate the fixes with the Ally's physical D-pad, B, touch scrolling and live Xbox wake.
+- [x] Owner reported the v0.1.30 build worked well after the navigation fixes.
+- [ ] Complete the detailed physical-control/live-wake matrix and measured power checks.
+
+## Input timing observations — v0.1.31
+
+- [x] Separate observed packet assembly time from waiting behind earlier incomplete AUs.
+- [x] Carry raw RTP timestamp and transport-clock observations through accepted decode inputs.
+- [x] Pair source metadata with bounded queue/call samples; filter old decoder generations.
+- [x] Include bounded latest-input context and stage summaries in opt-in stutter reports.
+- [ ] Map source identity through asynchronous/reordered decoder output before timestamp pacing changes.
+- [ ] Continue propagation through pacing, mailbox, GPU and actual compositor feedback where supported.
