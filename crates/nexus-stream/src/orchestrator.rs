@@ -1041,7 +1041,11 @@ impl Shared {
                 timing("peer connection failed");
                 self.fail_now(
                     StreamErrorCode::WebRtc,
-                    "No network path to the console or server (ICE failed)",
+                    if kind == StreamKind::Home {
+                        "No network path to your Xbox (ICE failed). On mesh Wi-Fi, check both devices use the main network and can communicate between nodes. Wi-Fi details are in Settings > Network."
+                    } else {
+                        "No network path to the console or server (ICE failed)"
+                    },
                 );
                 return;
             }

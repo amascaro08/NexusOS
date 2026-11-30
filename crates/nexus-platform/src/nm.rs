@@ -63,14 +63,14 @@ pub fn security_from_flags(flags: u32, wpa: u32, rsn: u32) -> Security {
     }
 }
 
-/// One network (strongest access point per name).
+/// One network: the associated access point when connected, otherwise the strongest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WifiNetwork {
     pub ssid: String,
     /// 0–100.
     pub strength: u8,
     pub security: Security,
-    /// MHz of the strongest access point.
+    /// MHz of the associated access point, or strongest visible one when disconnected.
     pub frequency: u32,
     /// The device is connected to it.
     pub active: bool,
@@ -86,6 +86,39 @@ impl WifiNetwork {
             f if f >= 4900 => "5 GHz",
             _ => "2.4 GHz",
         }
+    }
+}
+
+/// Current association and IPv4 configuration. Local memory only: identifiers are not
+/// persisted or included in diagnostic summaries. None means a property was unavailable.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WifiLink {
+    pub interface: String,
+    pub bssid: String,
+    pub strength: Option<u8>,
+    pub frequency: Option<u32>,
+    pub ipv4: Vec<String>,
+    pub gateway: Option<String>,
+    /// A saved BSSID lock prevents normal roaming; never silently change that setting.
+    pub bssid_locked: Option<bool>,
+}
+
+impl WifiLink {
+    /// No SSID, BSSID, address or gateway is emitted into exported diagnostics.
+    pub fn diagnostic_summary(&self) -> String {
+        format!(
+            "signal: {}; frequency: {}; IPv4 addresses: {}; gateway present: {}; BSSID lock: {}",
+            self.strength.map_or("unknown".into(), |v| format!("{v}%")),
+            self.frequency
+                .map_or("unknown".into(), |v| format!("{v} MHz")),
+            self.ipv4.len(),
+            self.gateway.is_some(),
+            match self.bssid_locked {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "unknown",
+            }
+        )
     }
 }
 
@@ -111,12 +144,13 @@ pub fn merge_access_points(
         }
         match out.iter_mut().find(|n| n.ssid == ssid) {
             Some(n) => {
-                n.active |= active;
-                if strength > n.strength {
+                // The strongest sibling must not impersonate the AP actually in use.
+                if active || (!n.active && strength > n.strength) {
                     n.strength = strength;
                     n.frequency = frequency;
                     n.security = security;
                 }
+                n.active |= active;
             }
             None => out.push(WifiNetwork {
                 known: known.contains(&ssid),
@@ -299,6 +333,80 @@ mod imp {
             })
         }
 
+        /// Read association details without requesting a scan or changing the network.
+        pub fn link(&self) -> Result<Option<WifiLink>, String> {
+            let Some(dev) = self.device()? else {
+                return Ok(None);
+            };
+            let device = proxy(&self.conn, &dev, DEVICE)?;
+            if device.get_property::<u32>("State").map_err(e)? != STATE_ACTIVATED {
+                return Ok(None);
+            }
+            let wireless = proxy(&self.conn, &dev, WIRELESS)?;
+            let active: OwnedObjectPath = wireless.get_property("ActiveAccessPoint").map_err(e)?;
+            if active.as_str() == "/" {
+                return Ok(None);
+            }
+            let ap = proxy(&self.conn, active.as_str(), AP)?;
+            let mut link = WifiLink {
+                interface: device.get_property("Interface").unwrap_or_default(),
+                bssid: ap.get_property("HwAddress").unwrap_or_default(),
+                strength: ap.get_property("Strength").ok(),
+                frequency: ap.get_property("Frequency").ok(),
+                ..Default::default()
+            };
+            if let Ok(path) = device.get_property::<OwnedObjectPath>("Ip4Config")
+                && path.as_str() != "/"
+                && let Ok(ip) = proxy(
+                    &self.conn,
+                    path.as_str(),
+                    "org.freedesktop.NetworkManager.IP4Config",
+                )
+            {
+                if let Ok(data) = ip.get_property::<Vec<HashMap<String, OwnedValue>>>("AddressData")
+                {
+                    for entry in data {
+                        let address = entry.get("address").and_then(|v| <&str>::try_from(v).ok());
+                        let prefix = entry.get("prefix").and_then(|v| u32::try_from(v).ok());
+                        if let (Some(address), Some(prefix)) = (address, prefix)
+                            && address.parse::<std::net::Ipv4Addr>().is_ok()
+                            && prefix <= 32
+                        {
+                            link.ipv4.push(format!("{address}/{prefix}"));
+                        }
+                    }
+                    link.ipv4.sort();
+                    link.ipv4.dedup();
+                }
+                link.gateway = ip
+                    .get_property::<String>("Gateway")
+                    .ok()
+                    .filter(|s| !s.is_empty());
+            }
+            if let Ok(path) = device.get_property::<OwnedObjectPath>("ActiveConnection")
+                && path.as_str() != "/"
+                && let Ok(active) = proxy(
+                    &self.conn,
+                    path.as_str(),
+                    "org.freedesktop.NetworkManager.Connection.Active",
+                )
+                && let Ok(saved) = active.get_property::<OwnedObjectPath>("Connection")
+                && let Ok(connection) = proxy(&self.conn, saved.as_str(), CONNECTION)
+                && let Ok(settings) = connection.call::<_, _, Settings>("GetSettings", &())
+                && let Some(wifi) = settings.get("802-11-wireless")
+            {
+                link.bssid_locked = match wifi.get("bssid") {
+                    None => Some(false),
+                    Some(v) => v
+                        .try_clone()
+                        .ok()
+                        .and_then(|v| Vec::<u8>::try_from(v).ok())
+                        .map(|bytes| !bytes.is_empty()),
+                };
+            }
+            Ok(Some(link))
+        }
+
         pub fn set_enabled(&self, on: bool) -> Result<(), String> {
             self.root()?.set_property("WirelessEnabled", on).map_err(e)
         }
@@ -470,6 +578,9 @@ impl Nm {
     pub fn list(&self) -> Result<WifiList, String> {
         Ok(WifiList::default())
     }
+    pub fn link(&self) -> Result<Option<WifiLink>, String> {
+        Ok(None)
+    }
     pub fn set_enabled(&self, _: bool) -> Result<(), String> {
         Err("unsupported".into())
     }
@@ -518,5 +629,36 @@ mod tests {
         assert_eq!(nets[0].strength, 70);
         assert_eq!(nets[0].band(), "5 GHz");
         assert!(nets[0].active && nets[1].known);
+    }
+
+    #[test]
+    fn mesh_list_shows_actual_association_even_when_sibling_is_stronger() {
+        let connected = ("Home".to_owned(), 25, Security::Psk, 2412, true);
+        let sibling = ("Home".to_owned(), 90, Security::Sae, 5180, false);
+        for aps in [
+            vec![connected.clone(), sibling.clone()],
+            vec![sibling, connected],
+        ] {
+            let list = merge_access_points(aps, &[]);
+            assert_eq!(list.len(), 1);
+            assert!(list[0].active);
+            assert_eq!(list[0].strength, 25);
+            assert_eq!(list[0].frequency, 2412);
+            assert_eq!(list[0].security, Security::Psk);
+        }
+    }
+
+    #[test]
+    fn exported_link_summary_omits_network_identifiers() {
+        let link = WifiLink {
+            bssid: "aa:bb:cc:dd:ee:ff".into(),
+            ipv4: vec!["192.168.1.25/24".into()],
+            gateway: Some("192.168.1.1".into()),
+            bssid_locked: Some(true),
+            ..Default::default()
+        };
+        let summary = link.diagnostic_summary();
+        assert!(!summary.contains("aa:bb") && !summary.contains("192.168"));
+        assert!(summary.contains("BSSID lock: on"));
     }
 }

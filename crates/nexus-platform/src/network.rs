@@ -4,6 +4,80 @@ use serde::Serialize;
 
 use crate::SysRoot;
 
+/// Observed association changes only; no network identifiers are retained in history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum WifiEventKind {
+    LinkLost,
+    LinkRestored,
+    AccessPointChanged,
+    Ipv4Changed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WifiEvent {
+    pub seconds_since_monitor_start: u64,
+    pub kind: WifiEventKind,
+}
+
+/// Five-second observations can miss brief roaming interruptions. Events describe
+/// observed link changes, not proof that a change caused a streaming failure.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct WifiHistory {
+    pub access_point_changes: u32,
+    pub ipv4_changes: u32,
+    pub interruptions: u32,
+    pub events: std::collections::VecDeque<WifiEvent>,
+}
+
+#[derive(Default)]
+pub struct WifiObserver {
+    previous: Option<crate::nm::WifiLink>,
+    ever_connected: bool,
+    history: WifiHistory,
+}
+
+impl WifiObserver {
+    pub fn observe(&mut self, seconds: u64, link: Option<&crate::nm::WifiLink>) -> &WifiHistory {
+        let mut events = Vec::with_capacity(2);
+        match (&self.previous, link) {
+            (Some(_), None) => {
+                self.history.interruptions = self.history.interruptions.saturating_add(1);
+                events.push(WifiEventKind::LinkLost);
+            }
+            (None, Some(_)) if self.ever_connected => events.push(WifiEventKind::LinkRestored),
+            (Some(old), Some(new)) => {
+                if !old.bssid.is_empty() && !new.bssid.is_empty() && old.bssid != new.bssid {
+                    self.history.access_point_changes =
+                        self.history.access_point_changes.saturating_add(1);
+                    events.push(WifiEventKind::AccessPointChanged);
+                }
+                // Missing properties are unknown, not evidence of a route change.
+                if !old.ipv4.is_empty()
+                    && !new.ipv4.is_empty()
+                    && (old.ipv4 != new.ipv4
+                        || matches!((&old.gateway, &new.gateway), (Some(a), Some(b)) if a != b))
+                {
+                    self.history.ipv4_changes = self.history.ipv4_changes.saturating_add(1);
+                    events.push(WifiEventKind::Ipv4Changed);
+                }
+            }
+            _ => {}
+        }
+        for kind in events {
+            if self.history.events.len() == 16 {
+                self.history.events.pop_front();
+            }
+            self.history.events.push_back(WifiEvent {
+                seconds_since_monitor_start: seconds,
+                kind,
+            });
+        }
+        self.ever_connected |= link.is_some();
+        self.previous = link.cloned();
+        &self.history
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NetworkStatus {
     pub interface: String,
@@ -120,5 +194,33 @@ mod tests {
         let n = read_network(&SysRoot::new(r)).unwrap();
         assert!(!n.connected);
         assert_eq!(n.bars(), 0);
+    }
+
+    #[test]
+    fn roaming_history_distinguishes_association_address_and_link_changes() {
+        let mut observer = WifiObserver::default();
+        let mut link = crate::nm::WifiLink {
+            bssid: "downstairs".into(),
+            ipv4: vec!["192.168.1.10/24".into()],
+            gateway: Some("192.168.1.1".into()),
+            ..Default::default()
+        };
+        assert!(observer.observe(0, Some(&link)).events.is_empty());
+        link.bssid = "upstairs".into();
+        let h = observer.observe(5, Some(&link));
+        assert_eq!((h.access_point_changes, h.ipv4_changes), (1, 0));
+        link.ipv4 = vec!["192.168.2.10/24".into()];
+        assert_eq!(observer.observe(10, Some(&link)).ipv4_changes, 1);
+        assert_eq!(observer.observe(15, None).interruptions, 1);
+        let h = observer.observe(20, Some(&link));
+        assert_eq!(h.events.back().unwrap().kind, WifiEventKind::LinkRestored);
+        for second in 21..100 {
+            observer.observe(second, None);
+            observer.observe(second, Some(&link));
+        }
+        let history = observer.observe(100, Some(&link));
+        assert_eq!(history.events.len(), 16);
+        let exported = serde_json::to_string(history).unwrap();
+        assert!(!exported.contains("upstairs") && !exported.contains("192.168"));
     }
 }

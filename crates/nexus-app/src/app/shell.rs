@@ -1098,6 +1098,17 @@ impl App {
             let s = p.snapshot();
             report.section("System", format!("{:#?}", s.system));
             report.section(
+                "Wi-Fi association observations",
+                format!(
+                    "{}\nHistory (5 s sampling; may miss brief roams): {:#?}",
+                    s.wifi_link
+                        .as_ref()
+                        .map_or("Current association unavailable".to_owned(), |l| l
+                            .diagnostic_summary()),
+                    s.wifi_history
+                ),
+            );
+            report.section(
                 "Power & network",
                 format!(
                     "battery: {:?}\nnetwork: {:?}\nprofiles: {:?}\nbacklight: {:?}\nmixer: {:?}",
