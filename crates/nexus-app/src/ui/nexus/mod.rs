@@ -79,6 +79,7 @@ pub struct DashCtx<'a> {
     pub boot_session_busy: bool,
     /// Wi-Fi networks (Settings › Wi-Fi).
     pub wifi: &'a crate::wifi::WifiSnapshot,
+    pub reporting_status: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +138,7 @@ pub struct Dashboard {
     pending_focus: bool,
     /// Category filter on the Cloud Gaming screen.
     pub category: Option<String>,
+    pub settings_section: Option<screens::SettingsSection>,
     /// Library sort/filter.
     pub library_filter: screens::LibraryFilterKind,
     /// A console the user asked to wake and then connect to.
@@ -162,6 +164,7 @@ impl Dashboard {
             focus_memory: Default::default(),
             pending_focus: true,
             category: None,
+            settings_section: None,
             library_filter: screens::LibraryFilterKind::All,
             pending_connect: None,
             toast: None,
@@ -235,8 +238,15 @@ impl Dashboard {
                 self.search = Some(s);
             }
             DashNav::Back => {
-                if self.details.take().is_some() {
+                if self.details.take().is_some()
+                    || (self.tab == Tab::Settings && self.settings_section.take().is_some())
+                {
                     self.pending_focus = true;
+                    ctx.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
                 } else if self.tab != Tab::Home {
                     self.set_tab(ctx, Tab::Home);
                 }
@@ -244,6 +254,25 @@ impl Dashboard {
             DashNav::View => self.set_tab(ctx, Tab::MyXbox),
             DashNav::Context => {}
         }
+    }
+
+    pub fn open_settings_section(
+        &mut self,
+        ctx: &egui::Context,
+        section: screens::SettingsSection,
+    ) {
+        if self.tab != Tab::Settings {
+            self.set_tab(ctx, Tab::Settings);
+        } else if let Some(id) = ctx.memory(|m| m.focused()) {
+            self.focus_memory.insert(Tab::Settings, id);
+        }
+        self.settings_section = Some(section);
+        self.pending_focus = true;
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
     }
 
     pub fn open_details(&mut self, title_id: &str) {
@@ -270,6 +299,7 @@ impl Dashboard {
         );
         child.set_clip_rect(content);
 
+        let rendered_view = (self.tab, self.settings_section, self.details.clone());
         // The Wi-Fi overlay covers the screen; drawing the page under it would let the
         // D-pad move focus onto controls that can't be seen.
         if self.wifi.is_some() {
@@ -291,9 +321,24 @@ impl Dashboard {
             }
         }
 
+        // Clicks can switch views in the middle of layout. Restore focus on the
+        // next layout, when the new view's targets actually exist.
+        let changed_during_layout =
+            rendered_view != (self.tab, self.settings_section, self.details.clone());
+        if changed_during_layout {
+            self.pending_focus = true;
+            ui.ctx().memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            ui.ctx().request_repaint();
+        }
         // Restore or establish focus after a screen change.
-        if self.pending_focus && self.wifi.is_none() {
-            let remembered = if self.details.is_none() {
+        if self.pending_focus && self.wifi.is_none() && !changed_during_layout {
+            let remembered = if self.details.is_none()
+                && !(self.tab == Tab::Settings && self.settings_section.is_some())
+            {
                 self.focus_memory.get(&self.tab).copied()
             } else {
                 None

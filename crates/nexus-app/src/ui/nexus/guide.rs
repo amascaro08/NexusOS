@@ -33,6 +33,13 @@ pub fn in_nexus_session() -> bool {
     std::env::var_os("NEXUSOS_SESSION").is_some()
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum GuidePage {
+    #[default]
+    Game,
+    QuickSettings,
+}
+
 #[derive(Debug, Default)]
 pub struct Guide {
     opened_frame: Option<u64>,
@@ -40,11 +47,19 @@ pub struct Guide {
     brightness: Option<f32>,
     /// Open on the quick settings (Armoury Crate) instead of the first item.
     quick: bool,
+    page: GuidePage,
+    marker_notice: bool,
 }
 
 impl Guide {
     pub fn on_open(&mut self) {
         self.opened_frame = None;
+        self.page = if self.quick {
+            GuidePage::QuickSettings
+        } else {
+            GuidePage::Game
+        };
+        self.marker_notice = false;
         self.volume = None;
         self.brightness = None;
     }
@@ -96,14 +111,14 @@ impl Guide {
         if let Some(p) = platform {
             if let Some(b) = &p.battery {
                 status.push_str(&format!(
-                    "   ·   Battery {}%{}",
+                    " · {}%{}",
                     b.percent,
-                    if b.charging() { " (charging)" } else { "" }
+                    if b.charging() { " charging" } else { "" }
                 ));
             }
             if let Some(n) = &p.network {
                 status.push_str(&format!(
-                    "   ·   {}",
+                    " · {}",
                     if !n.connected {
                         "Offline".to_owned()
                     } else if let Some(s) = n.signal_percent {
@@ -118,7 +133,7 @@ impl Guide {
             pos2(panel.left() + 76.0, y + 30.0),
             Align2::LEFT_CENTER,
             status,
-            style::font(13.0),
+            style::font(12.0),
             TEXT_DIM,
         );
         y += 70.0;
@@ -138,14 +153,16 @@ impl Guide {
             ),
             None => "NexusOS guide".to_owned(),
         };
-        ui.painter().text(
-            pos2(panel.left() + 24.0, y),
-            Align2::LEFT_CENTER,
-            caption,
+        crate::ui::widgets::paint_wrapped(
+            ui,
+            pos2(panel.left() + 24.0, y - 8.0),
+            &caption,
             style::font(14.0),
             TEXT_DIM,
+            panel.width() - 48.0,
+            2,
         );
-        y += 22.0;
+        y += 38.0;
 
         let content = Rect::from_min_max(
             pos2(panel.left() + 24.0, y),
@@ -161,6 +178,19 @@ impl Guide {
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let w = content.width() - 8.0;
+                ui.horizontal(|ui| {
+                    for (page, label) in [(GuidePage::Game, "Game"), (GuidePage::QuickSettings, "Quick settings")] {
+                        let r = style::button(ui, label, None, self.page == page, 38.0);
+                        if r.clicked() && self.page != page {
+                            self.page = page;
+                            self.opened_frame = None;
+                            self.quick = page == GuidePage::QuickSettings;
+                        }
+                    }
+                });
+                if self.marker_notice {
+                    ui.label(egui::RichText::new("Stutter marked. Your report is ready after you end the stream.").color(style::GREEN_BRIGHT).size(14.0));
+                }
                 let mut first = None;
                 let mut row = |ui: &mut Ui,
                                icon: Icon,
@@ -201,6 +231,7 @@ impl Guide {
                     );
                     row(ui, Icon::Home, "Home", GuideAction::Home, &mut action);
                 }
+                if self.page == GuidePage::Game {
                 if streaming && settings.guide_button != "console" {
                     row(
                         ui,
@@ -232,16 +263,20 @@ impl Guide {
                         &mut action,
                     );
                 }
+                }
+                if self.page == GuidePage::QuickSettings {
                 let profile = crate::profiles::StreamProfile::from_id(&settings.stream_profile);
                 row(
                     ui,
                     Icon::Monitor,
-                    &format!("Stream quality: {} (applies next session)", profile.label()),
+                    &format!("Stream quality: {}", profile.label()),
                     GuideAction::CycleStreamProfile,
                     &mut action,
                 );
 
+                }
                 let mut quick_first = None;
+                if self.page == GuidePage::QuickSettings {
                 if let Some(p) = platform {
                     ui.add_space(6.0);
                     if let Some(v) = p.volume {
@@ -278,6 +313,9 @@ impl Guide {
                         }
                     }
                 }
+                if platform.is_none() { ui.label(egui::RichText::new("Volume, brightness and performance controls appear when available on your device.").color(TEXT_DIM)); }
+                }
+                if self.page == GuidePage::Game {
                 ui.add_space(6.0);
                 if let Some(stream) = stream {
                     let stats = &stream.stats;
@@ -337,6 +375,7 @@ impl Guide {
                     );
                 }
 
+                }
                 let frame = ui.ctx().cumulative_frame_nr();
                 if self.opened_frame.is_none() {
                     self.opened_frame = Some(frame);
@@ -357,6 +396,9 @@ impl Guide {
         );
         if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) && action.is_none() {
             action = Some(GuideAction::Resume);
+        }
+        if action == Some(GuideAction::MarkStutter) {
+            self.marker_notice = true;
         }
         action
     }
@@ -449,4 +491,69 @@ fn slider(ui: &mut Ui, width: f32, label: &str, value: &mut f32) -> (egui::Id, O
     );
     style::focus_outline(ui, &response, rect, style::RADIUS);
     (response.id, changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn guide_pages_keep_resume_and_mark_feedback_reachable() {
+        let mut guide = Guide::default();
+        guide.on_open();
+        let stream = StreamSnapshot {
+            active: true,
+            is_home: true,
+            title_name: "Living Room".into(),
+            ..Default::default()
+        };
+        let settings = AppSettings::default();
+        let mut actions = Vec::new();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(crate::theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                if let Some(action) =
+                    guide.show(ui, Some(&stream), None, &settings, "Player", "12:34")
+                {
+                    actions.push(action);
+                }
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(3);
+        h.get_by_label("Return to game");
+        h.get_by_label("Quick settings").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Mark a stutter").is_none());
+        h.get_by_label(&format!(
+            "Stream quality: {}",
+            crate::profiles::StreamProfile::from_id(&settings.stream_profile).label()
+        ));
+        h.get_by_label("Return to game");
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        if let Ok(dir) = std::env::var("NEXUSOS_SHOT_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            h.render()
+                .unwrap()
+                .save(std::path::Path::new(&dir).join("guide-quick.png"))
+                .unwrap();
+        }
+        h.get_by_label("Game").click();
+        h.run_steps(3);
+        h.get_by_label("Mark a stutter").click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Stutter marked. Your report is ready after you end the stream.");
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        drop(h);
+        assert!(actions.contains(&GuideAction::MarkStutter));
+        guide.focus_quick_settings();
+        guide.on_open();
+        assert_eq!(
+            guide.page,
+            GuidePage::QuickSettings,
+            "Armoury Crate opens quick controls directly"
+        );
+    }
 }

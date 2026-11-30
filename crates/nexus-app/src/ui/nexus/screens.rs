@@ -18,8 +18,10 @@ const BIG_TILE: f32 = 230.0;
 
 /// Common page scaffolding: left padding and a vertical scroll area.
 fn page(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    let height = (ui.available_height() - 48.0).max(100.0);
     egui::ScrollArea::vertical()
         .id_salt(style::id(id))
+        .max_height(height)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -161,6 +163,21 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
         } else {
             game_rail(ui, dash, cx, "home-jump", &recent, true, true, actions);
         }
+        if recent.is_empty() && !lib.is_loading {
+            ui.horizontal(|ui| {
+                if style::button(ui, "Browse cloud games", Some(Icon::Cloud), true, 44.0).clicked()
+                {
+                    dash.set_tab(ui.ctx(), Tab::Cloud);
+                }
+                if style::button(ui, "Play on my Xbox", Some(Icon::Gamepad), false, 44.0).clicked()
+                {
+                    dash.set_tab(ui.ctx(), Tab::MyXbox);
+                }
+            });
+            if !lib.last_error.is_empty() {
+                catalogue_recovery(ui, dash, cx, actions);
+            }
+        }
 
         ui.add_space(6.0);
         rail(ui, "home-shortcuts", 132.0, |ui| {
@@ -201,7 +218,7 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
                 (
                     Icon::Settings,
                     "Settings",
-                    "Streaming, controller, lights".to_owned(),
+                    "Streaming, controller and app".to_owned(),
                     Tab::Settings,
                 ),
             ];
@@ -292,6 +309,26 @@ fn hints(ui: &Ui, items: &[(&str, &str)]) {
 
 // ----------------------------------------------------------------------------- cloud
 
+fn catalogue_recovery(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    actions: &mut Vec<DashAction>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        if cx.library.authentication_required {
+            if style::button(ui, "Account settings", Some(Icon::Settings), true, 44.0).clicked() {
+                dash.open_settings_section(ui.ctx(), SettingsSection::Account);
+            }
+        } else if style::button(ui, "Try again", Some(Icon::Refresh), true, 44.0).clicked() {
+            actions.push(DashAction::RefreshLibrary);
+        }
+        if style::button(ui, "Network settings", Some(Icon::Globe), false, 44.0).clicked() {
+            dash.open_settings_section(ui.ctx(), SettingsSection::Network);
+        }
+    });
+}
+
 fn categories(all: &[LibraryCard]) -> Vec<(String, usize)> {
     let mut map: std::collections::BTreeMap<String, usize> = Default::default();
     for c in all {
@@ -329,6 +366,33 @@ pub fn cloud(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut 
             status_line(
                 ui,
                 "The cloud catalogue is unavailable right now.",
+                style::WARN,
+            );
+        }
+
+        if lib.all_items.is_empty() {
+            empty_card(
+                ui,
+                vec2(ui.available_width().min(640.0), 100.0),
+                if lib.is_loading {
+                    "Loading your cloud games. You can switch to My Xbox while this finishes."
+                } else if lib.authentication_required {
+                    "Your cloud sign-in needs attention. Open Account settings to sign out and sign in again."
+                } else if !lib.last_error.is_empty() {
+                    "Your games could not be loaded. Try again or check your network."
+                } else {
+                    "No cloud games are available for this account and region."
+                },
+            );
+            if !lib.is_loading {
+                catalogue_recovery(ui, dash, cx, actions);
+            }
+            return;
+        }
+        if !lib.last_error.is_empty() {
+            status_line(
+                ui,
+                "Showing saved games. The catalogue could not be refreshed.",
                 style::WARN,
             );
         }
@@ -427,7 +491,14 @@ pub fn cloud(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut 
                 grid.len()
             ),
         );
-        grid_of(ui, dash, cx, &grid, actions);
+        if grid.is_empty() && dash.category.is_some() {
+            info(ui, "No games match this category in the current catalogue.");
+            if style::button(ui, "Show all games", Some(Icon::Library), true, 44.0).clicked() {
+                dash.category = None;
+            }
+        } else {
+            grid_of(ui, dash, cx, &grid, actions);
+        }
     });
     hints(
         ui,
@@ -552,9 +623,27 @@ pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
                     }
                     LibraryFilterKind::Recent => "Nothing played yet on this device.",
                     LibraryFilterKind::All if lib.is_loading => "Loading the cloud catalogue…",
+                    LibraryFilterKind::All if lib.authentication_required => {
+                        "Your cloud sign-in needs attention."
+                    }
+                    LibraryFilterKind::All if !lib.last_error.is_empty() => {
+                        "Your games could not be loaded. Try again or check your network."
+                    }
                     LibraryFilterKind::All => "No games available for this account and region.",
                 },
             );
+            if dash.library_filter != LibraryFilterKind::All {
+                if style::button(ui, "Show full library", Some(Icon::Library), true, 44.0).clicked()
+                {
+                    dash.library_filter = LibraryFilterKind::All;
+                }
+                if style::button(ui, "Browse cloud games", Some(Icon::Cloud), false, 44.0).clicked()
+                {
+                    dash.set_tab(ui.ctx(), Tab::Cloud);
+                }
+            } else if !lib.is_loading {
+                catalogue_recovery(ui, dash, cx, actions);
+            }
         } else {
             grid_of(ui, dash, cx, &cards, actions);
         }
@@ -739,6 +828,22 @@ pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
         if !snap.error.is_empty() {
             status_line(ui, &snap.error, style::WARN);
         }
+        if !cx.stream.active && cx.stream.is_home && !cx.stream.error.is_empty() {
+            status_line(
+                ui,
+                "The last Remote Play attempt needs attention.",
+                style::WARN,
+            );
+            info(ui, &cx.stream.error);
+            ui.horizontal_wrapped(|ui| {
+                if style::button(ui, "Network settings", Some(Icon::Globe), false, 44.0).clicked() {
+                    dash.open_settings_section(ui.ctx(), SettingsSection::Network);
+                }
+                if style::button(ui, "Save diagnostics", Some(Icon::Gauge), false, 44.0).clicked() {
+                    actions.push(DashAction::ExportDiagnostics);
+                }
+            });
+        }
         if !snap.status.is_empty() {
             status_line(ui, &snap.status, TEXT_DIM);
         }
@@ -882,6 +987,66 @@ fn console_card(
 
 // ----------------------------------------------------------------------------- settings
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSection {
+    Network,
+    Streaming,
+    Controller,
+    System,
+    GamingMode,
+    Updates,
+    Account,
+    Diagnostics,
+}
+impl SettingsSection {
+    pub const ALL: [Self; 8] = [
+        Self::Network,
+        Self::Streaming,
+        Self::Controller,
+        Self::System,
+        Self::GamingMode,
+        Self::Updates,
+        Self::Account,
+        Self::Diagnostics,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Network => "Network",
+            Self::Streaming => "Streaming",
+            Self::Controller => "Controller",
+            Self::System => "Power & appearance",
+            Self::GamingMode => "Gaming Mode",
+            Self::Updates => "Updates",
+            Self::Account => "Account",
+            Self::Diagnostics => "About & diagnostics",
+        }
+    }
+    fn description(self) -> &'static str {
+        match self {
+            Self::Network => "Wi-Fi connections and saved networks",
+            Self::Streaming => "Picture quality, decoding and playback",
+            Self::Controller => "Buttons, paddles and guide shortcuts",
+            Self::System => "Streaming power limits, sounds and fullscreen",
+            Self::GamingMode => "Start NexusOS in Bazzite Gaming Mode",
+            Self::Updates => "Version, download progress and restart",
+            Self::Account => "Your Microsoft account and sign-out",
+            Self::Diagnostics => "Stutter reports, troubleshooting and app details",
+        }
+    }
+    fn icon(self) -> Icon {
+        match self {
+            Self::Network => Icon::Globe,
+            Self::Streaming => Icon::Monitor,
+            Self::Controller => Icon::Gamepad,
+            Self::System => Icon::Sparkle,
+            Self::GamingMode => Icon::Home,
+            Self::Updates => Icon::Refresh,
+            Self::Account => Icon::SignOut,
+            Self::Diagnostics => Icon::Gauge,
+        }
+    }
+}
+
 pub fn settings(
     ui: &mut Ui,
     dash: &mut Dashboard,
@@ -891,144 +1056,174 @@ pub fn settings(
     let mut s = cx.settings.clone();
     let mut changed = false;
     let mut open_wifi = false;
-    page(ui, "settings", |ui| {
-        ui.set_max_width(900.0);
-        ui.add_space(8.0);
-
-        section(ui, "Network");
-        let wifi_label = match cx.wifi.current() {
-            Some(n) => format!("Wi-Fi: {}", n.ssid),
-            None => match cx.platform.and_then(|p| p.network.as_ref()) {
-                Some(n) if n.connected && !n.wireless => {
-                    "Wi-Fi: not used (wired network)".to_owned()
-                }
-                _ => "Wi-Fi: not connected".to_owned(),
-            },
-        };
-        if row_button(ui, &wifi_label, Icon::Globe).clicked() {
-            open_wifi = true;
-        }
-        info(
-            ui,
-            "Choose a network, join a new one with the on-screen keyboard, or forget saved ones.",
-        );
-
-        section(ui, "Streaming");
-        info(
-            ui,
-            "Profiles request a quality from the Xbox service; the service decides what it actually sends.",
-        );
-        for p in StreamProfile::ALL {
-            let selected = StreamProfile::from_id(&s.stream_profile) == p;
-            if option_row(ui, p.label(), p.description(), selected).clicked() && !selected {
-                p.apply(&mut s);
-                changed = true;
+    let selected = dash.settings_section;
+    if selected.is_none() {
+        page(ui, "settings-categories", |ui| {
+            ui.set_max_width(900.0);
+            style::heading(ui, "Make NexusOS yours");
+            info(ui, "Choose a category. Changes save automatically.");
+            ui.add_space(10.0);
+            let columns = if ui.available_width() >= 700.0 { 2 } else { 1 };
+            let width =
+                (ui.available_width().min(860.0) - 12.0 * (columns - 1) as f32) / columns as f32;
+            for row in SettingsSection::ALL.chunks(columns) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for &section in row {
+                        ui.allocate_ui(vec2(width, 82.0), |ui| {
+                            let description = if section == SettingsSection::Updates {
+                                update_text(cx.update, cx.app_version)
+                            } else {
+                                section.description().to_owned()
+                            };
+                            if settings_card(ui, section.title(), &description, section.icon())
+                                .clicked()
+                            {
+                                dash.open_settings_section(ui.ctx(), section);
+                            }
+                        });
+                    }
+                });
             }
-        }
-        if row_button(
+        });
+        hints(
             ui,
-            &format!("Stutter trigger: {} ms", s.stutter_threshold_ms),
-            Icon::Gauge,
-        )
-        .clicked()
-        {
-            s.stutter_threshold_ms = match s.stutter_threshold_ms {
-                50 => 100,
-                100 => 250,
-                _ => 50,
+            &[("A", "Open category"), ("B", "Home"), ("LB/RB", "Tabs")],
+        );
+        return;
+    }
+    let selected = selected.unwrap();
+    ui.horizontal(|ui| {
+        ui.add_space(style::PAD);
+        if style::button(ui, "All settings", Some(Icon::Settings), false, 40.0).clicked() {
+            dash.on_nav(ui.ctx(), super::DashNav::Back);
+        }
+        ui.label(
+            egui::RichText::new(selected.title())
+                .size(23.0)
+                .color(TEXT)
+                .strong(),
+        );
+    });
+    page(ui, &format!("settings-{selected:?}"), |ui| {
+        ui.set_max_width(900.0);
+        info(ui, selected.description());
+        if selected == SettingsSection::Network {
+            let wifi_label = match cx.wifi.current() {
+                Some(n) => format!("Wi-Fi: {}", n.ssid),
+                None => match cx.platform.and_then(|p| p.network.as_ref()) {
+                    Some(n) if n.connected && !n.wireless => {
+                        "Wi-Fi: not used (wired network)".to_owned()
+                    }
+                    _ => "Wi-Fi: not connected".to_owned(),
+                },
             };
-            changed = true;
-        }
-        info(
-            ui,
-            "Record pipeline gaps at or above this limit, with a minimum of two requested frame intervals. Actual display timing is unavailable. Mark perceived stutters from the guide or a configured paddle.",
-        );
-        if toggle_row(ui, "Show streaming diagnostics", s.hud_enabled).clicked() {
-            s.hud_enabled = !s.hud_enabled;
-            changed = true;
-        }
-        if toggle_row(ui, "Hardware video decoding (VA-API)", s.hardware_decode).clicked() {
-            s.hardware_decode = !s.hardware_decode;
-            s.stream_profile = "custom".into();
-            changed = true;
-        }
-        if toggle_row(ui, "Zero-copy video (experimental)", s.zero_copy_video).clicked() {
-            s.zero_copy_video = !s.zero_copy_video;
-            changed = true;
-        }
-        info(
-            ui,
-            "Shows hardware-decoded frames without copying them through system memory: lower latency and battery use. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
-        );
-        if toggle_row(ui, "Remote Play at 1080p", s.remote_play_1080p).clicked() {
-            s.remote_play_1080p = !s.remote_play_1080p;
-            changed = true;
-        }
-        info(
-            ui,
-            "Streams from your Xbox at the screen's 1080p even with a higher profile: half the data of 1440p, so fewer stutters on Wi-Fi. Cloud Gaming keeps the profile's resolution.",
-        );
-        if toggle_row(ui, "Reconnect automatically", s.auto_reconnect).clicked() {
-            s.auto_reconnect = !s.auto_reconnect;
-            changed = true;
-        }
-        info(
-            ui,
-            "If the picture freezes, NexusOS first asks for a fresh picture; if it stays frozen for 10 seconds, or the connection drops, it reconnects on its own (up to 3 times in 5 minutes).",
-        );
-        if toggle_row(ui, "Smooth playback", s.smooth_playback).clicked() {
-            s.smooth_playback = !s.smooth_playback;
-            changed = true;
-        }
-        info(
-            ui,
-            "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.",
-        );
-        if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
-            s.wifi_tuning = !s.wifi_tuning;
-            changed = true;
-        }
-        info(
-            ui,
-            if !cfg!(target_os = "linux") || nexus_platform::wifi::helper_installed() {
-                "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Power saving makes the adapter doze between packets, which shows up as stutters."
-            } else {
-                "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Needs a one-time setup: run `nexusos --enable-wifi-tuning` in a terminal (asks for your password once)."
-            },
-        );
-        if toggle_row(
-            ui,
-            "End the stream on sleep, reconnect on wake",
-            s.sleep_reconnect,
-        )
-        .clicked()
-        {
-            s.sleep_reconnect = !s.sleep_reconnect;
-            changed = true;
-        }
-        if row_button(
-            ui,
-            "Advanced streaming & controller settings",
-            Icon::Settings,
-        )
-        .clicked()
-        {
-            actions.push(DashAction::OpenAdvancedSettings);
-        }
-
-        section(ui, "Controller");
-        if toggle_row(ui, "Swap A and B in games", s.swap_ab).clicked() {
-            s.swap_ab = !s.swap_ab;
-            changed = true;
-        }
-        if s.swap_ab {
+            if row_button(ui, &wifi_label, Icon::Globe).clicked() {
+                open_wifi = true;
+            }
             info(
                 ui,
-                "On: A acts as B and B as A inside games (the NexusOS menus are unchanged).",
+                "Choose a network, join a new one with the on-screen keyboard, or forget saved ones.",
             );
         }
-        let intercept = s.guide_button != "console";
-        if option_row(
+        if selected == SettingsSection::Streaming {
+            info(
+                ui,
+                "Profiles request a quality from the Xbox service; the service decides what it actually sends.",
+            );
+            for p in StreamProfile::ALL {
+                let selected = StreamProfile::from_id(&s.stream_profile) == p;
+                if option_row(ui, p.label(), p.description(), selected).clicked() && !selected {
+                    p.apply(&mut s);
+                    changed = true;
+                }
+            }
+            if toggle_row(ui, "Show streaming diagnostics", s.hud_enabled).clicked() {
+                s.hud_enabled = !s.hud_enabled;
+                changed = true;
+            }
+            if toggle_row(ui, "Hardware video decoding (VA-API)", s.hardware_decode).clicked() {
+                s.hardware_decode = !s.hardware_decode;
+                s.stream_profile = "custom".into();
+                changed = true;
+            }
+            if toggle_row(ui, "Zero-copy video (experimental)", s.zero_copy_video).clicked() {
+                s.zero_copy_video = !s.zero_copy_video;
+                changed = true;
+            }
+            info(
+                ui,
+                "Shows hardware-decoded frames without copying them through system memory: lower latency and battery use. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
+            );
+            if toggle_row(ui, "Remote Play at 1080p", s.remote_play_1080p).clicked() {
+                s.remote_play_1080p = !s.remote_play_1080p;
+                changed = true;
+            }
+            info(
+                ui,
+                "Streams from your Xbox at the screen's 1080p even with a higher profile: half the data of 1440p, so fewer stutters on Wi-Fi. Cloud Gaming keeps the profile's resolution.",
+            );
+            if toggle_row(ui, "Reconnect automatically", s.auto_reconnect).clicked() {
+                s.auto_reconnect = !s.auto_reconnect;
+                changed = true;
+            }
+            info(
+                ui,
+                "If the picture freezes, NexusOS first asks for a fresh picture; if it stays frozen for 10 seconds, or the connection drops, it reconnects on its own (up to 3 times in 5 minutes).",
+            );
+            if toggle_row(ui, "Smooth playback", s.smooth_playback).clicked() {
+                s.smooth_playback = !s.smooth_playback;
+                changed = true;
+            }
+            info(
+                ui,
+                "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.",
+            );
+            if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
+                s.wifi_tuning = !s.wifi_tuning;
+                changed = true;
+            }
+            info(
+                ui,
+                if !cfg!(target_os = "linux") || nexus_platform::wifi::helper_installed() {
+                    "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Power saving makes the adapter doze between packets, which shows up as stutters."
+                } else {
+                    "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Needs a one-time setup: run `nexusos --enable-wifi-tuning` in a terminal (asks for your password once)."
+                },
+            );
+            if toggle_row(
+                ui,
+                "End the stream on sleep, reconnect on wake",
+                s.sleep_reconnect,
+            )
+            .clicked()
+            {
+                s.sleep_reconnect = !s.sleep_reconnect;
+                changed = true;
+            }
+            if row_button(
+                ui,
+                "Advanced streaming & controller settings",
+                Icon::Settings,
+            )
+            .clicked()
+            {
+                actions.push(DashAction::OpenAdvancedSettings);
+            }
+        }
+        if selected == SettingsSection::Controller {
+            if toggle_row(ui, "Swap A and B in games", s.swap_ab).clicked() {
+                s.swap_ab = !s.swap_ab;
+                changed = true;
+            }
+            if s.swap_ab {
+                info(
+                    ui,
+                    "On: A acts as B and B as A inside games (the NexusOS menus are unchanged).",
+                );
+            }
+            let intercept = s.guide_button != "console";
+            if option_row(
             ui,
             "Guide button opens the NexusOS guide",
             "Command Center / Xbox button. Use \"Press Xbox button on console\" in the guide for the console's own guide.",
@@ -1039,281 +1234,332 @@ pub fn settings(
             s.guide_button = "guide".into();
             changed = true;
         }
-        if option_row(
-            ui,
-            "Guide button goes to the console",
-            "Open the NexusOS guide with View + Menu instead.",
-            !intercept,
-        )
-        .clicked()
-        {
-            s.guide_button = "console".into();
-            s.guide_chord = true;
-            changed = true;
-        }
-        if toggle_row(ui, "View + Menu opens the NexusOS guide", s.guide_chord).clicked() {
-            s.guide_chord = !s.guide_chord;
-            if !s.guide_chord && s.guide_button == "console" {
-                // Keep at least one way into the guide.
-                s.guide_button = "guide".into();
+            if option_row(
+                ui,
+                "Guide button goes to the console",
+                "Open the NexusOS guide with View + Menu instead.",
+                !intercept,
+            )
+            .clicked()
+            {
+                s.guide_button = "console".into();
+                s.guide_chord = true;
+                changed = true;
             }
-            changed = true;
+            if toggle_row(ui, "View + Menu opens the NexusOS guide", s.guide_chord).clicked() {
+                s.guide_chord = !s.guide_chord;
+                if !s.guide_chord && s.guide_button == "console" {
+                    // Keep at least one way into the guide.
+                    s.guide_button = "guide".into();
+                }
+                changed = true;
+            }
+            for (label, value) in [
+                ("M1 paddle (left, rear)", &mut s.paddle_left),
+                ("M2 paddle (right, rear)", &mut s.paddle_right),
+            ] {
+                let current = nexus_input::system_buttons::PaddleAction::label_for(value);
+                if cycle_row(ui, label, current).clicked() {
+                    let choices = &nexus_input::system_buttons::PADDLE_CHOICES;
+                    let i = choices
+                        .iter()
+                        .position(|(id, _)| *id == value.as_str())
+                        .unwrap_or(0);
+                    *value = choices[(i + 1) % choices.len()].0.to_owned();
+                    changed = true;
+                }
+            }
+            info(
+                ui,
+                "ROG Ally: Command Center opens the guide, Armoury Crate opens quick settings. Paddles need InputPlumber or Handheld Daemon in Xbox Elite mode.",
+            );
+            info(
+                ui,
+                "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
+            );
+            if toggle_row(ui, "Desktop Mode: open through Steam", s.desktop_via_steam).clicked() {
+                s.desktop_via_steam = !s.desktop_via_steam;
+                changed = true;
+            }
+            info(
+                ui,
+                "In Desktop Mode Steam applies its desktop controller layout to apps it didn't start, so buttons act wrongly. With this on, NexusOS asks Steam to start it (needs the NexusOS Steam shortcut).",
+            );
         }
-        for (label, value) in [
-            ("M1 paddle (left, rear)", &mut s.paddle_left),
-            ("M2 paddle (right, rear)", &mut s.paddle_right),
-        ] {
-            let current = nexus_input::system_buttons::PaddleAction::label_for(value);
-            if cycle_row(ui, label, current).clicked() {
-                let choices = &nexus_input::system_buttons::PADDLE_CHOICES;
-                let i = choices
-                    .iter()
-                    .position(|(id, _)| *id == value.as_str())
-                    .unwrap_or(0);
-                *value = choices[(i + 1) % choices.len()].0.to_owned();
+        if selected == SettingsSection::System {
+            if let Some(platform) = cx.platform {
+                if let Some(profiles) = &platform.profiles {
+                    info(
+                        ui,
+                        &format!(
+                            "Current power profile: {}",
+                            nexus_platform::perf::profile_label(&profiles.active)
+                        ),
+                    );
+                    let mut options =
+                        vec![(String::new(), "Don't change while streaming".to_owned())];
+                    options.extend(profiles.available.iter().map(|p| {
+                        (
+                            p.clone(),
+                            format!(
+                                "While streaming: {}",
+                                nexus_platform::perf::profile_label(p)
+                            ),
+                        )
+                    }));
+                    for (id, label) in options {
+                        if option_row(ui, &label, "", s.stream_power_profile == id).clicked() {
+                            s.stream_power_profile = id;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    info(
+                        ui,
+                        "Power profiles: not available (neither power-profiles-daemon nor steamos-manager found).",
+                    );
+                }
+                if let Some(tdp) = &platform.tdp {
+                    info(
+                        ui,
+                        &format!(
+                            "Power limit now: {} W{}",
+                            tdp.current,
+                            if tdp.max > tdp.min {
+                                format!(" (this device: {}–{} W)", tdp.min, tdp.max)
+                            } else {
+                                String::new()
+                            }
+                        ),
+                    );
+                    let choices = tdp_choices(tdp);
+                    let label = if s.stream_tdp_watts == 0 {
+                        "Don't change".to_owned()
+                    } else {
+                        format!("{} W", s.stream_tdp_watts)
+                    };
+                    if cycle_row(ui, "Power limit while streaming", &label).clicked() {
+                        let i = choices
+                            .iter()
+                            .position(|w| *w == s.stream_tdp_watts)
+                            .unwrap_or(0);
+                        s.stream_tdp_watts = choices[(i + 1) % choices.len()];
+                        changed = true;
+                    }
+                    info(
+                        ui,
+                        "This sets the APU power limit, not total battery draw. It is restored when the stream ends. Choose a limit that keeps playback smooth.",
+                    );
+                } else if s.stream_tdp_watts > 0 {
+                    info(
+                        ui,
+                        "Power limit: not available on this system (steamos-manager not found).",
+                    );
+                }
+                if let Some(b) = &platform.backlight {
+                    info(
+                        ui,
+                        &format!(
+                            "Brightness {:.0}% — adjust in the guide during play.",
+                            b.fraction() * 100.0
+                        ),
+                    );
+                }
+            }
+            if toggle_row(ui, "Navigation sounds", s.ui_sounds).clicked() {
+                s.ui_sounds = !s.ui_sounds;
+                changed = true;
+            }
+            if toggle_row(ui, "Start in fullscreen", s.fullscreen).clicked() {
+                s.fullscreen = !s.fullscreen;
                 changed = true;
             }
         }
-        info(
-            ui,
-            "ROG Ally: Command Center opens the guide, Armoury Crate opens quick settings. Paddles need InputPlumber or Handheld Daemon in Xbox Elite mode.",
-        );
-        info(
-            ui,
-            "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
-        );
-        if toggle_row(ui, "Desktop Mode: open through Steam", s.desktop_via_steam).clicked() {
-            s.desktop_via_steam = !s.desktop_via_steam;
-            changed = true;
-        }
-        info(
-            ui,
-            "In Desktop Mode Steam applies its desktop controller layout to apps it didn't start, so buttons act wrongly. With this on, NexusOS asks Steam to start it (needs the NexusOS Steam shortcut).",
-        );
-
-        section(ui, "System");
-        if let Some(platform) = cx.platform {
-            if let Some(profiles) = &platform.profiles {
+        if selected == SettingsSection::GamingMode {
+            let boot = cx.boot_session;
+            if !boot.available {
                 info(
                     ui,
-                    &format!(
-                        "Current power profile: {}",
-                        nexus_platform::perf::profile_label(&profiles.active)
-                    ),
+                    "Starting NexusOS instead of Steam needs Bazzite's Gaming Mode (gamescope-session-plus); not found on this system.",
                 );
-                let mut options = vec![(String::new(), "Don't change while streaming".to_owned())];
-                options.extend(profiles.available.iter().map(|p| {
-                    (
-                        p.clone(),
-                        format!(
-                            "While streaming: {}",
-                            nexus_platform::perf::profile_label(p)
-                        ),
-                    )
-                }));
-                for (id, label) in options {
-                    if option_row(ui, &label, "", s.stream_power_profile == id).clicked() {
-                        s.stream_power_profile = id;
-                        changed = true;
+            } else if !boot.installed && !boot.enabled {
+                info(
+                    ui,
+                    "Install NexusOS first (in Desktop Mode: run the AppImage with --install), then this option appears.",
+                );
+            } else {
+                let label = if cx.boot_session_busy {
+                    "Start NexusOS instead of Steam (working…)"
+                } else {
+                    "Start NexusOS instead of Steam in Gaming Mode"
+                };
+                if toggle_row(ui, label, boot.enabled).clicked() && !cx.boot_session_busy {
+                    actions.push(DashAction::SetBootSession(!boot.enabled));
+                }
+                info(
+                    ui,
+                    "Takes effect the next time Gaming Mode starts. Steam is always one step away: guide › Switch to Steam, and NexusOS falls back to Steam automatically if it fails to start three times.",
+                );
+                if boot.enabled && boot.safe_mode {
+                    info(
+                        ui,
+                        "Safe mode: NexusOS failed to start repeatedly, so Gaming Mode is using Steam. Turn this off and on again to retry.",
+                    );
+                }
+            }
+        }
+        if selected == SettingsSection::Updates {
+            info(ui, &update_text(cx.update, cx.app_version));
+            if let crate::updater::UpdateStatus::Downloading { done, total, .. } = cx.update
+                && *total > 0
+            {
+                ui.add(
+                    egui::ProgressBar::new((*done as f64 / *total as f64).clamp(0.0, 1.0) as f32)
+                        .show_percentage()
+                        .desired_width(ui.available_width().min(860.0)),
+                );
+            }
+            if cx.stream.active {
+                info(
+                    ui,
+                    "Finish your game before installing or restarting. You can keep browsing these settings.",
+                );
+            }
+            match cx.update {
+                crate::updater::UpdateStatus::Available { notes, .. } => {
+                    if !notes.trim().is_empty() {
+                        info(ui, notes.trim());
+                    }
+                    if ui
+                        .add_enabled_ui(!cx.stream.active, |ui| {
+                            row_button(ui, "Download and install", Icon::External)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        actions.push(DashAction::InstallUpdate);
                     }
                 }
-            } else {
-                info(
-                    ui,
-                    "Power profiles: not available (neither power-profiles-daemon nor steamos-manager found).",
-                );
+                crate::updater::UpdateStatus::Ready { .. } => {
+                    if ui
+                        .add_enabled_ui(!cx.stream.active, |ui| {
+                            row_button(ui, "Restart NexusOS now", Icon::Play)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        actions.push(DashAction::RestartForUpdate);
+                    }
+                }
+                crate::updater::UpdateStatus::Checking
+                | crate::updater::UpdateStatus::Downloading { .. }
+                | crate::updater::UpdateStatus::Verifying { .. }
+                | crate::updater::UpdateStatus::Installing { .. }
+                | crate::updater::UpdateStatus::Unsupported(_) => {}
+                _ => {
+                    if row_button(ui, "Check for updates", Icon::Refresh).clicked() {
+                        actions.push(DashAction::CheckForUpdate);
+                    }
+                }
             }
-            if let Some(tdp) = &platform.tdp {
-                info(
-                    ui,
-                    &format!(
-                        "Power limit now: {} W{}",
-                        tdp.current,
-                        if tdp.max > tdp.min {
-                            format!(" (this device: {}–{} W)", tdp.min, tdp.max)
-                        } else {
-                            String::new()
-                        }
-                    ),
-                );
-                let choices = tdp_choices(tdp);
-                let label = if s.stream_tdp_watts == 0 {
-                    "Don't change".to_owned()
-                } else {
-                    format!("{} W", s.stream_tdp_watts)
+            if toggle_row(ui, "Check for updates at start-up", s.update_check).clicked() {
+                s.update_check = !s.update_check;
+                changed = true;
+            }
+            info(
+                ui,
+                "Updates come from the project's GitHub releases and are only installed when you choose; each download is checked against the release's SHA-256 checksum.",
+            );
+        }
+        if selected == SettingsSection::Account {
+            let who = cx
+                .consoles
+                .profile
+                .as_ref()
+                .map(|p| format!("Signed in as {}", p.gamertag))
+                .unwrap_or_else(|| "Signed in with your Microsoft account".into());
+            info(ui, &who);
+            if row_button(ui, "Sign out", Icon::SignOut).clicked() {
+                actions.push(DashAction::SignOut);
+            }
+        }
+        if selected == SettingsSection::Diagnostics {
+            info(ui, &format!("NexusOS {}", cx.app_version));
+            info(ui, cx.reporting_status);
+            if row_button(
+                ui,
+                &format!("Stutter trigger: {} ms", s.stutter_threshold_ms),
+                Icon::Gauge,
+            )
+            .clicked()
+            {
+                s.stutter_threshold_ms = match s.stutter_threshold_ms {
+                    50 => 100,
+                    100 => 250,
+                    _ => 50,
                 };
-                if cycle_row(ui, "Power limit while streaming", &label).clicked() {
-                    let i = choices
-                        .iter()
-                        .position(|w| *w == s.stream_tdp_watts)
-                        .unwrap_or(0);
-                    s.stream_tdp_watts = choices[(i + 1) % choices.len()];
-                    changed = true;
-                }
-                info(
-                    ui,
-                    "Set by steamos-manager, the service Steam's Quick Access menu uses; restored when the stream ends. Streaming needs little power: 8–12 W saves battery.",
-                );
-            } else if s.stream_tdp_watts > 0 {
-                info(
-                    ui,
-                    "Power limit: not available on this system (steamos-manager not found).",
-                );
+                changed = true;
             }
-            if let Some(b) = &platform.backlight {
+            info(
+                ui,
+                "Record pipeline gaps at or above this limit, with a minimum of two requested frame intervals. Actual display timing is unavailable. Mark perceived stutters from the guide or a configured paddle.",
+            );
+
+            if let Some(p) = cx.platform {
+                let sys = &p.system;
                 info(
                     ui,
                     &format!(
-                        "Brightness {:.0}% — adjust in the guide during play.",
-                        b.fraction() * 100.0
+                        "{} · {} {} · session: {:?} · input: {:?}",
+                        sys.device.label(),
+                        sys.os_name,
+                        sys.os_version,
+                        sys.session,
+                        sys.input_manager
                     ),
                 );
             }
-        }
-        if toggle_row(ui, "Navigation sounds", s.ui_sounds).clicked() {
-            s.ui_sounds = !s.ui_sounds;
-            changed = true;
-        }
-        if toggle_row(ui, "Start in fullscreen", s.fullscreen).clicked() {
-            s.fullscreen = !s.fullscreen;
-            changed = true;
-        }
-
-        section(ui, "Gaming Mode");
-        let boot = cx.boot_session;
-        if !boot.available {
-            info(
+            if let Some(path) = cx.log_path {
+                info(ui, &format!("Log: {}", path.display()));
+            }
+            if toggle_row(
                 ui,
-                "Starting NexusOS instead of Steam needs Bazzite's Gaming Mode (gamescope-session-plus); not found on this system.",
-            );
-        } else if !boot.installed && !boot.enabled {
-            info(
-                ui,
-                "Install NexusOS first (in Desktop Mode: run the AppImage with --install), then this option appears.",
-            );
-        } else {
-            let label = if cx.boot_session_busy {
-                "Start NexusOS instead of Steam (working…)"
-            } else {
-                "Start NexusOS instead of Steam in Gaming Mode"
-            };
-            if toggle_row(ui, label, boot.enabled).clicked() && !cx.boot_session_busy {
-                actions.push(DashAction::SetBootSession(!boot.enabled));
+                "Automatically submit stutter reports",
+                s.auto_submit_stutters,
+            )
+            .clicked()
+            {
+                s.auto_submit_stutters = !s.auto_submit_stutters;
+                changed = true;
             }
             info(
                 ui,
-                "Takes effect the next time Gaming Mode starts. Steam is always one step away: guide › Switch to Steam, and NexusOS falls back to Steam automatically if it fails to start three times.",
+                "Opt-in public GitHub issues with structured timing/counter and battery/network-quality measurements, version and OS. No account/network identifiers or gameplay media. Uploads wait until gameplay ends; limited to one per hour and three per day. GitHub setup is required.",
             );
-            if boot.enabled && boot.safe_mode {
-                info(
-                    ui,
-                    "Safe mode: NexusOS failed to start repeatedly, so Gaming Mode is using Steam. Turn this off and on again to retry.",
-                );
+            if row_button(ui, "Set up GitHub reporting", Icon::External).clicked() {
+                actions.push(DashAction::ConfigureReporting);
             }
-        }
-
-        section(ui, "Updates");
-        info(ui, &update_text(cx.update, cx.app_version));
-        match cx.update {
-            crate::updater::UpdateStatus::Available { notes, .. } => {
-                if !notes.trim().is_empty() {
-                    info(ui, notes.trim());
-                }
-                if row_button(ui, "Download and install", Icon::External).clicked() {
-                    actions.push(DashAction::InstallUpdate);
-                }
+            if row_button(ui, "Preview stutter report", Icon::Gauge).clicked() {
+                actions.push(DashAction::PreviewStutterReport);
             }
-            crate::updater::UpdateStatus::Ready { .. } => {
-                if row_button(ui, "Restart NexusOS now", Icon::Play).clicked() {
-                    actions.push(DashAction::RestartForUpdate);
-                }
+            if row_button(ui, "Submit saved stutter report", Icon::External).clicked() {
+                actions.push(DashAction::SubmitStutterReport);
             }
-            crate::updater::UpdateStatus::Checking
-            | crate::updater::UpdateStatus::Downloading { .. }
-            | crate::updater::UpdateStatus::Unsupported(_) => {}
-            _ => {
-                if row_button(ui, "Check for updates", Icon::Refresh).clicked() {
-                    actions.push(DashAction::CheckForUpdate);
-                }
+            if row_button(ui, "Save logs", Icon::External).clicked() {
+                actions.push(DashAction::ExportDiagnostics);
             }
-        }
-        if toggle_row(ui, "Check for updates at start-up", s.update_check).clicked() {
-            s.update_check = !s.update_check;
-            changed = true;
-        }
-        info(
-            ui,
-            "Updates come from the project's GitHub releases and are only installed when you choose; each download is checked against the release's SHA-256 checksum.",
-        );
-
-        section(ui, "Account");
-        let who = cx
-            .consoles
-            .profile
-            .as_ref()
-            .map(|p| format!("Signed in as {}", p.gamertag))
-            .unwrap_or_else(|| "Signed in with your Microsoft account".into());
-        info(ui, &who);
-        if row_button(ui, "Sign out", Icon::SignOut).clicked() {
-            actions.push(DashAction::SignOut);
-        }
-
-        section(ui, "About & diagnostics");
-        info(ui, &format!("NexusOS {}", cx.app_version));
-        if let Some(p) = cx.platform {
-            let sys = &p.system;
             info(
                 ui,
-                &format!(
-                    "{} · {} {} · session: {:?} · input: {:?}",
-                    sys.device.label(),
-                    sys.os_name,
-                    sys.os_version,
-                    sys.session,
-                    sys.input_manager
-                ),
+                "Saves a system check and the recent logs into one file in your Downloads folder, to send when something goes wrong. Never includes tokens, account identifiers or console IDs.",
+            );
+            if row_button(ui, "Exit NexusOS", Icon::Close).clicked() {
+                actions.push(DashAction::Exit);
+            }
+            info(
+                ui,
+                "NexusOS is an independent project. It is not affiliated with or endorsed by Microsoft, Xbox, ASUS or Bazzite.",
             );
         }
-        if let Some(path) = cx.log_path {
-            info(ui, &format!("Log: {}", path.display()));
-        }
-        if toggle_row(
-            ui,
-            "Automatically submit stutter reports",
-            s.auto_submit_stutters,
-        )
-        .clicked()
-        {
-            s.auto_submit_stutters = !s.auto_submit_stutters;
-            changed = true;
-        }
-        info(
-            ui,
-            "Opt-in public GitHub issues with structured timing/counter and battery/network-quality measurements, version and OS. No account/network identifiers or gameplay media. Uploads wait until gameplay ends; limited to one per hour and three per day. GitHub setup is required.",
-        );
-        if row_button(ui, "Set up GitHub reporting", Icon::External).clicked() {
-            actions.push(DashAction::ConfigureReporting);
-        }
-        if row_button(ui, "Preview stutter report", Icon::Gauge).clicked() {
-            actions.push(DashAction::PreviewStutterReport);
-        }
-        if row_button(ui, "Submit saved stutter report", Icon::External).clicked() {
-            actions.push(DashAction::SubmitStutterReport);
-        }
-        if row_button(ui, "Save logs", Icon::External).clicked() {
-            actions.push(DashAction::ExportDiagnostics);
-        }
-        info(
-            ui,
-            "Saves a system check and the recent logs into one file in your Downloads folder, to send when something goes wrong. Never includes tokens, account identifiers or console IDs.",
-        );
-        if row_button(ui, "Exit NexusOS", Icon::Close).clicked() {
-            actions.push(DashAction::Exit);
-        }
-        info(
-            ui,
-            "NexusOS is an independent project. It is not affiliated with or endorsed by Microsoft, Xbox, ASUS or Bazzite.",
-        );
     });
     if changed {
         actions.push(DashAction::ApplySettings(s));
@@ -1361,15 +1607,14 @@ fn update_text(status: &crate::updater::UpdateStatus, current: &str) -> String {
                 "Downloading…".into()
             }
         }
+        U::Verifying { version } => format!("Download complete. Checking NexusOS {version}…"),
+        U::Installing { version } => {
+            format!("Installing NexusOS {version}… Keep NexusOS open until this finishes.")
+        }
         U::Ready { version } => format!("NexusOS {version} is installed. Restart to use it."),
         U::Unsupported(reason) => reason.clone(),
         U::Failed(e) => format!("Update failed: {e}"),
     }
-}
-
-fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(14.0);
-    ui.label(egui::RichText::new(title).color(TEXT).size(21.0).strong());
 }
 
 fn info(ui: &mut Ui, text: &str) {
@@ -1378,6 +1623,33 @@ fn info(ui: &mut Ui, text: &str) {
         ui.set_max_width(width);
         ui.add(egui::Label::new(egui::RichText::new(text).color(TEXT_DIM).size(14.0)).wrap());
     });
+}
+
+fn settings_card(ui: &mut Ui, title: &str, description: &str, icon: Icon) -> egui::Response {
+    let (rect, response, _) = row_frame(ui, title, 82.0);
+    crate::ui::icons::paint(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), Vec2::splat(24.0)),
+        icon,
+        style::GREEN_BRIGHT,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 56.0, rect.top() + 20.0),
+        Align2::LEFT_CENTER,
+        title,
+        style::semibold(18.0),
+        TEXT,
+    );
+    crate::ui::widgets::paint_wrapped(
+        ui,
+        pos2(rect.left() + 56.0, rect.top() + 37.0),
+        description,
+        style::font(14.0),
+        TEXT_DIM,
+        rect.width() - 78.0,
+        2,
+    );
+    response
 }
 
 fn row_frame(ui: &mut Ui, label: &str, height: f32) -> (Rect, egui::Response, bool) {

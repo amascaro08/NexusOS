@@ -2,6 +2,24 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.29] - 2026-11-30
+
+### Improved
+- Controller-friendly Settings hub with eight categories, independent scroll positions
+  and Back to the hub. A two-column layout keeps categories visible at handheld sizes.
+- Guide Game and Quick Settings views separate session actions from volume, brightness,
+  performance and quality. Return to game remains available in both; Armoury Crate
+  opens quick controls directly. Long titles wrap and stutter markers give feedback.
+- Updates show download progress, checksum checking and installation stages. Installing
+  and restarting wait until gameplay ends, including a guard on the restart action.
+- Home, Cloud Gaming and Library empty states offer browsing, retry, network or account
+  actions. Empty category/favourite filters have a clear way back to all games.
+- Failed Remote Play attempts offer Network Settings and Save Diagnostics. Reporting
+  status is visible in Diagnostics, with stutter thresholds beside reporting controls.
+
+No quality presets, input cadence or connection defaults changed. Handheld acceptance
+and measured battery impact remain device checks.
+
 ## [0.1.28] - 2026-11-30
 
 ### Improved
