@@ -1620,6 +1620,15 @@ mod tests {
             .click_accesskit();
         h.run_steps(3);
         h.get_by_label("Play with Cloud Gaming");
+        // A catalogue refresh may reorder games while details is open. Back must
+        // return to the same title rather than the old position's replacement.
+        {
+            let mut library = fixture.library.write();
+            library.all_items.reverse();
+            for cards in library.shelf_items.values_mut() {
+                cards.reverse();
+            }
+        }
         back(&mut h);
         assert_eq!(h.state().nexus.dashboard.tab(), Tab::Cloud);
         assert!(h.query_by_label("Play with Cloud Gaming").is_none());

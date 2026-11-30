@@ -12,8 +12,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   details restores the selected game; Search retains its query and selected result.
 - Guide input stays in the guide, and Back closes only the top overlay. Hidden Search,
   Wi-Fi and dashboard controls no longer handle that input behind it. Game tile IDs
-  stay tied to the title rather than its position, and disabled controls report their
-  accessibility state accurately.
+  stay tied to the title rather than its position in the catalogue.
 - Wake-and-connect stops waiting after 45 seconds even while the wake worker remains
   busy. Choosing a cloud game, another console, signing out or starting another stream
   prevents an older pending wake from launching Remote Play unexpectedly.
