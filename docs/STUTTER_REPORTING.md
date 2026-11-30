@@ -106,8 +106,10 @@ GitHub. Local capture remains bounded and available for manual export.
 ## Input timing additions in v0.1.31
 
 Detailed stats and samples separate **packet assembly** (first observed RTP packet
-to an internally assemblable packet set) from **ordered wait** (observed completion
+to the currently received packet set becoming internally assemblable) from **ordered wait** (observed completion
 to release behind earlier incomplete frames). Total jitter wait remains their sum.
+A late prefix updates completion for the AU actually emitted; duplicates do not.
+An internally complete received set does not prove that every sender packet arrived.
 These are application/transport observations, not sender or NIC timestamps. The legacy
 `assembly_gap_ms` sample key measures intervals between ordered AU releases; it is
 not the new packet-assembly duration.

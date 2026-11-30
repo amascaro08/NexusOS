@@ -241,8 +241,9 @@ future investigation reproducible without claiming a stutter root-cause fix.
 
 ## v0.1.31 input-timing increment
 
-The jitter buffer now records when a queued packet set was first observed internally
-assemblable, separately from its later ordered release. Only the frame changed by a
+The jitter buffer now records when its current received packet set became internally
+assemblable, separately from later ordered release. New data such as a late prefix
+updates completion; duplicate packets do not. This does not prove every sender packet arrived. Only the frame changed by a
 packet is checked; ordering scratch is reused and payloads are not copied for this
 observation. Existing emission, 200 ms recovery hold, NACK and IDR behaviour remain.
 RTP/transport-clock metadata then stays paired with input queue/call timing through

@@ -102,7 +102,8 @@ struct Missing {
 }
 
 /// Transport-clock observations for one emitted access unit. Completion means the
-/// packet set was first observed internally assemblable; it is not sender/display time.
+/// current received packet set became internally assemblable; it does not prove that
+/// every sender packet arrived and is not sender/display time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AccessUnitTiming {
     pub rtp_timestamp: u32,
@@ -471,7 +472,9 @@ impl VideoJitterBuffer {
         if index > 0 {
             let frame = &mut self.frames[index];
             if ordered_complete(frame, &mut self.ordered).is_some() {
-                frame.complete_ms.get_or_insert(now_ms);
+                // New (non-duplicate) data changes the AU that will be emitted.
+                // A late prefix can extend an already assemblable packet set.
+                frame.complete_ms = Some(now_ms);
             } else {
                 frame.complete_ms = None;
             }
@@ -1087,6 +1090,44 @@ mod tests {
             (0, 30)
         );
         assert_eq!(timings[2].complete_ms, 20);
+    }
+
+    #[test]
+    fn a_late_prefix_updates_completion_for_the_packet_set_actually_emitted() {
+        let mut buffer = VideoJitterBuffer::new();
+        let mut timings = Vec::new();
+        let mut aus = Vec::new();
+        for (packet, time) in [
+            (rtp_packet(1, 1000, true, &[0x65, 1]), 0),
+            (rtp_packet(2, 2000, false, &[0x5c, 0x81, 2]), 10),
+            (rtp_packet(5, 3000, true, &[0x41, 5]), 20),
+            (rtp_packet(4, 3000, false, &[0x41, 4]), 30),
+            (rtp_packet(3, 2000, true, &[0x5c, 0x41, 3]), 50),
+        ] {
+            buffer.receive_observed(
+                &packet,
+                time,
+                |au, timing| {
+                    aus.push(au.to_vec());
+                    timings.push(timing);
+                },
+                no_nack,
+            );
+        }
+        assert_eq!(timings[2].rtp_timestamp, 3000);
+        assert_eq!(
+            (
+                timings[2].first_packet_ms,
+                timings[2].complete_ms,
+                timings[2].emitted_ms
+            ),
+            (20, 30, 50)
+        );
+        assert_eq!(
+            (timings[2].assembly_ms(), timings[2].ordered_wait_ms()),
+            (10, 20)
+        );
+        assert_eq!(aus[2], [0, 0, 0, 1, 0x41, 4, 0, 0, 0, 1, 0x41, 5]);
     }
 
     #[test]
