@@ -76,9 +76,10 @@ DELETE /v5/sessions/{kind}/{id}            on disconnect; stale sessions are cle
   `input` (gamepad frames, 125 Hz, vibration reports back), `control` (keyframe requests,
   resolution change), `message` (handshake, client capabilities, title events), `chat`.
 * ICE: host and server-reflexive candidates (public STUN `stun.l.google.com:19302`, the
-  same as the web client), exchanged through the `/ice` endpoints above. No TURN relay is
-  used, matching the reference clients; strict symmetric NATs on both ends can therefore
-  fail for out-of-home Remote Play.
+  a historical reference-client default), exchanged through the `/ice` endpoints above.
+  NexusOS currently does not use TURN or session-provided traversal configuration.
+  This is an implementation limitation, not proof of the current official client's
+  behavior or the cause of a specific WAN failure. See the [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md).
 * Adaptive bitrate is decided by the server; NexusOS reports network feedback (RTCP) and
   requests keyframes on loss. The diagnostics overlay shows negotiated resolution, bitrate,
   RTT, jitter, packet loss, decode/render timings and drops.

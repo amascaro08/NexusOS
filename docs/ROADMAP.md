@@ -11,6 +11,12 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
+## Remote Play outside the home
+
+The [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md) records the phone/browser comparison,
+verified traversal configuration gaps and the next native implementation/acceptance
+steps. Remote Play remains inside NexusOS; the website is a diagnostic reference.
+
 ## Maintenance
 
 * Replace `chrono` (unmaintained, RUSTSEC-2026-0543) with `jiff`.
