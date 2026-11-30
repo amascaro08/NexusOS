@@ -45,6 +45,7 @@ fn rules() -> &'static [(Regex, &'static str)] {
         [
             (r"(?i)(authorization\s*[:=]\s*)[^\r\n]+", "${1}[REDACTED]"),
             (r"(?i)bearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]"),
+            (r"\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+", "[GITHUB_TOKEN]"),
             (r"(?i)XBL3\.0\s+x=[^\s;]*;[A-Za-z0-9._~+/=-]+", "XBL3.0 x=[REDACTED]"),
             (
                 r#"(?i)("?(?:access_?token|refresh_?token|gsToken|token|userToken|device_?code|code|uhs|xuid|serverId|server_id|linkedXboxId)"?\s*[:=]\s*"?)[^"\s,}&]+"#,
@@ -59,6 +60,8 @@ fn rules() -> &'static [(Regex, &'static str)] {
             (r"(?i)\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b", "[IPv6]"),
             (r"/home/[^/\s]+", "/home/[USER]"),
             (r"/var/home/[^/\s]+", "/var/home/[USER]"),
+            (r"/Users/[^/\s]+", "/Users/[USER]"),
+            (r"(?i)\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b", "[MAC]"),
         ]
         .into_iter()
         .map(|(re, rep)| (Regex::new(re).expect("valid redaction regex"), rep))
@@ -155,6 +158,15 @@ mod tests {
     fn leaves_ordinary_text() {
         let raw = "Stream connected 1920x1080 at 60 fps, decoder vaapi";
         assert_eq!(sanitize(raw), raw);
+    }
+
+    #[test]
+    fn redacts_github_credentials_mac_addresses_and_macos_home() {
+        let text = sanitize(
+            "github_pat_exampleSecret ghp_oldSecret aa:bb:cc:dd:ee:ff /Users/alice/report",
+        );
+        assert!(!text.contains("exampleSecret") && !text.contains("oldSecret"));
+        assert!(!text.contains("aa:bb") && !text.contains("alice"));
     }
 
     #[test]

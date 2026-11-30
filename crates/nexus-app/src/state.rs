@@ -228,6 +228,8 @@ pub struct StreamSnapshot {
     pub gpu_video: bool,
     /// `videoFrameSerial`: increments per decoded frame; 0 until the first frame.
     pub video_frame_serial: u64,
+    /// Decoder callback outputs before the optional frame pacer.
+    pub decoded_available_serial: u64,
     /// Cumulative bounded-pacer input drops since application start, not frame loss.
     pub pacer_input_drops: u64,
     /// `outputHeight` / `upscaled` as reported by the renderer.
@@ -262,6 +264,7 @@ pub struct StreamSnapshot {
     pub quick_requests: u64,
     /// NexusOS: incremented when a paddle asked to toggle the diagnostics overlay.
     pub diagnostics_requests: u64,
+    pub stutter_mark_requests: u64,
     /// NexusOS: the active stream is Remote Play to a console (not Cloud Gaming).
     pub is_home: bool,
     /// NexusOS: the command that started the current stream (to reconnect after sleep).
@@ -427,6 +430,9 @@ pub struct AppSettings {
     pub smooth_playback: bool,
     /// Turn Wi-Fi power saving off while streaming (needs `nexusos --enable-wifi-tuning`).
     pub wifi_tuning: bool,
+    /// Explicit opt-in to public, structured GitHub diagnostics after a stream ends.
+    pub auto_submit_stutters: bool,
+    pub stutter_threshold_ms: u32,
 }
 
 impl Default for AppSettings {
@@ -471,6 +477,8 @@ impl Default for AppSettings {
             desktop_via_steam: true,
             remote_play_1080p: true,
             wifi_tuning: true,
+            auto_submit_stutters: false,
+            stutter_threshold_ms: 50,
             auto_reconnect: true,
             smooth_playback: false,
         }

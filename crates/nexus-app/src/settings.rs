@@ -184,6 +184,8 @@ struct NexusGroup {
     wifi_tuning: Option<bool>,
     auto_reconnect: Option<bool>,
     smooth_playback: Option<bool>,
+    auto_submit_stutters: Option<bool>,
+    stutter_threshold_ms: Option<u32>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -244,6 +246,8 @@ impl SettingsFile {
                 wifi_tuning: Some(s.wifi_tuning),
                 auto_reconnect: Some(s.auto_reconnect),
                 smooth_playback: Some(s.smooth_playback),
+                auto_submit_stutters: Some(s.auto_submit_stutters),
+                stutter_threshold_ms: Some(s.stutter_threshold_ms),
             },
         }
     }
@@ -321,6 +325,12 @@ impl SettingsFile {
             wifi_tuning: self.nexus.wifi_tuning.unwrap_or(d.wifi_tuning),
             auto_reconnect: self.nexus.auto_reconnect.unwrap_or(d.auto_reconnect),
             smooth_playback: self.nexus.smooth_playback.unwrap_or(d.smooth_playback),
+            auto_submit_stutters: self.nexus.auto_submit_stutters.unwrap_or(false),
+            stutter_threshold_ms: self
+                .nexus
+                .stutter_threshold_ms
+                .unwrap_or(50)
+                .clamp(25, 1000),
         }
     }
 }
@@ -628,6 +638,8 @@ mod tests {
             wifi_tuning: false,
             auto_reconnect: false,
             smooth_playback: true,
+            auto_submit_stutters: true,
+            stutter_threshold_ms: 100,
         };
         let parsed = from_json(&to_json(&settings)).expect("valid json");
         assert_eq!(parsed, settings);

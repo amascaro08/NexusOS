@@ -51,6 +51,7 @@ pub enum NavAction {
     QuickAccess,
     /// NexusOS: a paddle asked to toggle diagnostics.
     Diagnostics,
+    MarkStutter,
 }
 
 /// The direction the D-pad or the left stick points at, if any. The D-pad wins; on the
@@ -163,6 +164,7 @@ impl PadNav {
                 SystemEvent::Guide => NavAction::Guide,
                 SystemEvent::QuickAccess => NavAction::QuickAccess,
                 SystemEvent::ToggleDiagnostics => NavAction::Diagnostics,
+                SystemEvent::MarkStutter => NavAction::MarkStutter,
             });
         }
         let state = &RawGamepadState {

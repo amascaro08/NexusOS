@@ -31,16 +31,18 @@ pub enum PaddleAction {
     QuickSettings,
     /// Show or hide the streaming diagnostics overlay.
     ToggleDiagnostics,
+    MarkStutter,
     /// Act as a standard controller button (forwarded to the game).
     Button(GamepadButtons),
 }
 
 /// The selectable paddle actions as `(id, label)`.
-pub const PADDLE_CHOICES: [(&str, &str); 18] = [
+pub const PADDLE_CHOICES: [(&str, &str); 19] = [
     ("none", "Nothing"),
     ("guide", "Open NexusOS guide"),
     ("quick", "Open quick settings"),
     ("diagnostics", "Toggle streaming diagnostics"),
+    ("stutter", "Mark a stutter"),
     ("a", "A button"),
     ("b", "B button"),
     ("x", "X button"),
@@ -64,6 +66,7 @@ impl PaddleAction {
             "guide" => PaddleAction::Guide,
             "quick" => PaddleAction::QuickSettings,
             "diagnostics" => PaddleAction::ToggleDiagnostics,
+            "stutter" => PaddleAction::MarkStutter,
             "a" => b(GamepadButtons::A),
             "b" => b(GamepadButtons::B),
             "x" => b(GamepadButtons::X),
@@ -138,6 +141,7 @@ pub enum SystemEvent {
     Guide,
     QuickAccess,
     ToggleDiagnostics,
+    MarkStutter,
 }
 
 /// Turns raw buttons into system events plus the buttons that may be forwarded.
@@ -198,6 +202,7 @@ impl SystemButtons {
                 PaddleAction::Button(_) => {}
                 PaddleAction::Guide if pressed => events.push(SystemEvent::Guide),
                 PaddleAction::QuickSettings if pressed => events.push(SystemEvent::QuickAccess),
+                PaddleAction::MarkStutter if pressed => events.push(SystemEvent::MarkStutter),
                 PaddleAction::ToggleDiagnostics if pressed => {
                     events.push(SystemEvent::ToggleDiagnostics)
                 }
@@ -366,5 +371,22 @@ mod tests {
         );
         assert_eq!(PaddleAction::label_for("rb"), "Right bumper");
         assert_eq!(PaddleAction::label_for("right"), "D-pad right");
+    }
+
+    #[test]
+    fn stutter_paddle_is_local_and_edge_triggered() {
+        let mut buttons = SystemButtons::new(SystemButtonConfig {
+            right_paddle: PaddleAction::from_id("stutter"),
+            ..Default::default()
+        });
+        let (events, forwarded) = buttons.process(GamepadButtons::NONE, Paddles::RIGHT_1);
+        assert_eq!(events, vec![SystemEvent::MarkStutter]);
+        assert_eq!(forwarded, GamepadButtons::NONE);
+        assert!(
+            buttons
+                .process(GamepadButtons::NONE, Paddles::RIGHT_1)
+                .0
+                .is_empty()
+        );
     }
 }

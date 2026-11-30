@@ -112,3 +112,17 @@ execution) to work around these.
 ## Building from source
 
 See [DEVELOPMENT.md](DEVELOPMENT.md).
+
+### Gaming Mode update restart
+
+From v0.1.27 onward, Restart after an in-app update closes the old window, restores
+input/power state, shuts down the runtime, then replaces the process supervised by
+the NexusOS Gaming Mode wrapper. The wrapper keeps waiting for NexusOS instead of
+starting Steam while the replacement is opening. Ordinary Exit, Switch to Steam
+and genuine startup failure retain the existing fallback behaviour.
+
+An update started by an older running version still uses that version's restart
+code; installing v0.1.27 may therefore need one final manual reopen. Subsequent
+updates initiated from v0.1.27 use the corrected path. The process handoff has a
+subprocess regression test; the complete AppImage/gamescope transition still needs
+validation on the Ally.

@@ -2,6 +2,38 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.27] - 2026-11-30
+
+### Fixed
+- Gaming Mode update restart now waits for app cleanup, then replaces the supervised
+  process instead of spawning a child and exiting into the session's Steam fallback.
+  Applies to updates initiated from this version onward; updating an older running
+  version may still require reopening NexusOS once.
+
+### Added
+- Bounded stutter observations: one-Hz samples, 30-sample/16-event limits, retained
+  context through three seconds after an event, configurable threshold and controller
+  marker in the guide or a mapped paddle. Gaps are observations, not display timing
+  or proof of a network cause; reports label supporting evidence and Unknown.
+- Opt-in structured public GitHub issue reports, with controller-friendly credential
+  setup and preview. A repository-scoped fine-grained token is stored in the OS
+  credential store, separately from Xbox sign-in; no embedded token/plaintext fallback.
+- Uploads defer until gameplay ends, persist attempt state, cap attempts at one per
+  hour/three per day, respect server backoff and avoid blind duplicate retries after
+  ambiguous failures. Only the latest bounded report is cached locally.
+- Reports include available decoder/delivery, GPU, battery and network-quality
+  measurements without game/account/network identifiers, raw logs or media.
+
+### Improved
+- Independent one-second gap windows avoid classifying an old rolling maximum as a
+  new event. Decoder availability before pacing is measured separately from delivery.
+- Observation reuses the UI tick and existing platform snapshots; no new sensor scans
+  or gameplay upload work. Battery-life impact remains unmeasured on the Ally.
+- Manual log redaction covers GitHub credentials, macOS user paths and MAC addresses.
+
+See [reporting setup](docs/STUTTER_REPORTING.md). Device credential setup and opt-in
+are required; reports are reviewed when requested, with no scheduled reviewer.
+
 ## [0.1.26] - 2026-11-30
 
 ### Fixed

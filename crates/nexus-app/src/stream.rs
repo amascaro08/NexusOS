@@ -397,6 +397,7 @@ impl AmbientSampler {
 struct FrameMeta {
     /// `videoFrameSerial`.
     serial: AtomicU64,
+    available_serial: AtomicU64,
     /// `gpuVideo`: the latest frame is IOSurface-backed.
     gpu: AtomicBool,
     /// NexusOS: ambient colour sampling.
@@ -412,6 +413,7 @@ struct FrameMeta {
 impl FrameMeta {
     /// Runs on the decoder's output thread before the frame enters the mailbox.
     fn note(&self, frame: &Frame) {
+        self.available_serial.fetch_add(1, Ordering::Relaxed);
         let gpu = is_gpu_frame(frame);
         self.gpu.store(gpu, Ordering::Relaxed);
         self.ambient.sample(frame);
@@ -429,6 +431,7 @@ impl FrameMeta {
     fn reset(&self) {
         self.epoch.fetch_add(1, Ordering::Relaxed);
         self.serial.store(0, Ordering::Relaxed);
+        self.available_serial.store(0, Ordering::Relaxed);
         self.gpu.store(false, Ordering::Relaxed);
         self.ambient.reset();
     }
@@ -808,6 +811,7 @@ impl InputWorker {
                 for event in &report.system_events {
                     match event {
                         SystemEvent::Guide => snapshot.guide_requests += 1,
+                        SystemEvent::MarkStutter => snapshot.stutter_mark_requests += 1,
                         SystemEvent::QuickAccess => snapshot.quick_requests += 1,
                         SystemEvent::ToggleDiagnostics => snapshot.diagnostics_requests += 1,
                     }
@@ -1341,6 +1345,8 @@ impl HostCore {
             snapshot.pipeline_stats_ready = report.generation > 0;
             snapshot.decode_stats = report.decode;
             snapshot.video_stats = report.video;
+            snapshot.decoded_available_serial =
+                self.frames.available_serial.load(Ordering::Relaxed);
             snapshot.pacer_input_drops = self.frames.pacer_input_drops.load(Ordering::Relaxed);
             snapshot.decode_ms_avg = report.decode.decode.avg_ms;
             snapshot.decode_ms_max = report.decode.decode.max_ms;

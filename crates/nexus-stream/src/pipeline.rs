@@ -146,6 +146,10 @@ pub struct DecodeStats {
     /// (~5 s). Includes recovery gating and local queue backpressure; this is neither
     /// decoded-frame cadence nor compositor/display feedback. It cannot identify a cause.
     pub max_submit_gap_ms: u64,
+    /// Independent latest one-second input/assembly window, including long intervals.
+    pub window_id: u64,
+    pub window_submit_gap_ms: u64,
+    pub window_assembly_gap_ms: u64,
 }
 
 /// Port of `NativeMediaPipeline`.
@@ -179,6 +183,9 @@ pub struct NativeMediaPipeline {
     assembly_cadence: Cadence,
     submit_cadence: Cadence,
     decoded_this_window: u32,
+    last_assembly_ms: Option<u64>,
+    window_assembly_gap_ms: u64,
+    window_submit_gap_ms: u64,
     last_submit_ms: Option<u64>,
     max_submit_gap_ms: u64,
     max_decode_ms: f64,
@@ -228,6 +235,9 @@ impl NativeMediaPipeline {
             assembly_cadence: Cadence::default(),
             submit_cadence: Cadence::default(),
             decoded_this_window: 0,
+            last_assembly_ms: None,
+            window_assembly_gap_ms: 0,
+            window_submit_gap_ms: 0,
             last_submit_ms: None,
             max_submit_gap_ms: 0,
             max_decode_ms: 0.0,
@@ -274,6 +284,9 @@ impl NativeMediaPipeline {
         self.assembly_cadence = Cadence::default();
         self.submit_cadence = Cadence::default();
         self.decoded_this_window = 0;
+        self.last_assembly_ms = None;
+        self.window_assembly_gap_ms = 0;
+        self.window_submit_gap_ms = 0;
         self.last_submit_ms = None;
         self.max_submit_gap_ms = 0;
         self.max_decode_ms = 0.0;
@@ -337,6 +350,9 @@ impl NativeMediaPipeline {
             decode_stats,
             assembly_cadence,
             submit_cadence,
+            last_assembly_ms,
+            window_assembly_gap_ms,
+            window_submit_gap_ms,
             last_submit_ms,
             max_submit_gap_ms,
             frames_this_window,
@@ -352,6 +368,10 @@ impl NativeMediaPipeline {
             now_ms,
             |au, wait_ms| {
                 assembly_cadence.record(now_ms);
+                if let Some(last) = last_assembly_ms.replace(now_ms) {
+                    *window_assembly_gap_ms =
+                        (*window_assembly_gap_ms).max(now_ms.saturating_sub(last));
+                }
                 *jitter_samples += 1;
                 *jitter_sum_ms += wait_ms;
                 *jitter_max_ms = (*jitter_max_ms).max(wait_ms);
@@ -375,6 +395,8 @@ impl NativeMediaPipeline {
                     SubmitOutcome::Accepted => {
                         submit_cadence.record(now_ms);
                         if let Some(last) = *last_submit_ms {
+                            *window_submit_gap_ms =
+                                (*window_submit_gap_ms).max(now_ms.saturating_sub(last));
                             *max_submit_gap_ms =
                                 (*max_submit_gap_ms).max(now_ms.saturating_sub(last));
                         }
@@ -483,6 +505,11 @@ impl NativeMediaPipeline {
                 f64::from(self.jitter_samples) * 1000.0 / window_ms as f64;
             self.decode_stats.decoded_frames_per_second =
                 f64::from(self.decoded_this_window) * 1000.0 / window_ms as f64;
+            self.decode_stats.window_id = self.decode_stats.window_id.wrapping_add(1);
+            self.decode_stats.window_submit_gap_ms = self.window_submit_gap_ms;
+            self.decode_stats.window_assembly_gap_ms = self.window_assembly_gap_ms;
+            self.window_submit_gap_ms = 0;
+            self.window_assembly_gap_ms = 0;
             self.decode_stats.assembly_intervals = self.assembly_cadence.snapshot();
             self.decode_stats.submit_intervals = self.submit_cadence.snapshot();
             self.decoded_this_window = 0;
@@ -1243,8 +1270,14 @@ mod tests {
         assert_eq!(jitter.samples, 3);
         assert!((jitter.avg_ms - 10.0).abs() < f64::EPSILON);
         assert!((jitter.max_ms - 20.0).abs() < f64::EPSILON);
-        // The next window starts empty.
+        assert_eq!(h.pipeline.decode_stats().window_assembly_gap_ms, 36);
+        assert_eq!(h.pipeline.decode_stats().window_submit_gap_ms, 36);
+        let window = h.pipeline.decode_stats().window_id;
+        // The next window starts empty; old maximum gaps cannot trigger new reports.
         h.pipeline.tick(2000);
+        assert!(h.pipeline.decode_stats().window_id > window);
+        assert_eq!(h.pipeline.decode_stats().window_assembly_gap_ms, 0);
+        assert_eq!(h.pipeline.decode_stats().window_submit_gap_ms, 0);
         assert_eq!(h.pipeline.decode_stats().jitter, DecodeLatency::default());
     }
 

@@ -187,6 +187,11 @@ fn main() -> ExitCode {
     // Tasks that outlive the window (keepalive, orchestrator timers) must not keep the
     // process alive.
     runtime.shutdown_timeout(Duration::from_secs(2));
+    if let Err(error) = nexus_app::updater::complete_restart() {
+        tracing::error!(target: LOG, "update restart failed: {error}");
+        eprintln!("update restart failed: {error}");
+        return ExitCode::FAILURE;
+    }
     code
 }
 
