@@ -2,6 +2,17 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- When Smooth playback receives a replacement after its existing 200 ms idle reset,
+  discard pre-pause decoded frames before rebuilding the one-frame cushion. Previously,
+  a delayed pacer could release an old picture ahead of the fresh output. Count these
+  evictions using the existing telemetry; free queued frame resources immediately.
+  Normal cadence, buffering limit, idle threshold and compressed-frame recovery remain.
+- Deterministic reproductions fail before the fix and pass afterwards, including the
+  199/200 ms boundary and queued resource lifetime. Original Ally comparison is pending;
+  this does not establish the cause of the reported 415 ms visible pause or measured gains.
+
 ## 0.1.40 — 2026-12-01
 
 - Add Updates → Choose another build / roll back. Review a published stable AppImage

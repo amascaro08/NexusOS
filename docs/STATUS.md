@@ -2,6 +2,14 @@
 
 _Last reviewed: 2026-12-01 · version 0.1.40 (hardware baseline: 0.1.24)_
 
+Prepared after v0.1.40 (unreleased): discard pre-pause decoded pacer backlog when a
+replacement arrives after the existing idle-reset threshold. Reproductions fail before
+and pass after the fix, including resource lifetime and 199/200 ms boundary coverage.
+Local validation: 978 Rust tests pass; formatting/clippy pass with existing macOS
+warnings. Linux CI and original Ally acceptance remain required for promotion. This
+change is separate from the v0.1.40 binaries and does not establish the cause of the
+owner's visible pause or a measured hardware improvement.
+
 v0.1.40 adds an explicit stable-build chooser for AppImage rollback/reinstall, using
 exact selected tags and the existing checksum/atomic replacement path. It also adds
 local input sampler/channel/handshake/enqueue diagnostics. The owner reports Remote
