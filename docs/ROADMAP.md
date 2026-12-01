@@ -19,9 +19,10 @@ steps. Remote Play remains inside NexusOS; the website is a diagnostic reference
 
 ## Maintenance
 
-* Replace `chrono` (unmaintained, RUSTSEC-2026-0543) with `jiff`.
+* Recheck dependency advisories in cargo-deny; the historical chrono warning is not
+  evidence of a current failing audit. Record any migration against current output.
 
-## After 1.0
+## Historical follow-ups (rescheduled in the evolution plan)
 
 * Library providers: Steam (installed games via `steam://rungameid`), Heroic (Epic/GOG),
   emulators (EmulationStation/ES-DE launch), each behind `providers::LibraryProvider`.
@@ -32,7 +33,8 @@ steps. Remote Play remains inside NexusOS; the website is a diagnostic reference
 
 ## Evolution plan
 
-Reviewed 2026-11-30 against `d1771d9` / v0.1.24. The milestones above record the original
+Reviewed 2026-12-01 against `cb45e3a` / released v0.1.35 and the complete
+52-section evolution brief. The milestones above record the original
 delivery plan. This section tracks the advanced streaming and gaming-shell brief.
 Evidence and measurement boundaries: [STREAMING_AUDIT.md](STREAMING_AUDIT.md).
 
@@ -223,10 +225,81 @@ safe peak behaviour and reversible explicit system changes.
 - [ ] Research optional 60→120 Hz interpolation and optical-flow/motion approaches;
   evaluate licence, artefacts, latency and GPU/power cost before implementation.
 
-The supplied attachment ends during section 29's interpolation research list. No
-additional requirements beyond that text have been inferred. AppImage delivery,
-GPL-3.0-only compliance, native egui/wgpu and recovery to Steam remain requirements
-through every phase. Existing working components stay unless an ADR justifies a change.
+### Phase six — independent system management
+
+- [ ] Audit cold boot, focus/input/audio/network ordering, suspend, desktop/Steam
+  fallback and crash-loop recovery on supported Bazzite versions. Preserve user-local
+  session installation and existing immutable OS infrastructure.
+- [ ] Extend capability-driven controller settings: BlueZ pairing/device battery,
+  display/VRR/refresh rollback, audio devices, power/charge limits, controller testing
+  and supported calibration, storage/cache cleanup and personalisation. Hide unsupported
+  actions; use existing services and narrow audited helpers with explicit consent.
+- [ ] Bazzite update/version/progress/restart/rollback-deployment view using detected
+  supported system tooling. Keep app updates separate; no automatic rebase/channel switch.
+- [ ] AppImage free-space checks, previous known-good version retention, launch-health
+  detection and rollback, interrupted updates, helper compatibility, and independently
+  trusted signature verification. Existing same-release SHA256 is corruption detection.
+- [ ] Independent recovery commands/UI: previous app, disable custom session, Steam,
+  desktop, settings reset preserving auth, diagnostic export and uninstall. Test failures
+  in isolated temporary homes; recovery must work when the main binary cannot start.
+
+### Phase seven — universal library
+
+- [ ] Extend the existing provider trait with capability-aware metadata/entitlements,
+  installation and multiple play methods without merging incompatible editions.
+- [ ] First additional provider: real installed Steam manifests/library folders/artwork,
+  supported launching, recents/favourites, game exit/crash focus return to NexusOS.
+  Retain Steam runtime/DRM; avoid unnecessary Big Picture transitions.
+- [ ] Research native Sunshine/Moonlight-compatible discovery, pairing, Wake-on-LAN,
+  app listing and streaming using shared media infrastructure with protocol separation.
+- [ ] Preserve extension points for Epic/GOG, emulators and PlayStation streaming.
+  Local PC Game Pass installation remains outside current scope.
+
+### Phase eight — UX and accessibility
+
+- [ ] Continue dashboard startup/animation/focus/artwork/spacing polish across seven-inch
+  1080p, internal Gamescope resolutions, touch and external displays. Preserve the UI.
+- [ ] Expand the existing guide into Home, active game, friends, achievements, captures,
+  notifications, audio, performance, network and system; isolate remote input and restore focus.
+- [ ] Extend existing quick connect/recents/favourites with useful local Continue Playing,
+  installed games, friends playing, captures and settings recommendations. Allow section
+  customisation; no ads or fabricated account/game state.
+- [ ] UI scale, high contrast, reduced motion, colour-independent status, configurable
+  navigation sounds/repeat timing/remapping and actionable errors. Full controller access.
+
+### Cross-cutting acceptance and release series
+
+- [ ] Complete SDR BT.709/full-limited range handling first. Research HDR only with
+  verified source/transport/decode/compositor/display support; do not label the original
+  Ally internal display HDR-capable.
+- [ ] Reusable sanitised media replay and deterministic impairment fixtures, decoder/pacer/
+  audio/controller/system/updater/recovery tests, plus Linux/UI/package validation.
+- [ ] Security/privacy review of authentication, diagnostics and helpers; preserve GPL-3.0-only
+  and compatible attribution. Record current source/licence before any upstream reuse.
+- [ ] Matched physical tests with release instructions, expected benefit, risks, comparison,
+  diagnostics and reversion. Do not substitute simulations for hardware performance evidence.
+
+Suggested series are roadmap labels, not fixed promises: 0.2 streaming/audio/network;
+0.3 Intelligence/Xbox/capture; 0.4 independent system/recovery/Steam; 0.5 advanced
+providers/upscaling/interpolation; 1.0 only after comprehensive device acceptance.
+Continue small working increments from the actual release rather than jumping versions
+for unfinished features. Existing authorised release workflow remains in use: mandatory
+checks must pass before merge/tag/publication, experimental features default off.
+
+### Current next increment — output instrumentation
+
+- [x] Verify released v0.1.35 source, assets and successful Linux CI/release baseline.
+- [x] Review workspace, all five ADRs, media/pacer paths, tests, packaging and updater.
+- [x] Add independent bounded decoded callback, optional pacer release and mailbox
+  publication observations, microsecond-resolution interval percentiles, observed FPS,
+  ongoing silence and telemetry omission counts. No frame identity/display claims.
+- [x] Expose pacer queue evictions separately from input overflow.
+- [x] Local validation: 747 selected Rust tests, six packaging tests, formatting and clippy.
+- Linux CI, licence/advisory checks, smoke tests and AppImage/Flatpak build validation
+  are required gates in the existing release workflow; see the milestone PR/run results.
+- [ ] Physical comparison on Ally, including hotspot game loading and permission prompts.
+- [ ] Next: source identity through asynchronous/reordered decoder output, then mailbox
+  consumption/GPU submission observations before introducing RTP-based pacing.
 
 ## UX evolution — v0.1.29
 

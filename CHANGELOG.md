@@ -2,6 +2,17 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.1.36 — 2026-12-01
+
+- Independently measure decoder callbacks, optional pacer releases and mailbox
+  publication with bounded, non-blocking telemetry and fractional-millisecond
+  interval statistics. Expose stopped-stage silence, telemetry omissions and pacer
+  evictions in diagnostics; include compact numeric evidence in opt-in stutter reports.
+- Reconcile the roadmap with the complete evolution brief and correct stale
+  architecture, bitrate, helper and hotspot documentation. Streaming defaults remain
+  unchanged. Displayed FPS and compositor timing remain unavailable; original Ally
+  performance/battery validation is pending.
+
 ## [0.1.35] - 2026-12-01
 
 ### Fixed

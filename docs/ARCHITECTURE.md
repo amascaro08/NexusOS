@@ -92,8 +92,8 @@ console; the UI poller takes over navigation. See [ROG_ALLY_CONTROLS.md](ROG_ALL
 
 The decode thread produces NV12 in CPU memory (software decode, or VA-API with
 `av_hwframe_transfer_data`), the UI thread uploads it and converts/upscales on the GPU.
-This is one GPU→CPU→GPU round trip per frame with VA-API; a DMA-BUF zero-copy import is on
-the roadmap (wgpu has no stable external-memory import yet, see
+This is one GPU→CPU→GPU round trip per frame with VA-API; experimental opt-in DMA-BUF export/import also exists with copy fallback; its
+original Ally validation remains pending (see
 [ADR 0003](adr/0003-video-path.md)). The ambient-RGB sampler reads a 48×27 thumbnail from the
 same NV12 buffers at 5 Hz when enabled.
 
@@ -104,3 +104,12 @@ same NV12 buffers at 5 Hz when enabled.
 * [ADR 0003 — Video path and FFmpeg build](adr/0003-video-path.md)
 * [ADR 0004 — Frontend technology (egui/wgpu)](adr/0004-frontend.md)
 * [ADR 0005 — User-local Bazzite integration](adr/0005-bazzite-session.md)
+
+## Output measurement boundaries
+
+`output_timing.rs` observes decoded callbacks, releases by the optional pacer and
+mailbox publication independently. Callback producers use bounded `try_send`; the
+host aggregates fixed 256-interval rings and publishes one-second observed rates.
+This does not associate reordered decoder output with RTP source identity, measure
+mailbox consumption, GPU submission, compositor presentation or display scanout.
+See [performance instrumentation](PERFORMANCE_INSTRUMENTATION.md).

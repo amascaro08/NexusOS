@@ -226,12 +226,15 @@ pub struct StreamSnapshot {
     pub native_video: bool,
     /// `gpuVideo`: frames are IOSurface-backed and drawn through nexus-gpu.
     pub gpu_video: bool,
-    /// `videoFrameSerial`: increments per decoded frame; 0 until the first frame.
+    /// `videoFrameSerial`: increments on mailbox publication after optional pacing;
+    /// not mailbox consumption, GPU rendering or presentation. Zero until first publish.
     pub video_frame_serial: u64,
     /// Decoder callback outputs before the optional frame pacer.
     pub decoded_available_serial: u64,
     /// Cumulative bounded-pacer input drops since application start, not frame loss.
     pub pacer_input_drops: u64,
+    pub pacer_evictions: u64,
+    pub output_timing: crate::output_timing::OutputStats,
     /// `outputHeight` / `upscaled` as reported by the renderer.
     pub output_height: u32,
     pub upscaled: bool,

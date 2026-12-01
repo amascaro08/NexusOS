@@ -64,3 +64,12 @@ diagnostic report (Settings › About & diagnostics › Export).
 | 29 | Flatpak install and launch | works with documented limitations | |
 
 No row is considered passed until performed on real hardware.
+
+## Output cadence increment
+
+See [instrumentation and matched hardware comparison](PERFORMANCE_INSTRUMENTATION.md).
+Deterministic tests cover independent burst/paced/published boundaries, fractional
+16.667 ms timing, stalled-stage zero rates and growing silence, unchanged snapshots
+between one-second publications, bounded history/channel overflow, old epochs and
+backwards observations. Public report tests exercise a populated latest output summary at the
+existing size limit and migrate older reports with missing fields.
