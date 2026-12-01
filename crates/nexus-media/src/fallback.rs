@@ -277,7 +277,13 @@ impl FallbackDecoder {
     }
 
     /// Replaces the primary by the secondary and resubmits `au` to it.
-    fn switch(&mut self, reason: SwitchReason, au: &[u8], t_received: Instant) -> Result<()> {
+    fn switch(
+        &mut self,
+        reason: SwitchReason,
+        au: &[u8],
+        t_received: Instant,
+        source: Option<crate::SourceTiming>,
+    ) -> Result<()> {
         let Some(factory) = self.secondary.take() else {
             // Cannot happen: the secondary is only taken here, and afterwards `decode`
             // never calls `switch` again. Report rather than panic.
@@ -296,21 +302,29 @@ impl FallbackDecoder {
         self.active = factory(counting_sink(&self.sink, &self.frames));
         self.backend.store(1, Ordering::Release);
         self.reason = Some(reason);
-        self.active.decode(au, t_received)
+        self.active.decode_traced(au, t_received, source)
     }
 }
 
 impl VideoDecoder for FallbackDecoder {
     fn decode(&mut self, au: &[u8], t_received: Instant) -> Result<()> {
+        self.decode_traced(au, t_received, None)
+    }
+    fn decode_traced(
+        &mut self,
+        au: &[u8],
+        t_received: Instant,
+        source: Option<crate::SourceTiming>,
+    ) -> Result<()> {
         if self.switched() {
-            return self.active.decode(au, t_received);
+            return self.active.decode_traced(au, t_received, source);
         }
         let idr = annexb::is_idr(au);
         let frameless = idr && self.idr_interval_is_frameless();
         if idr && let Some(reason) = self.frameless_idr_check(frameless) {
-            return self.switch(reason, au, t_received);
+            return self.switch(reason, au, t_received, source);
         }
-        match self.active.decode(au, t_received) {
+        match self.active.decode_traced(au, t_received, source) {
             Ok(()) => {
                 self.invalid_sessions = 0;
                 if idr {
@@ -322,17 +336,17 @@ impl VideoDecoder for FallbackDecoder {
                 self.invalid_sessions += 1;
                 let limit = self.config.invalid_session_limit;
                 if limit > 0 && self.invalid_sessions >= limit {
-                    self.switch(SwitchReason::InvalidSessions(limit), au, t_received)
+                    self.switch(SwitchReason::InvalidSessions(limit), au, t_received, source)
                 } else {
                     Err(Error::InvalidSession)
                 }
             }
             Err(Error::Unavailable(what)) => {
-                self.switch(SwitchReason::Unavailable(what), au, t_received)
+                self.switch(SwitchReason::Unavailable(what), au, t_received, source)
             }
             // No session for this stream: nothing will ever decode on the primary.
             Err(Error::Os { what, status }) if SESSION_CREATION_CALLS.contains(&what) => {
-                self.switch(SwitchReason::Os { what, status }, au, t_received)
+                self.switch(SwitchReason::Os { what, status }, au, t_received, source)
             }
             // BadData / WaitingForParameterSets / InvalidSps / Unsupported, and an `Os`
             // error from a per-frame call (`VTDecompressionSessionDecodeFrame`, buffer
@@ -392,6 +406,7 @@ mod tests {
     fn frame() -> Frame {
         let now = Instant::now();
         Frame {
+            source: None,
             buf: NativeBuffer::Nv12Cpu {
                 y: vec![0; 4],
                 uv: vec![0; 2],
@@ -547,6 +562,62 @@ mod tests {
     }
     fn bad_data() -> Step {
         Step::Fail(Error::BadData)
+    }
+
+    #[test]
+    fn fallback_resubmission_keeps_the_original_source_context() {
+        struct Traced {
+            fail: bool,
+            seen: Arc<Mutex<Vec<Option<crate::SourceTiming>>>>,
+        }
+        impl VideoDecoder for Traced {
+            fn decode(&mut self, au: &[u8], at: Instant) -> Result<()> {
+                self.decode_traced(au, at, None)
+            }
+            fn decode_traced(
+                &mut self,
+                _au: &[u8],
+                _at: Instant,
+                source: Option<crate::SourceTiming>,
+            ) -> Result<()> {
+                self.seen.lock().push(source);
+                if self.fail {
+                    Err(Error::Unavailable("test primary".into()))
+                } else {
+                    Ok(())
+                }
+            }
+            fn flush(&mut self) {}
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let primary = Arc::clone(&seen);
+        let secondary = Arc::clone(&seen);
+        let mut decoder = FallbackDecoder::new(
+            Box::new(|_| {}),
+            move |_| {
+                Box::new(Traced {
+                    fail: true,
+                    seen: primary,
+                })
+            },
+            move |_| {
+                Box::new(Traced {
+                    fail: false,
+                    seen: secondary,
+                })
+            },
+        );
+        let source = Some(crate::SourceTiming {
+            input_id: 1,
+            generation: 4,
+            rtp_timestamp: u32::MAX,
+            first_packet_ms: 10,
+            complete_ms: 20,
+            emitted_ms: 30,
+        });
+        decoder.decode_traced(&[1], Instant::now(), source).unwrap();
+        decoder.decode_traced(&[2], Instant::now(), None).unwrap();
+        assert_eq!(*seen.lock(), vec![source, source, None]);
     }
 
     #[test]

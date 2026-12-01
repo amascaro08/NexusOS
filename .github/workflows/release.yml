@@ -46,6 +46,8 @@ jobs:
             fi
           fi
           echo "version=$crate_version" >>"$GITHUB_OUTPUT"
+      - name: Require Ally test and rollback instructions
+        run: python3 scripts/check-release-notes.py "${{ steps.version.outputs.version }}"
       - name: Native build dependencies
         run: |
           sudo apt-get update

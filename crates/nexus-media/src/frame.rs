@@ -170,8 +170,11 @@ pub struct DmaBufFrame {
 ///
 /// `t_received` is when the complete access unit left the jitter buffer, `t_submitted`
 /// when it was handed to the decoder, `t_decoded` when the output callback fired.
+/// Known source metadata establishes the input match; otherwise legacy values are estimates.
 #[derive(Debug)]
 pub struct Frame {
+    /// Verified input association, or None when the backend cannot establish it.
+    pub source: Option<crate::SourceTiming>,
     /// The pixels.
     pub buf: NativeBuffer,
     /// Display width in pixels (after cropping).
@@ -180,7 +183,7 @@ pub struct Frame {
     pub height: u32,
     /// Matrix and range for the convert shader.
     pub color: ColorInfo,
-    /// Access unit complete in the jitter buffer.
+    /// Ordered jitter release / enqueue instant; excludes packet assembly.
     pub t_received: Instant,
     /// Access unit handed to the decoder.
     pub t_submitted: Instant,
@@ -194,7 +197,7 @@ impl Frame {
         self.t_decoded.saturating_duration_since(self.t_submitted)
     }
 
-    /// Time from the access unit being complete to the decoded frame being available.
+    /// Ordered release/enqueue to decoded availability; excludes packet assembly.
     pub fn total_latency(&self) -> Duration {
         self.t_decoded.saturating_duration_since(self.t_received)
     }
@@ -337,6 +340,7 @@ mod tests {
     fn cpu_frame(w: u32, h: u32) -> Frame {
         let now = Instant::now();
         Frame {
+            source: None,
             buf: NativeBuffer::Nv12Cpu {
                 y: vec![0; (w * h) as usize],
                 uv: vec![128; (w * h / 2) as usize],

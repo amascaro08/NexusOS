@@ -386,6 +386,37 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
                 silence_text(s.output_timing.published.silence_ms)
             ),
         ),
+        (
+            "Decoded source mapped / unknown",
+            format!(
+                "{} / {}",
+                s.output_timing.decoded.mapped_outputs, s.output_timing.decoded.unmapped_outputs
+            ),
+        ),
+        (
+            "Latest decoded RTP / gen / input",
+            s.output_timing
+                .decoded
+                .last_source
+                .map_or("Unknown".into(), |s| {
+                    format!(
+                        "{:08x} / {} / {}",
+                        s.rtp_timestamp, s.generation, s.input_id
+                    )
+                }),
+        ),
+        (
+            "Latest mailbox RTP / gen / input",
+            s.output_timing
+                .published
+                .last_source
+                .map_or("Unknown".into(), |s| {
+                    format!(
+                        "{:08x} / {} / {}",
+                        s.rtp_timestamp, s.generation, s.input_id
+                    )
+                }),
+        ),
         ("Displayed FPS", "Unavailable".into()),
         ("Compositor / display timing", "Unavailable".into()),
         ("Audio packets lost", s.stats.audio_packets_lost.to_string()),

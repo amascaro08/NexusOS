@@ -415,9 +415,10 @@ struct FrameMeta {
 impl FrameMeta {
     /// Runs on the decoder's output thread before the frame enters the mailbox.
     fn note(&self, frame: &Frame) {
-        self.output_timing.record(
+        self.output_timing.record_source(
             self.epoch.load(Ordering::Relaxed),
             crate::output_timing::Stage::Decoded,
+            frame.source,
         );
         self.available_serial.fetch_add(1, Ordering::Relaxed);
         let gpu = is_gpu_frame(frame);
@@ -502,9 +503,11 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
                     if let Some((epoch, frame)) = due
                         && epoch == frames.epoch.load(Ordering::Relaxed)
                     {
-                        frames
-                            .output_timing
-                            .record(epoch, crate::output_timing::Stage::Paced);
+                        frames.output_timing.record_source(
+                            epoch,
+                            crate::output_timing::Stage::Paced,
+                            frame.source,
+                        );
                         (sink.lock())(frame);
                     }
                     wake = next;
@@ -538,6 +541,15 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
 struct BoxedDecoder(Box<dyn VideoDecoder>);
 
 impl VideoDecoder for BoxedDecoder {
+    fn decode_traced(
+        &mut self,
+        au: &[u8],
+        t_received: Instant,
+        source: Option<nexus_media::SourceTiming>,
+    ) -> nexus_media::Result<()> {
+        self.0.decode_traced(au, t_received, source)
+    }
+
     fn decode(&mut self, au: &[u8], t_received: Instant) -> nexus_media::Result<()> {
         self.0.decode(au, t_received)
     }
@@ -952,10 +964,6 @@ impl HostCore {
             let snapshot = Arc::clone(&snapshot);
             let repaint = Arc::clone(&repaint);
             Box::new(move || {
-                frames.output_timing.record(
-                    frames.epoch.load(Ordering::Relaxed),
-                    crate::output_timing::Stage::Published,
-                );
                 let serial = frames.serial.fetch_add(1, Ordering::Relaxed) + 1;
                 {
                     let mut snapshot = snapshot.write();
@@ -968,7 +976,18 @@ impl HostCore {
         let decode_thread = Arc::new(DecodeThread::spawn(writer, Some(on_frame), {
             let frames = Arc::clone(&frames);
             move |sink| {
-                let paced = paced_frames(sink, Arc::clone(&frames));
+                let publish_frames = Arc::clone(&frames);
+                let mut sink = sink;
+                let observed_publish: FrameSink = Box::new(move |frame| {
+                    let source = frame.source;
+                    sink(frame);
+                    publish_frames.output_timing.record_source(
+                        publish_frames.epoch.load(Ordering::Relaxed),
+                        crate::output_timing::Stage::Published,
+                        source,
+                    );
+                });
+                let paced = paced_frames(observed_publish, Arc::clone(&frames));
                 BoxedDecoder(decoder(observe_frames(paced, frames)))
             }
         }));
@@ -1572,6 +1591,7 @@ mod tests {
             let height = u32::from(au[1]) * 16;
             let now = Instant::now();
             (self.sink)(Frame {
+                source: None,
                 buf: NativeBuffer::Nv12Cpu {
                     y: vec![0; (width * height) as usize],
                     uv: vec![0; (width * height / 2) as usize],

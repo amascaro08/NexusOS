@@ -16,8 +16,35 @@ pub(crate) enum Stage {
     Published = 2,
 }
 
+/// Numeric transport observations copied from a backend-verified input association.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceTrace {
+    pub input_id: u64,
+    pub generation: u32,
+    pub rtp_timestamp: u32,
+    pub first_packet_ms: u64,
+    pub complete_ms: u64,
+    pub emitted_ms: u64,
+}
+impl From<nexus_media::SourceTiming> for SourceTrace {
+    fn from(s: nexus_media::SourceTiming) -> Self {
+        Self {
+            input_id: s.input_id,
+            generation: s.generation,
+            rtp_timestamp: s.rtp_timestamp,
+            first_packet_ms: s.first_packet_ms,
+            complete_ms: s.complete_ms,
+            emitted_ms: s.emitted_ms,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StageStats {
+    pub mapped_outputs: u64,
+    pub unmapped_outputs: u64,
+    pub last_source: Option<SourceTrace>,
     pub intervals: usize,
     pub avg_ms: f64,
     pub p50_ms: f64,
@@ -44,6 +71,7 @@ struct Event {
     epoch: u64,
     stage: Stage,
     at: Instant,
+    source: Option<SourceTrace>,
 }
 
 pub(crate) struct OutputTiming {
@@ -67,13 +95,23 @@ impl Default for OutputTiming {
 }
 
 impl OutputTiming {
+    #[cfg(test)]
     pub fn record(&self, epoch: u64, stage: Stage) {
+        self.record_source(epoch, stage, None);
+    }
+    pub fn record_source(
+        &self,
+        epoch: u64,
+        stage: Stage,
+        source: Option<nexus_media::SourceTiming>,
+    ) {
         if self
             .tx
             .try_send(Event {
                 epoch,
                 stage,
                 at: Instant::now(),
+                source: source.map(SourceTrace::from),
             })
             .is_err()
         {
@@ -117,6 +155,9 @@ struct History {
     next: usize,
     window_count: u64,
     stats: StageStats,
+    mapped_outputs: u64,
+    unmapped_outputs: u64,
+    last_source: Option<SourceTrace>,
 }
 
 impl Default for History {
@@ -128,6 +169,9 @@ impl Default for History {
             next: 0,
             window_count: 0,
             stats: StageStats::default(),
+            mapped_outputs: 0,
+            unmapped_outputs: 0,
+            last_source: None,
         }
     }
 }
@@ -152,6 +196,9 @@ impl History {
             let samples = &mut sorted[..self.count];
             samples.sort_unstable();
             self.stats = StageStats {
+                mapped_outputs: self.mapped_outputs,
+                unmapped_outputs: self.unmapped_outputs,
+                last_source: self.last_source,
                 intervals: self.count,
                 fps: Some(self.window_count as f64 / elapsed.as_secs_f64()),
                 ..StageStats::default()
@@ -197,7 +244,11 @@ impl Collector {
     }
     fn record(&mut self, event: Event) {
         if event.epoch == self.epoch {
-            self.stages[event.stage as usize].record(event.at);
+            let stage = &mut self.stages[event.stage as usize];
+            stage.record(event.at);
+            stage.mapped_outputs += u64::from(event.source.is_some());
+            stage.unmapped_outputs += u64::from(event.source.is_none());
+            stage.last_source = event.source;
         }
     }
     fn snapshot(&mut self, now: Instant) -> OutputStats {
@@ -230,6 +281,7 @@ mod tests {
         ] {
             for us in times {
                 c.record(Event {
+                    source: None,
                     epoch: 7,
                     stage,
                     at: t + Duration::from_micros(us),
@@ -255,6 +307,7 @@ mod tests {
         let mut c = Collector::new(2, t);
         for (epoch, ms) in [(1, 100), (2, 20), (2, 10), (2, 40)] {
             c.record(Event {
+                source: None,
                 epoch,
                 stage: Stage::Decoded,
                 at: t + Duration::from_millis(ms),
@@ -264,6 +317,48 @@ mod tests {
         assert_eq!(s.decoded.fps, Some(2.0));
         assert_eq!(s.decoded.avg_ms, 20.0);
         assert_eq!(s.paced.silence_ms, None);
+    }
+
+    #[test]
+    fn mapped_and_unknown_outputs_remain_separate_and_keep_the_last_actual_identity() {
+        let t = Instant::now();
+        let source = SourceTrace {
+            input_id: 1,
+            generation: 10,
+            rtp_timestamp: u32::MAX,
+            first_packet_ms: 1,
+            complete_ms: 2,
+            emitted_ms: 3,
+        };
+        let mut c = Collector::new(2, t);
+        for stage in [Stage::Decoded, Stage::Paced, Stage::Published] {
+            c.record(Event {
+                epoch: 2,
+                stage,
+                at: t,
+                source: Some(source),
+            });
+        }
+        let s = c.snapshot(t + WINDOW);
+        assert_eq!(s.decoded.last_source, Some(source));
+        assert_eq!(s.paced.last_source, s.published.last_source);
+        assert_eq!(s.published.mapped_outputs, 1);
+        c.record(Event {
+            epoch: 2,
+            stage: Stage::Decoded,
+            at: t + WINDOW,
+            source: None,
+        });
+        let s = c.snapshot(t + WINDOW * 2);
+        assert_eq!(s.decoded.unmapped_outputs, 1);
+        assert_eq!(
+            s.decoded.last_source, None,
+            "unknown output must not inherit the preceding identity"
+        );
+        let old = r#"{"intervals":2,"avg_ms":16.0,"p50_ms":16.0,"p95_ms":16.0,"p99_ms":16.0,"max_ms":16.0,"fps":60.0,"silence_ms":1}"#;
+        let migrated: StageStats = serde_json::from_str(old).unwrap();
+        assert!(migrated.last_source.is_none());
+        assert_eq!(migrated.mapped_outputs, 0);
     }
 
     #[test]

@@ -1196,6 +1196,7 @@ fn smoke_frame(width: u32, height: u32) -> nexus_media::Frame {
     let uv_w = width.div_ceil(2);
     let uv_h = height.div_ceil(2);
     nexus_media::Frame {
+        source: None,
         buf: nexus_media::NativeBuffer::Nv12Cpu {
             y: vec![0x80; (width * height) as usize],
             uv: vec![0x80; (uv_w * uv_h * 2) as usize],

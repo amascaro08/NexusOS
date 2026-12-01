@@ -22,12 +22,23 @@ pub type FrameSink = Box<dyn FnMut(Frame) + Send>;
 /// construction.
 pub trait VideoDecoder: Send {
     /// Decodes one complete Annex-B access unit as produced by `VideoJitterBuffer`.
-    /// `t_received` is when the access unit became complete (carried into the frame
+    /// `t_received` is the ordered jitter-release/enqueue instant (carried into the frame
     /// for the latency HUD).
     ///
     /// Returns `Err(BadData)` / `Err(WaitingForParameterSets)` when the caller should
     /// request a keyframe; other errors are fatal for the stream.
     fn decode(&mut self, au: &[u8], t_received: Instant) -> Result<()>;
+
+    /// Optional source-aware entry point. Backends must explicitly preserve the
+    /// association; the default never guesses identity from callback order.
+    fn decode_traced(
+        &mut self,
+        au: &[u8],
+        t_received: Instant,
+        _source: Option<crate::SourceTiming>,
+    ) -> Result<()> {
+        self.decode(au, t_received)
+    }
 
     /// Drains pending asynchronous output and drops decoder state (the Qt `reset()`).
     /// Pending frames are still delivered to the sink before this returns.
@@ -139,6 +150,7 @@ mod tests {
     fn frame(tag: u8) -> Frame {
         let now = Instant::now();
         Frame {
+            source: None,
             buf: NativeBuffer::Nv12Cpu {
                 y: vec![tag; 4],
                 uv: vec![tag; 2],

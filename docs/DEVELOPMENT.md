@@ -52,6 +52,14 @@ and alsa-lib.
 
 ## Releasing
 
+Every release must include version-specific `### Test on the ROG Ally` and
+`### Risks and rollback` sections in its CHANGELOG entry. Explain what changed, why,
+expected benefit, known risks, settings, previous-release comparison, diagnostics and
+how to revert. Physical tests are performed by the owner; never mark them passed from
+CI/simulation results. Both packaging tests and the release workflow enforce the headings
+and substantive content before building/publishing. Check locally with
+`python3 scripts/check-release-notes.py X.Y.Z`.
+
 1. Update `version` in the root `Cargo.toml`, `CHANGELOG.md` and the `<releases>` entry in
    `packaging/linux/io.github.amascaro08.NexusOS.metainfo.xml`.
 2. Commit, then `git tag vX.Y.Z && git push --tags`.

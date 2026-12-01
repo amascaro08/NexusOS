@@ -21,6 +21,8 @@ pub mod decoder;
 pub mod error;
 pub mod fallback;
 pub mod frame;
+pub mod source_timing;
+pub use source_timing::SourceTiming;
 pub mod opus;
 
 #[cfg(target_os = "macos")]

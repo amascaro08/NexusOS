@@ -6,9 +6,9 @@ Three independent callback boundaries are observed:
 
 | Boundary | Meaning | Does not measure |
 | --- | --- | --- |
-| Decoded | Entry to decoder output callback, before RGB/pacer work | Source frame identity, asynchronous hardware execution time |
+| Decoded | Entry to decoder output callback, before RGB/pacer work; verified source metadata when supplied | Isolated asynchronous GPU decode execution time |
 | Optional pacer release | Due decoded output accepted for delivery by the pacer | Unpaced bypass, GPU/display timing |
-| Mailbox publish | Decode-thread mailbox callback after writing a frame | Mailbox consumption, GPU upload/submission, compositor or scanout |
+| Mailbox publish | After the mailbox sink returns following frame publication/callback | Mailbox consumption, GPU upload/submission, compositor or scanout |
 
 Each stage retains the last 256 intervals in microseconds and reports milliseconds:
 average, nearest-rank p50/p95/p99/max. Zero intervals from bursts are retained.
@@ -26,8 +26,9 @@ arrays only at one-second publication. No new timer/thread, GPU readback, networ
 request or dependency is introduced. Snapshot values stay unchanged between windows,
 avoiding additional continuous UI repaints. Recording uses monotonic `Instant`; stale
 events from an earlier epoch are ignored and stage history resets on session change.
-This cannot identify old asynchronous decoder output that the backend itself fails
-to distinguish; source/output association remains a separate task.
+Source metadata now retains its decoder generation independently of the app epoch;
+these counters must not be equated. Backend association and reset handling are described
+below; unknown output must not acquire a previous frame’s identity.
 
 Pacer input overflow and internal oldest-decoded-frame eviction are separate
 app-lifetime counters. Neither counts discarded compressed reference frames.
@@ -49,7 +50,8 @@ unchanged: a cadence gap alone does not prove Wi-Fi, GPU or display failure.
 ## Remaining stage coverage
 
 - RTP timing/assembly/ordered release and paired decoder input queue/call timing exist.
-- Exact source identity through asynchronous or reordered output is still incomplete.
+- Native FFmpeg complete-AU and VideoToolbox paths preserve verified input association.
+  Arbitrary byte-stream parsing or a backend that omits metadata remains unknown.
 - Mailbox consumption/overwrites, GPU texture/import and render submission cadence need
   independent observations; existing render-completion age is an upper-bound estimate.
 - Actual presentation/displayed FPS and compositor feedback are **unavailable**.
@@ -70,3 +72,40 @@ qualify interpretations. No submitted/published callback is proof of a displayed
 frame. No performance, latency or battery improvement is claimed without original
 Ally measurements. Reinstall the previous release AppImage to compare/revert; automatic
 known-good AppImage retention/rollback remains planned.
+
+## Source association (0.1.37)
+
+`SourceTiming` contains a monotonic admitted-input ID, decoder generation, raw RTP
+timestamp and observed first-packet/packet-set-completion/ordered-release times.
+The transport observations are not wall clocks or proven sender encode times. Input
+IDs distinguish duplicate/wrapping RTP timestamps and remain monotonic across reset;
+ID exhaustion disables association rather than reusing an identity.
+
+FFmpeg 7.1's [COPY_OPAQUE API](https://ffmpeg.org/doxygen/7.1/group__lavc__core.html)
+propagates a caller-owned opaque value from a packet to associated output frames.
+The implementation copies only an integer token, never dereferences it, leaves PTS/DTS
+unchanged and retains a fixed 128-entry token/context table. No per-packet bookkeeping
+allocation or compressed-payload copy is added. Entries can match reordered or multiple
+outputs; absent/evicted entries are unknown and do not discard video. Reset clears entries
+without reusing tokens. This is packet/input association, not a guarantee that every
+input produces exactly one frame. Native streaming supplies complete access units;
+arbitrary byte-stream parser mode deliberately supplies no exact association.
+
+VideoToolbox carries the same source context in its existing per-submission callback
+reference. Fallback forwards it unchanged, including resubmission of the failing input.
+The immutable Frame retains context through the existing pacer and mailbox. Output
+stats show per-epoch observed mapped/unknown counts and the latest actual identity;
+unknown output clears the latest identity. Omitted telemetry qualifies these counts.
+The report retains only the latest summary, not a per-frame identity timeline.
+
+Matching FFmpeg output also restores its own input received/submitted times instead
+of using whichever later call happens to release it. Without verified association,
+legacy latency values remain estimates. None of this implements an RTP clock mapping,
+new pacing policy, source encode timing, mailbox consumption or display feedback.
+
+Tests use a generated twelve-frame H.264 sequence with deterministic B-frame reordering.
+Independent solid-luma content verifies the identity and timestamps, including delayed
+drain, reset and RTP wrap. Additional tests cover duplicate timestamps, bounded eviction,
+unknown backend metadata, arbitrary byte streams, fallback resubmission, queue/reset
+handoff, native macOS callbacks and old-report compatibility. Original Ally VA-API
+validation and matched battery/performance measurements remain pending.

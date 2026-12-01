@@ -110,6 +110,8 @@ same NV12 buffers at 5 Hz when enabled.
 `output_timing.rs` observes decoded callbacks, releases by the optional pacer and
 mailbox publication independently. Callback producers use bounded `try_send`; the
 host aggregates fixed 256-interval rings and publishes one-second observed rates.
-This does not associate reordered decoder output with RTP source identity, measure
-mailbox consumption, GPU submission, compositor presentation or display scanout.
+Native complete-AU FFmpeg and VideoToolbox output now preserve verified input context
+through fallback, the existing pacer and mailbox. Missing/evicted metadata stays unknown.
+This does not measure mailbox consumption, GPU submission, compositor presentation or
+display scanout, and it does not introduce timestamp-based pacing.
 See [performance instrumentation](PERFORMANCE_INSTRUMENTATION.md).

@@ -156,3 +156,8 @@ pacer evictions. Percentiles and silence describe those boundaries, never displa
 presentation. The latest summary is not an output timeline for every event. The same
 32 KB limit, opt-in consent, redaction, upload caps and review-on-request policy apply.
 See [measurement details](PERFORMANCE_INSTRUMENTATION.md).
+
+Version 0.1.37 adds numeric verified source context (input ID, decoder generation, RTP
+and observed transport times) plus mapped/unknown output counts to that latest summary.
+These are not Xbox/account/network identifiers. Missing metadata remains unknown; older
+reports deserialize with unknown source fields. No extra uploads or scheduling are added.
