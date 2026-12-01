@@ -1,6 +1,15 @@
 # Development status
 
-_Last reviewed: 2026-12-01 · version 0.1.37 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-01 · version 0.1.38 (hardware baseline: 0.1.24)_
+
+v0.1.38 observes mailbox acquisition/handoff and CPU GPU-preparation work, counts
+unread overwrite/clear events, and rejects verified stale generations at mailbox and
+queued render boundaries. Already submitted GPU/compositor work and unknown metadata
+retain existing behaviour. CPU preparation is not GPU execution/display timing;
+original Ally acceptance remains pending. Local validation: 946 workspace Rust tests
+and nine packaging tests pass; formatting and workspace clippy pass with existing
+macOS warnings. Linux CI and package validation remain required release gates.
+See the current CHANGELOG test checklist.
 
 v0.1.37 preserves native decoder source context through delayed/reordered output,
 fallback, the existing pacer and mailbox. Mapped/unknown counts are exposed without

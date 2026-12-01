@@ -235,6 +235,7 @@ pub struct StreamSnapshot {
     pub pacer_input_drops: u64,
     pub pacer_evictions: u64,
     pub output_timing: crate::output_timing::OutputStats,
+    pub mailbox_stats: Option<nexus_media::MailboxStats>,
     /// `outputHeight` / `upscaled` as reported by the renderer.
     pub output_height: u32,
     pub upscaled: bool,

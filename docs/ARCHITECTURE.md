@@ -112,6 +112,8 @@ mailbox publication independently. Callback producers use bounded `try_send`; th
 host aggregates fixed 256-interval rings and publishes one-second observed rates.
 Native complete-AU FFmpeg and VideoToolbox output now preserve verified input context
 through fallback, the existing pacer and mailbox. Missing/evicted metadata stays unknown.
-This does not measure mailbox consumption, GPU submission, compositor presentation or
-display scanout, and it does not introduce timestamp-based pacing.
+Mailbox acquisition/residence, unread overwrites and CPU GPU-preparation time are
+now observed. Known old-generation output is rejected at mailbox/render admission
+boundaries. Actual GPU submission, compositor presentation and display scanout remain
+unavailable; this does not introduce timestamp-based pacing.
 See [performance instrumentation](PERFORMANCE_INSTRUMENTATION.md).

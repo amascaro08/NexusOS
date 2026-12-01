@@ -14,6 +14,8 @@ pub(crate) enum Stage {
     Decoded = 0,
     Paced = 1,
     Published = 2,
+    Consumed = 3,
+    GpuPrepared = 4,
 }
 
 /// Numeric transport observations copied from a backend-verified input association.
@@ -39,9 +41,18 @@ impl From<nexus_media::SourceTiming> for SourceTrace {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WorkStats {
+    pub samples: u64,
+    pub avg_ms: f64,
+    pub max_ms: f64,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StageStats {
+    /// Mailbox residence or CPU command-preparation duration, depending on stage.
+    pub work: Option<WorkStats>,
     pub mapped_outputs: u64,
     pub unmapped_outputs: u64,
     pub last_source: Option<SourceTrace>,
@@ -58,13 +69,38 @@ pub struct StageStats {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct OutputStats {
     pub decoded: StageStats,
     /// Only releases by the optional pacer; bypassed frames do not count here.
     pub paced: StageStats,
     pub published: StageStats,
+    pub consumed: StageStats,
+    pub gpu_prepared: StageStats,
     /// App-lifetime telemetry omissions, not lost video frames.
     pub omitted: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailboxCounts {
+    pub published: u64,
+    pub consumed: u64,
+    pub overwritten: u64,
+    pub cleared_unread: u64,
+    pub stale_rejected: u64,
+    pub stale_render_skipped: u64,
+}
+impl From<nexus_media::MailboxStats> for MailboxCounts {
+    fn from(s: nexus_media::MailboxStats) -> Self {
+        Self {
+            published: s.published,
+            consumed: s.consumed,
+            overwritten: s.overwritten,
+            cleared_unread: s.cleared_unread,
+            stale_rejected: s.stale_rejected,
+            stale_render_skipped: s.stale_render_skipped,
+        }
+    }
 }
 
 struct Event {
@@ -72,6 +108,7 @@ struct Event {
     stage: Stage,
     at: Instant,
     source: Option<SourceTrace>,
+    duration: Option<Duration>,
 }
 
 pub(crate) struct OutputTiming {
@@ -105,6 +142,15 @@ impl OutputTiming {
         stage: Stage,
         source: Option<nexus_media::SourceTiming>,
     ) {
+        self.record_work(epoch, stage, source, None);
+    }
+    pub fn record_work(
+        &self,
+        epoch: u64,
+        stage: Stage,
+        source: Option<nexus_media::SourceTiming>,
+        duration: Option<Duration>,
+    ) {
         if self
             .tx
             .try_send(Event {
@@ -112,6 +158,7 @@ impl OutputTiming {
                 stage,
                 at: Instant::now(),
                 source: source.map(SourceTrace::from),
+                duration,
             })
             .is_err()
         {
@@ -141,7 +188,8 @@ impl OutputTiming {
             c.next_log = now + WINDOW * 5;
             tracing::info!(target: "VideoOutputTiming",
                 decoded = ?stats.decoded, pacer_release = ?stats.paced,
-                mailbox_publish = ?stats.published, telemetry_omitted = stats.omitted,
+                mailbox_publish = ?stats.published, mailbox_consume = ?stats.consumed,
+                gpu_prepared = ?stats.gpu_prepared, telemetry_omitted = stats.omitted,
                 "Callback cadence (not display timing)");
         }
         stats
@@ -155,6 +203,9 @@ struct History {
     next: usize,
     window_count: u64,
     stats: StageStats,
+    work_sum_ms: f64,
+    work_max_ms: f64,
+    work_count: u64,
     mapped_outputs: u64,
     unmapped_outputs: u64,
     last_source: Option<SourceTrace>,
@@ -169,6 +220,9 @@ impl Default for History {
             next: 0,
             window_count: 0,
             stats: StageStats::default(),
+            work_sum_ms: 0.0,
+            work_max_ms: 0.0,
+            work_count: 0,
             mapped_outputs: 0,
             unmapped_outputs: 0,
             last_source: None,
@@ -196,6 +250,11 @@ impl History {
             let samples = &mut sorted[..self.count];
             samples.sort_unstable();
             self.stats = StageStats {
+                work: (self.work_count > 0).then(|| WorkStats {
+                    samples: self.work_count,
+                    avg_ms: self.work_sum_ms / self.work_count as f64,
+                    max_ms: self.work_max_ms,
+                }),
                 mapped_outputs: self.mapped_outputs,
                 unmapped_outputs: self.unmapped_outputs,
                 last_source: self.last_source,
@@ -214,6 +273,9 @@ impl History {
                 self.stats.max_ms = samples[samples.len() - 1] as f64 / 1000.0;
             }
             self.window_count = 0;
+            self.work_count = 0;
+            self.work_sum_ms = 0.0;
+            self.work_max_ms = 0.0;
             // Publish silence at the same one-Hz cadence. Updating it on every host
             // poll would cause snapshot changes and unnecessary UI repaints at 50 Hz.
             self.stats.silence_ms = self.last.map(|at| {
@@ -230,7 +292,7 @@ struct Collector {
     epoch: u64,
     window_start: Instant,
     next_log: Instant,
-    stages: [History; 3],
+    stages: [History; 5],
 }
 
 impl Collector {
@@ -249,11 +311,18 @@ impl Collector {
             stage.mapped_outputs += u64::from(event.source.is_some());
             stage.unmapped_outputs += u64::from(event.source.is_none());
             stage.last_source = event.source;
+            if let Some(duration) = event.duration {
+                let ms = duration.as_secs_f64() * 1000.0;
+                stage.work_count += 1;
+                stage.work_sum_ms += ms;
+                stage.work_max_ms = stage.work_max_ms.max(ms);
+            }
         }
     }
     fn snapshot(&mut self, now: Instant) -> OutputStats {
         let elapsed = now.saturating_duration_since(self.window_start);
-        let [decoded, paced, published] = self.stages.each_mut().map(|s| s.summarize(elapsed, now));
+        let [decoded, paced, published, consumed, gpu_prepared] =
+            self.stages.each_mut().map(|s| s.summarize(elapsed, now));
         if elapsed >= WINDOW {
             self.window_start = now;
         }
@@ -261,6 +330,8 @@ impl Collector {
             decoded,
             paced,
             published,
+            consumed,
+            gpu_prepared,
             omitted: 0,
         }
     }
@@ -281,6 +352,7 @@ mod tests {
         ] {
             for us in times {
                 c.record(Event {
+                    duration: None,
                     source: None,
                     epoch: 7,
                     stage,
@@ -307,6 +379,7 @@ mod tests {
         let mut c = Collector::new(2, t);
         for (epoch, ms) in [(1, 100), (2, 20), (2, 10), (2, 40)] {
             c.record(Event {
+                duration: None,
                 source: None,
                 epoch,
                 stage: Stage::Decoded,
@@ -333,6 +406,7 @@ mod tests {
         let mut c = Collector::new(2, t);
         for stage in [Stage::Decoded, Stage::Paced, Stage::Published] {
             c.record(Event {
+                duration: None,
                 epoch: 2,
                 stage,
                 at: t,
@@ -344,6 +418,7 @@ mod tests {
         assert_eq!(s.paced.last_source, s.published.last_source);
         assert_eq!(s.published.mapped_outputs, 1);
         c.record(Event {
+            duration: None,
             epoch: 2,
             stage: Stage::Decoded,
             at: t + WINDOW,
@@ -359,6 +434,33 @@ mod tests {
         let migrated: StageStats = serde_json::from_str(old).unwrap();
         assert!(migrated.last_source.is_none());
         assert_eq!(migrated.mapped_outputs, 0);
+    }
+
+    #[test]
+    fn residence_and_cpu_work_are_observed_independently_then_become_unavailable_when_idle() {
+        let t = Instant::now();
+        let mut c = Collector::new(1, t);
+        for (stage, us) in [(Stage::Consumed, 1500), (Stage::GpuPrepared, 200)] {
+            c.record(Event {
+                epoch: 1,
+                stage,
+                at: t,
+                source: None,
+                duration: Some(Duration::from_micros(us)),
+            });
+        }
+        let s = c.snapshot(t + WINDOW);
+        assert_eq!(s.consumed.work.unwrap().avg_ms, 1.5);
+        assert_eq!(s.gpu_prepared.work.unwrap().max_ms, 0.2);
+        assert!(s.published.work.is_none());
+        assert_eq!(c.snapshot(t + WINDOW + Duration::from_millis(20)), s);
+        let idle = c.snapshot(t + WINDOW * 2);
+        assert_eq!(idle.consumed.fps, Some(0.0));
+        assert!(idle.consumed.work.is_none());
+        let old = r#"{"decoded":{},"paced":{},"published":{},"omitted":0}"#;
+        let migrated: OutputStats = serde_json::from_str(old).unwrap();
+        assert!(migrated.consumed.fps.is_none());
+        assert!(migrated.gpu_prepared.work.is_none());
     }
 
     #[test]

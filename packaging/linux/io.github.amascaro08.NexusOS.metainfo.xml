@@ -28,6 +28,9 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.38" date="2026-12-01">
+      <description><p>Reject verified stale frames and measure mailbox acquisition and GPU preparation.</p></description>
+    </release>
     <release version="0.1.37" date="2026-12-01">
       <description><p>Preserve decoder source identity and require release hardware test instructions.</p></description>
     </release>

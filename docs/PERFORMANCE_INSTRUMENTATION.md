@@ -2,13 +2,16 @@
 
 ## Current output increment
 
-Three independent callback boundaries are observed:
+Five independent callback boundaries are observed:
 
 | Boundary | Meaning | Does not measure |
 | --- | --- | --- |
 | Decoded | Entry to decoder output callback, before RGB/pacer work; verified source metadata when supplied | Isolated asynchronous GPU decode execution time |
 | Optional pacer release | Due decoded output accepted for delivery by the pacer | Unpaced bypass, GPU/display timing |
-| Mailbox publish | After the mailbox sink returns following frame publication/callback | Mailbox consumption, GPU upload/submission, compositor or scanout |
+| Mailbox publish | Immediately after accepted triple-buffer publication | Mailbox consumption, GPU upload/submission, compositor or scanout |
+
+| Mailbox acquisition | First reader update that acquires a newly published frame | Redraws of retained frames, rendering or display |
+| GPU preparation | Successful renderer prepare callback; CPU duration of preparation | Actual queue submission, GPU execution or display |
 
 Each stage retains the last 256 intervals in microseconds and reports milliseconds:
 average, nearest-rank p50/p95/p99/max. Zero intervals from bursts are retained.
@@ -19,7 +22,7 @@ last callback grows. Silence is sampled at one Hz; it is not an exact freeze ons
 An entirely unobserved stage has no silence measurement. Optional-pacer output is
 zero when bypassed; it must not be interpreted as a failed video stage.
 
-A fixed 256-event channel serves all three producers. `try_send` never waits for the
+A fixed 256-event channel serves all observed boundaries. `try_send` never waits for the
 host; overflow drops only telemetry. App-lifetime omissions explicitly make callback
 counts incomplete. The host drains at most 256 events per existing poll and sorts fixed
 arrays only at one-second publication. No new timer/thread, GPU readback, network
@@ -52,8 +55,9 @@ unchanged: a cadence gap alone does not prove Wi-Fi, GPU or display failure.
 - RTP timing/assembly/ordered release and paired decoder input queue/call timing exist.
 - Native FFmpeg complete-AU and VideoToolbox paths preserve verified input association.
   Arbitrary byte-stream parsing or a backend that omits metadata remains unknown.
-- Mailbox consumption/overwrites, GPU texture/import and render submission cadence need
-  independent observations; existing render-completion age is an upper-bound estimate.
+- Mailbox acquisition, exact unread overwrites and CPU GPU-preparation work are observed.
+  Separate texture-import/upload timings and actual render submission cadence remain
+  future work; existing render-completion age is an upper-bound estimate.
 - Actual presentation/displayed FPS and compositor feedback are **unavailable**.
 - Adaptive pacing/jitter/bitrate changes depend on trustworthy observations and
   deterministic impairment comparisons; this increment does not change those policies.
@@ -109,3 +113,38 @@ drain, reset and RTP wrap. Additional tests cover duplicate timestamps, bounded 
 unknown backend metadata, arbitrary byte streams, fallback resubmission, queue/reset
 handoff, native macOS callbacks and old-report compatibility. Original Ally VA-API
 validation and matched battery/performance measurements remain pending.
+
+## Mailbox and generation boundaries (0.1.38)
+
+The triple buffer's atomic publish result counts an overwritten unread value. The
+writer separately tracks whether that value was a frame or a clear marker. Publishing
+a new frame over an unread frame increments overwrites; clearing an unread frame
+increments cleared-unread; replacing a clear marker increments neither. Consumer
+acquisition is counted once per new published frame, including `latest`; repeated
+redraws of its retained Arc do not count again. Concurrent counters are sampled
+independently, so only a quiescent final snapshot supports exact accounting identities.
+
+Each entry carries an entry-ready Instant captured immediately before publication.
+First acquisition measures entry-ready-to-reader handoff; it can include producer
+pre-publication scheduling and UI delay. This is an upper bound on residence after
+the atomic publication, not total decoder-to-display latency. Publication cadence
+likewise observes the post-publication callback, rather than timing the atomic exchange.
+GPU callback timing covers CPU renderer preparation, including resource lookup/import/
+upload/encoding work inside that call. It excludes separate UI target setup and does
+not isolate GPU execution, actual queue submission or compositor timing. Failed/skipped
+preparation is not counted as successful preparation. GPU timing remains unavailable
+on the CPU image fallback. Per-window work samples become unavailable when none occur.
+
+The decoder and mailbox share the same generation counter. Known old output is rejected
+at publication; cached known-old pictures are hidden on reader acquisition, and queued
+old GPU callbacks are skipped before touching the renderer. Such skips do not increment
+GPU errors or cause CPU fallback. Earlier decoder/pacer observations can still record
+an old output before the mailbox rejects it. Checks are admission boundaries, not a
+cancellation barrier for work already submitted or a guarantee against every in-flight
+reset race. Unknown source identity preserves the existing flush/clear fallback.
+
+Mailbox counts are app-lifetime atomics sampled at most once per second using the
+existing host poll; their first sample is unavailable until observed. Logs include
+bounded five-second summaries during an active session, and reports include only the
+latest numeric counter snapshot. Observers copy only source/timing metadata and never access pixels or retain an
+extra frame. No new timer/thread, readback, network request or unbounded queue is introduced. Original Ally performance/power acceptance is pending.

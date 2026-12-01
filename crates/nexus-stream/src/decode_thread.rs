@@ -182,7 +182,7 @@ impl Timings {
 #[derive(Default)]
 struct Shared {
     timings: Timings,
-    generation: AtomicU32,
+    generation: Arc<AtomicU32>,
     want_keyframe: AtomicBool,
     frames: AtomicU32,
     errors: AtomicU32,
@@ -271,7 +271,10 @@ impl DecodeThread {
         F: FnOnce(FrameSink) -> D + Send + 'static,
     {
         let (tx, rx) = crossbeam_channel::bounded::<Msg>(QUEUE_DEPTH);
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            generation: mailbox.generation_guard(),
+            ..Shared::default()
+        });
         let mailbox = Arc::new(Mutex::new(mailbox));
         let thread_shared = Arc::clone(&shared);
         let handle = std::thread::Builder::new()
@@ -389,17 +392,14 @@ fn frame_sink(
     on_frame: Option<FrameCallback>,
 ) -> FrameSink {
     Box::new(move |frame| {
+        let latency = frame.decode_latency();
+        let resolution = (u64::from(frame.width) << 32) | u64::from(frame.height);
+        if !mailbox.lock().submit_checked(frame) {
+            return;
+        }
         shared.frames.fetch_add(1, Ordering::Relaxed);
-        Shared::record(
-            &shared.decode_sum_us,
-            &shared.decode_max_us,
-            frame.decode_latency(),
-        );
-        shared.resolution.store(
-            (u64::from(frame.width) << 32) | u64::from(frame.height),
-            Ordering::Relaxed,
-        );
-        mailbox.lock().submit(frame);
+        Shared::record(&shared.decode_sum_us, &shared.decode_max_us, latency);
+        shared.resolution.store(resolution, Ordering::Relaxed);
         if let Some(cb) = on_frame.as_ref() {
             cb();
         }
@@ -497,6 +497,7 @@ mod tests {
         log: Arc<Mutex<Vec<Vec<u8>>>>,
         delay_ms: Arc<Delay>,
         flushes: Arc<AtomicU32>,
+        gate: Option<(Sender<()>, Receiver<()>)>,
     }
 
     impl VideoDecoder for FakeDecoder {
@@ -512,6 +513,10 @@ mod tests {
             // Log before the simulated decode time so a test that waits for the log entry
             // gets the whole delay as its window to act while this access unit is "busy".
             self.log.lock().push(au.to_vec());
+            if let Some((entered, resume)) = &self.gate {
+                entered.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
             let delay = self.delay_ms.load(Ordering::Relaxed);
             if delay > 0 {
                 std::thread::sleep(Duration::from_millis(delay));
@@ -553,6 +558,9 @@ mod tests {
     }
 
     fn harness(delay_ms: u64) -> Harness {
+        harness_with_gate(delay_ms, None)
+    }
+    fn harness_with_gate(delay_ms: u64, gate: Option<(Sender<()>, Receiver<()>)>) -> Harness {
         let (writer, reader) = FrameMailbox::open();
         let log = Arc::new(Mutex::new(Vec::new()));
         let delay = Arc::new(Delay::new(delay_ms));
@@ -574,6 +582,7 @@ mod tests {
                 log: log2,
                 delay_ms: delay2,
                 flushes: flushes2,
+                gate,
             },
         );
         Harness {
@@ -595,6 +604,34 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn reset_during_known_decode_rejects_the_late_frame_without_a_repaint() {
+        let (entered, decoding) = crossbeam_channel::bounded(1);
+        let (resume, wait) = crossbeam_channel::bounded(1);
+        let mut h = harness_with_gate(0, Some((entered, wait)));
+        let source = AccessUnitTiming {
+            rtp_timestamp: 100,
+            first_packet_ms: 1,
+            complete_ms: 2,
+            emitted_ms: 3,
+        };
+        h.thread.submit_observed(&[1], Instant::now(), Some(source));
+        decoding.recv_timeout(Duration::from_secs(5)).unwrap();
+        h.thread.reset();
+        resume.send(()).unwrap();
+        wait_until(|| h.flushes.load(Ordering::Relaxed) > 0);
+        assert_eq!(h.repaints.load(Ordering::Relaxed), 0);
+        assert!(h.reader.latest().is_none());
+        assert_eq!(h.reader.stats().stale_rejected, 1);
+        h.thread.submit_observed(&[2], Instant::now(), Some(source));
+        decoding.recv_timeout(Duration::from_secs(5)).unwrap();
+        resume.send(()).unwrap();
+        wait_until(|| h.repaints.load(Ordering::Relaxed) == 1);
+        let frame = h.reader.take_latest().unwrap();
+        assert_eq!(frame.source.unwrap().generation, 1);
+        assert_eq!(h.reader.stats().published, 1);
     }
 
     #[test]

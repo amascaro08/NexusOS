@@ -34,7 +34,10 @@ pub mod ffmpeg;
 pub use audio_out::{
     AudioBackend, AudioCounters, AudioOutput, CpalBackend, OutputStream, PcmFormat, PcmSource,
 };
-pub use decoder::{FrameMailbox, FrameSink, MailboxReader, MailboxWriter, VideoDecoder};
+pub use decoder::{
+    FrameGuard, FrameMailbox, FrameObserver, FrameSink, FrameStage, MailboxReader, MailboxStats,
+    MailboxWriter, VideoDecoder,
+};
 pub use error::{Error, Result};
 pub use fallback::{
     Backend, FallbackConfig, FallbackDecoder, FallbackStatus, SESSION_CREATION_CALLS, SwitchReason,

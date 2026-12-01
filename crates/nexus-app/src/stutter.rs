@@ -126,6 +126,8 @@ pub struct StutterReport {
     /// Latest one-Hz callback summary, not a per-event display measurement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_output_timing: Option<crate::output_timing::OutputStats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_mailbox_counts: Option<crate::output_timing::MailboxCounts>,
     pub samples: VecDeque<Sample>,
     pub events: VecDeque<Event>,
 }
@@ -228,6 +230,7 @@ impl Monitor {
             last_assembled: None,
             last_recorded_input: None,
             last_output_timing: None,
+            last_mailbox_counts: None,
             samples: VecDeque::with_capacity(SAMPLES),
             events: VecDeque::with_capacity(EVENTS),
         });
@@ -346,6 +349,9 @@ impl Monitor {
         self.sampled_at = now;
         let r = self.report.as_mut().expect("due requires a report");
         r.last_output_timing = s.output_timing.decoded.silence_ms.map(|_| s.output_timing);
+        r.last_mailbox_counts = s
+            .mailbox_stats
+            .map(crate::output_timing::MailboxCounts::from);
         r.last_assembled = d.last_assembled;
         r.last_recorded_input = d.last_decode_input.map(InputTrace::from);
         r.width = s.resolution_width();
@@ -539,12 +545,27 @@ mod tests {
             max_ms: 50.0,
             fps: Some(59.12345678912345),
             silence_ms: Some(1000),
+            work: Some(crate::output_timing::WorkStats {
+                samples: 60,
+                avg_ms: 1.1,
+                max_ms: 2.2,
+            }),
         };
         report.last_output_timing = Some(crate::output_timing::OutputStats {
             decoded: stage,
             paced: stage,
             published: stage,
+            consumed: stage,
+            gpu_prepared: stage,
             omitted: u64::MAX,
+        });
+        report.last_mailbox_counts = Some(crate::output_timing::MailboxCounts {
+            published: u64::MAX,
+            consumed: u64::MAX,
+            overwritten: u64::MAX,
+            cleared_unread: u64::MAX,
+            stale_rejected: u64::MAX,
+            stale_render_skipped: u64::MAX,
         });
         assert_eq!(report.samples.len(), SAMPLES);
         assert_eq!(report.events.len(), EVENTS);
@@ -560,6 +581,7 @@ mod tests {
         fields.remove("last_assembled");
         fields.remove("last_recorded_input");
         fields.remove("last_output_timing");
+        fields.remove("last_mailbox_counts");
         for sample in fields.get_mut("samples").unwrap().as_array_mut().unwrap() {
             for name in [
                 "pacer_evictions",
@@ -574,6 +596,7 @@ mod tests {
         let migrated: StutterReport = serde_json::from_value(old).unwrap();
         assert!(migrated.last_recorded_input.is_none());
         assert!(migrated.last_output_timing.is_none());
+        assert!(migrated.last_mailbox_counts.is_none());
         assert!(
             migrated.samples[0].packet_assembly_ms.is_none(),
             "unknown old measurements must not become zero"

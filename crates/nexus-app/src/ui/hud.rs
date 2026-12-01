@@ -417,6 +417,42 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
                     )
                 }),
         ),
+        (
+            "Mailbox acquisition · FPS / p95 / p99 / max",
+            output_text(s.output_timing.consumed),
+        ),
+        (
+            "Mailbox handoff · avg / max",
+            work_text(s.output_timing.consumed.work),
+        ),
+        (
+            "GPU preparation · callbacks / s",
+            s.output_timing
+                .gpu_prepared
+                .fps
+                .map_or("Waiting…".into(), |n| format!("{n:.1}")),
+        ),
+        (
+            "GPU prepare CPU time · avg / max",
+            work_text(s.output_timing.gpu_prepared.work),
+        ),
+        (
+            "Mailbox overwrites / cleared unread · app",
+            s.mailbox_stats.map_or("Waiting…".into(), |m| {
+                format!("{} / {}", m.overwritten, m.cleared_unread)
+            }),
+        ),
+        (
+            "Known stale mailbox frames rejected · app",
+            s.mailbox_stats
+                .map_or("Waiting…".into(), |m| m.stale_rejected.to_string()),
+        ),
+        (
+            "Stale GPU callbacks skipped · app",
+            s.mailbox_stats
+                .map_or("Waiting…".into(), |m| m.stale_render_skipped.to_string()),
+        ),
+        ("Actual GPU submission cadence", "Unavailable".into()),
         ("Displayed FPS", "Unavailable".into()),
         ("Compositor / display timing", "Unavailable".into()),
         ("Audio packets lost", s.stats.audio_packets_lost.to_string()),
@@ -431,6 +467,15 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             },
         ),
     ]
+}
+
+fn work_text(work: Option<crate::output_timing::WorkStats>) -> String {
+    work.map_or("Unavailable".into(), |w| {
+        format!(
+            "{:.2} / {:.2} ms ({} samples)",
+            w.avg_ms, w.max_ms, w.samples
+        )
+    })
 }
 
 fn output_text(s: crate::output_timing::StageStats) -> String {
