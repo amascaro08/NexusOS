@@ -2450,6 +2450,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn remote_play_resolution_ceiling_never_upgrades_a_lower_profile() {
+        for (profile, home, expected) in [
+            ("p720", true, StreamResolutionMode::P720),
+            ("p1440", true, StreamResolutionMode::P1080),
+            ("p1440", false, StreamResolutionMode::P1440),
+        ] {
+            let fake = Arc::new(FakeTransport::new());
+            let controller = StreamController::new(
+                None,
+                None,
+                fake as Arc<dyn Transport>,
+                StreamSettings {
+                    resolution_profile: profile.to_owned(),
+                    home_max_resolution: "p1080".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            controller.state.lock().home = home;
+            controller.refresh_preferences();
+            assert_eq!(controller.orchestrator().preferences().resolution, expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn start_cloud_stream_without_auth_fails_and_stop_tears_down() {
         let fake = Arc::new(FakeTransport::new());
         let controller = StreamController::new(

@@ -3,6 +3,9 @@
 //! Shared streaming protocol value types: data-channel specs, peer connection
 //! and stream lifecycle states, typed stream errors and stats snapshots.
 
+/// H.264 RTP clock required by RFC 6184; also used by native codec registration.
+pub const H264_RTP_CLOCK_HZ: u32 = 90_000;
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

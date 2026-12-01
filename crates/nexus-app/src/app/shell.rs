@@ -838,9 +838,35 @@ impl App {
                 }
             }
             DashAction::SubmitStutterReport => {
-                if let Some(r) = &self.nexus.reporter {
-                    r.send(crate::reporting::Command::Submit);
-                }
+                let active = self.controllers.stream.with(|s| s.active);
+                let report = active.then(|| self.nexus.stutter.snapshot()).flatten();
+                let feedback = if let Some(r) = &self.nexus.reporter {
+                    if active {
+                        if let Some(report) = report {
+                            if r.enqueue(crate::reporting::Command::SubmitReport(Box::new(report)))
+                            {
+                                "Current report queued; upload waits until disconnect".to_owned()
+                            } else {
+                                r.status()
+                            }
+                        } else {
+                            "No current report yet; mark a stutter first".to_owned()
+                        }
+                    } else {
+                        let saved = self.nexus.last_stutter_report.clone();
+                        let command = saved.map_or(crate::reporting::Command::Submit, |report| {
+                            crate::reporting::Command::SubmitReport(Box::new(report))
+                        });
+                        if r.enqueue(command) {
+                            "Checking saved report; upload status is shown below Submit".to_owned()
+                        } else {
+                            r.status()
+                        }
+                    }
+                } else {
+                    "Reporting is unavailable; use Save logs for diagnostics".to_owned()
+                };
+                self.nexus.dashboard.show_toast(&feedback, now);
             }
             DashAction::Wifi(command) => self.nexus.wifi.send(command),
             DashAction::ResumeStream => self.resume_stream(ctx),
@@ -1270,6 +1296,15 @@ impl App {
                 .as_ref()
                 .map_or("not started".into(), |r| r.backend().label().to_owned()),
         );
+        if let Some(stutter) = self
+            .nexus
+            .stutter
+            .snapshot()
+            .or_else(|| self.nexus.last_stutter_report.clone())
+            && let Ok(body) = stutter.markdown()
+        {
+            report.section("Structured stutter report (local)", body);
+        }
         let stream = self.controllers.stream.read().clone();
         report.section(
             "Last stream",
@@ -1518,6 +1553,18 @@ pub(super) fn ui_zoom(w: f32, h: f32, native: f32) -> f32 {
 #[cfg(test)]
 mod zoom_tests {
     use super::*;
+
+    #[test]
+    fn local_diagnostic_export_includes_the_report_without_github_setup() {
+        let (_fixture, mut app, _, _) = connection_fixture();
+        assert!(app.nexus.reporter.is_none());
+        app.nexus.stutter.begin(0.0, "0.1.39", true, 50, 60);
+        app.nexus.stutter.mark(1.0);
+        app.finish_stutter_report();
+        let text = app.diagnostics_report().render();
+        assert!(text.contains("Structured stutter report (local)"));
+        assert!(text.contains("UserMarker"));
+    }
 
     #[test]
     fn failed_console_load_keeps_backoff_across_in_flight_refresh() {

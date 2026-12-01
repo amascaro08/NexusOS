@@ -1089,6 +1089,9 @@ impl HostCore {
                 title_name,
                 hero_image,
             } => {
+                if self.controller.active() {
+                    return;
+                }
                 self.watchdog.reset(false);
                 {
                     let mut s = self.snapshot.write();
@@ -1101,11 +1104,15 @@ impl HostCore {
                 }
                 self.controller
                     .start_cloud_stream(&title_id, &title_name, &hero_image);
+                self.capture_resolution_request();
             }
             StreamCommand::StartHomeStream {
                 server_id,
                 console_name,
             } => {
+                if self.controller.active() {
+                    return;
+                }
                 self.watchdog.reset(false);
                 {
                     let mut s = self.snapshot.write();
@@ -1116,6 +1123,7 @@ impl HostCore {
                     });
                 }
                 self.controller.start_home_stream(&server_id, &console_name);
+                self.capture_resolution_request();
             }
             StreamCommand::StopStreaming => {
                 self.restart = None;
@@ -1180,6 +1188,15 @@ impl HostCore {
             }
         }
         self.poll();
+    }
+
+    fn capture_resolution_request(&self) {
+        let profile = nexus_proto::streaming_config::quality_tier_profile(
+            self.controller.orchestrator().preferences().resolution,
+        );
+        self.snapshot.write().requested_size = Some((profile.width, profile.height));
+        tracing::info!(target: "StreamResolution", requested_width = profile.width, requested_height = profile.height,
+            "Local startup resolution request; service output may differ");
     }
 
     /// `setHudEnabled`: writes through to the shared persisted settings (`hud/enabled`)
@@ -1381,6 +1398,8 @@ impl HostCore {
         self.frames.reset();
         let mut snapshot = self.snapshot.write();
         snapshot.video_frame_serial = 0;
+        snapshot.requested_size = None;
+        snapshot.decoded_size = None;
         snapshot.gpu_video = false;
         snapshot.output_height = 0;
         snapshot.upscaled = false;
@@ -1436,6 +1455,7 @@ impl HostCore {
             snapshot.native_video = controller.native_video();
             snapshot.pipeline_stats_ready = report.generation > 0;
             snapshot.decode_stats = report.decode;
+            snapshot.decoded_size = self.decoder.decoded_resolution();
             snapshot.video_stats = report.video;
             snapshot.decoded_available_serial =
                 self.frames.available_serial.load(Ordering::Relaxed);
@@ -2085,6 +2105,37 @@ mod tests {
     /// `decodedResolutionOverridesServerMetadata` through the host: the decode thread's
     /// size goes to the orchestrator as `RuntimeSignal::DecodedResolution`, is folded in
     /// by the stats poll and reaches the snapshot via `StatsChanged`.
+    #[test]
+    fn launch_request_is_captured_separately_from_later_preferences_and_output() {
+        let mut h = harness();
+        // Keep the fake auth failure unpolled while testing local launch metadata.
+        h.core.controller.start_cloud_stream("test", "test", "");
+        h.core.capture_resolution_request();
+        assert_eq!(h.handle.read().requested_size, Some((1920, 1080)));
+        let settings = AppSettings {
+            resolution_profile: "720p".into(),
+            ..Default::default()
+        };
+        h.core.apply_settings(&settings);
+        h.core.handle_command(StreamCommand::StartHomeStream {
+            server_id: "ignored".into(),
+            console_name: "ignored".into(),
+        });
+        assert!(
+            !h.handle.read().is_home,
+            "an ignored duplicate start must preserve session context"
+        );
+        assert_eq!(h.handle.read().requested_size, Some((1920, 1080)));
+        h.core.decoder.submit(&[80, 45], Instant::now());
+        assert!(wait_for(|| h.core.decoder.decoded_resolution().is_some()));
+        h.core.sync_snapshot();
+        assert_eq!(h.handle.read().decoded_size, Some((1280, 720)));
+        assert_eq!(h.handle.read().requested_size, Some((1920, 1080)));
+        h.core.on_stream_ended();
+        assert!(h.handle.read().requested_size.is_none());
+        assert!(h.handle.read().decoded_size.is_none());
+    }
+
     #[test]
     fn decoded_resolution_overrides_server_metadata() {
         let mut h = harness();

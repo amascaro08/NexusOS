@@ -285,7 +285,7 @@ fn media_engine(config: &StreamingConfig) -> Result<MediaEngine> {
     let mut media = MediaEngine::default();
     media.register_codec(RTCRtpCodecParameters {
         rtp_codec: RTCRtpCodec {
-            mime_type: "video/H264".into(), clock_rate: 90_000,
+            mime_type: "video/H264".into(), clock_rate: nexus_proto::streaming_types::H264_RTP_CLOCK_HZ,
             sdp_fmtp_line: format!("level-asymmetry-allowed=1;packetization-mode=1;profile-level-id={profile};max-fs={max_fs};max-mbps={max_mbps}"),
             rtcp_feedback: [("nack", ""), ("nack", "pli"), ("goog-remb", "")].into_iter()
                 .map(|(typ, parameter)| RTCPFeedback { typ: typ.into(), parameter: parameter.into() }).collect(),

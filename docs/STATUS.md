@@ -1,6 +1,24 @@
 # Development status
 
-_Last reviewed: 2026-12-01 · version 0.1.38 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-01 · version 0.1.39 (hardware baseline: 0.1.24)_
+
+v0.1.39 adds observation-only nominal RTP mapping with bounded wrap/reorder/reset
+handling; playback scheduling remains unchanged. Startup requested size, accepted
+decoded size and local FSR output are separate, and the input-gap label explains
+its retained ~5-second window. Manual reporting now shows immediate feedback/status,
+queues previewed data and preserves attempt guards; Save logs includes the structured
+report without GitHub setup. See CHANGELOG for the physical checklist. Local validation: 964 workspace Rust tests
+and nine packaging tests pass; formatting and workspace clippy pass with existing
+macOS warnings. Linux CI/package validation remain required publication gates.
+
+Latest owner observations: the latest installed build sustained hotspot Remote Play,
+but startup was slower than the website and the HUD showed 720p → 1440p FSR. Selected
+profile was uncertain; no timed comparison or new export establishes the negotiated
+request or cause. A local visible picture pause coincided with a retained 415 ms
+input maximum. Preview opens a report, but Submit showed no feedback and no issue
+was found when checked. Upload failure and stutter causes remain unconfirmed; the
+new reporting feedback and local export path need original Ally validation. These
+observations do not establish measured battery savings or complete timing acceptance.
 
 v0.1.38 observes mailbox acquisition/handoff and CPU GPU-preparation work, counts
 unread overwrite/clear events, and rejects verified stale generations at mailbox and

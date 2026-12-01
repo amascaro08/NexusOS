@@ -353,3 +353,15 @@ Tests cover blocked later frames, duplicates, sequence/RTP wrap, late recovery, 
 and IDR recovery, window reset, generation/diagnostic overflow pairing, actual decode
 thread handoff, report bounds and older cached-report compatibility. The owner reported
 v0.1.30 worked well; no new hardware power or timing measurements were supplied.
+
+## v0.1.39 observation and reporting increment
+
+The new nominal RTP clock consumes accepted publication metadata only and does not
+replace decoded-arrival pacing. Deterministic drift/wrap/discontinuity simulations
+precede any active timestamp scheduler. GPU/display feedback remains unavailable.
+Requested, decoded and upscaled resolution and retained input-gap windows are distinct.
+Owner feedback reports sustained hotspot playback with slow startup, 720p → 1440p FSR,
+and a local visible pause with a retained 415 ms input maximum; causes and power impact
+remain unmeasured. Manual report feedback/local export now make missing GitHub reports
+investigable without publishing raw logs or weakening token/duplicate-attempt controls.
+See PERFORMANCE_INSTRUMENTATION, STUTTER_REPORTING and the current release checklist.

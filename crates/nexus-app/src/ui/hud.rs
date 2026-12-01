@@ -81,7 +81,10 @@ pub fn hud_items(s: &StreamSnapshot) -> Vec<HudItem> {
 /// `nativeVideoEnabled == false` meant, which the Qt HUD never showed).
 pub fn hud_items_for_path(s: &StreamSnapshot, cpu_video: bool) -> Vec<HudItem> {
     let mut items = Vec::with_capacity(11);
-    let height = s.resolution_height();
+    let height = s
+        .decoded_size
+        .and_then(|(_, h)| i32::try_from(h).ok())
+        .unwrap_or_else(|| s.resolution_height());
     if height > 0 {
         let mut text = format!("{height}p");
         if s.upscaled && s.output_height > 0 {
@@ -104,7 +107,7 @@ pub fn hud_items_for_path(s: &StreamSnapshot, cpu_video: bool) -> Vec<HudItem> {
     let gap = s.decode_stats.max_submit_gap_ms;
     if gap > 0 && fps > 0.0 {
         items.push(HudItem::new(
-            format!("submit gap {gap} ms"),
+            format!("input max (~5s) {gap} ms"),
             frame_gap_color(gap),
         ));
     }
@@ -307,6 +310,27 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
     let limit = s.stats.bitrate_limit_kbps;
     vec![
         (
+            "Startup resolution request · not a guarantee",
+            size_text(s.requested_size),
+        ),
+        ("Latest decoded frame size", size_text(s.decoded_size)),
+        (
+            "Reported stream size",
+            if s.resolution_width() > 0 && s.resolution_height() > 0 {
+                format!("{} × {}", s.resolution_width(), s.resolution_height())
+            } else {
+                "Unavailable".into()
+            },
+        ),
+        (
+            "Local output height · includes upscaling",
+            if s.output_height > 0 {
+                format!("{}p", s.output_height)
+            } else {
+                "Unavailable".into()
+            },
+        ),
+        (
             "Bitrate limit (packet loss)",
             if limit > 0 {
                 format!("{:.1} Mbps", f64::from(limit) / 1000.0)
@@ -316,6 +340,14 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
         ),
         ("Video packets lost", v.lost_packets.to_string()),
         ("Incomplete video frames dropped", v.dropped.to_string()),
+        (
+            "Latest input-window max gap · ~1s",
+            format!("{} ms", d.window_submit_gap_ms),
+        ),
+        (
+            "Retained health-window max gap · ~5s",
+            format!("{} ms", d.max_submit_gap_ms),
+        ),
         ("Decode queue drops", d.dropped_full.to_string()),
         ("Frames skipped during recovery", d.gated.to_string()),
         ("Frames without a decoder", d.unavailable.to_string()),
@@ -452,6 +484,53 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             s.mailbox_stats
                 .map_or("Waiting…".into(), |m| m.stale_render_skipped.to_string()),
         ),
+        (
+            "Nominal RTP clock · last observation",
+            s.output_timing.rtp_clock.map_or("Waiting…".into(), |c| {
+                format!(
+                    "{} Hz / {}",
+                    c.nominal_rate_hz,
+                    c.last_event
+                        .map_or("Waiting…", crate::rtp_clock::ClockEvent::label)
+                )
+            }),
+        ),
+        (
+            "Latest RTP step · not source FPS",
+            s.output_timing
+                .rtp_clock
+                .and_then(|c| c.last_step_ms)
+                .map_or("Unavailable".into(), |ms| format!("{ms:.3} ms")),
+        ),
+        (
+            "Largest mapped forward RTP step · epoch",
+            s.output_timing
+                .rtp_clock
+                .and_then(|c| c.max_step_ms)
+                .map_or("Unavailable".into(), |ms| format!("{ms:.3} ms")),
+        ),
+        (
+            "RTP publication phase · not latency",
+            s.output_timing
+                .rtp_clock
+                .and_then(|c| c.last_phase_ms)
+                .map_or("Unavailable".into(), |ms| format!("{ms:+.3} ms")),
+        ),
+        (
+            "Observed repeated RTP / input",
+            s.output_timing.rtp_clock.map_or("Waiting…".into(), |c| {
+                format!("{} / {}", c.repeated_timestamps, c.repeated_inputs)
+            }),
+        ),
+        (
+            "RTP reanchors · gen / idle / jump / phase",
+            s.output_timing.rtp_clock.map_or("Waiting…".into(), |c| {
+                format!(
+                    "{} / {} / {} / {}",
+                    c.generation_resets, c.idle_resets, c.discontinuity_resets, c.phase_reanchors
+                )
+            }),
+        ),
         ("Actual GPU submission cadence", "Unavailable".into()),
         ("Displayed FPS", "Unavailable".into()),
         ("Compositor / display timing", "Unavailable".into()),
@@ -467,6 +546,10 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             },
         ),
     ]
+}
+
+fn size_text(size: Option<(u32, u32)>) -> String {
+    size.map_or("Unavailable".into(), |(w, h)| format!("{w} × {h}"))
 }
 
 fn work_text(work: Option<crate::output_timing::WorkStats>) -> String {
@@ -546,7 +629,7 @@ impl StreamHud {
                                 graph(ui, label, &history, index);
                             }
                             ui.small("RTT is network round-trip time, not input-to-screen latency. Gaps mean no measurement.");
-                            ui.small("Input FPS and submit gap measure accepted decoder submissions. Render age is an upper-bound estimate at GPU completion. Actual display timing is unavailable; these values alone cannot identify a stutter cause.");
+                            ui.small("Input FPS and input max measure accepted decoder submissions. Input max retains the last published ~5-second window until the next update; it is not current latency. Render age is an upper-bound estimate at GPU completion. Actual display timing is unavailable; these values alone cannot identify a stutter cause.");
                             ui.small("Cadence: last 256 observed intervals, in milliseconds. A stopped stage retains its last intervals; zero FPS indicates no output in the latest stats window. Decode call duration includes synchronous submission, not asynchronous GPU execution.");
                         });
                     });
@@ -733,13 +816,34 @@ mod tests {
     }
 
     #[test]
+    fn requested_decoded_and_local_output_sizes_remain_distinct() {
+        let mut s = sample();
+        s.pipeline_stats_ready = true;
+        s.requested_size = Some((1920, 1080));
+        s.decoded_size = Some((1280, 720));
+        s.stats.negotiated_width = 1920;
+        s.stats.negotiated_height = 1080;
+        s.output_height = 1440;
+        s.upscaled = true;
+        s.upscaler_label = "FSR".into();
+        let rows = detail_rows(&s);
+        assert!(rows.contains(&(
+            "Startup resolution request · not a guarantee",
+            "1920 × 1080".into()
+        )));
+        assert!(rows.contains(&("Latest decoded frame size", "1280 × 720".into())));
+        assert!(rows.contains(&("Local output height · includes upscaling", "1440p".into())));
+        assert!(hud_text(&hud_items(&s)).contains("720p → 1440p FSR"));
+    }
+
+    #[test]
     fn submission_cadence_does_not_claim_display_measurements() {
         let mut s = sample();
         s.pipeline_stats_ready = true;
         s.decode_stats.max_submit_gap_ms = 48;
         let text = hud_text(&hud_items(&s));
         assert!(text.contains("60 input fps"));
-        assert!(text.contains("submit gap 48 ms"));
+        assert!(text.contains("input max (~5s) 48 ms"));
         assert!(text.contains("render ≤19 ms"));
         let rows = detail_rows(&s);
         assert!(rows.contains(&("Displayed FPS", "Unavailable".into())));

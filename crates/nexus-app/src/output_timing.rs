@@ -77,6 +77,8 @@ pub struct OutputStats {
     pub published: StageStats,
     pub consumed: StageStats,
     pub gpu_prepared: StageStats,
+    /// Observation-only nominal RTP mapping at accepted mailbox publication.
+    pub rtp_clock: Option<crate::rtp_clock::ClockStats>,
     /// App-lifetime telemetry omissions, not lost video frames.
     pub omitted: u64,
 }
@@ -189,7 +191,7 @@ impl OutputTiming {
             tracing::info!(target: "VideoOutputTiming",
                 decoded = ?stats.decoded, pacer_release = ?stats.paced,
                 mailbox_publish = ?stats.published, mailbox_consume = ?stats.consumed,
-                gpu_prepared = ?stats.gpu_prepared, telemetry_omitted = stats.omitted,
+                gpu_prepared = ?stats.gpu_prepared, nominal_rtp_clock = ?stats.rtp_clock, telemetry_omitted = stats.omitted,
                 "Callback cadence (not display timing)");
         }
         stats
@@ -293,6 +295,8 @@ struct Collector {
     window_start: Instant,
     next_log: Instant,
     stages: [History; 5],
+    clock: crate::rtp_clock::RtpClock,
+    clock_snapshot: Option<crate::rtp_clock::ClockStats>,
 }
 
 impl Collector {
@@ -302,10 +306,25 @@ impl Collector {
             window_start: now,
             next_log: now + WINDOW * 5,
             stages: std::array::from_fn(|_| History::default()),
+            clock: crate::rtp_clock::RtpClock::new(nexus_proto::streaming_types::H264_RTP_CLOCK_HZ)
+                .expect("the registered H264 clock rate is nonzero"),
+            clock_snapshot: None,
         }
     }
     fn record(&mut self, event: Event) {
         if event.epoch == self.epoch {
+            if matches!(event.stage, Stage::Published) {
+                if let Some(source) = event.source {
+                    self.clock.observe(
+                        event.at,
+                        source.generation,
+                        source.input_id,
+                        source.rtp_timestamp,
+                    );
+                } else {
+                    self.clock.missing_source();
+                }
+            }
             let stage = &mut self.stages[event.stage as usize];
             stage.record(event.at);
             stage.mapped_outputs += u64::from(event.source.is_some());
@@ -325,6 +344,9 @@ impl Collector {
             self.stages.each_mut().map(|s| s.summarize(elapsed, now));
         if elapsed >= WINDOW {
             self.window_start = now;
+            let clock = self.clock.stats();
+            self.clock_snapshot =
+                (clock.known_observations > 0 || clock.missing_source > 0).then_some(clock);
         }
         OutputStats {
             decoded,
@@ -332,6 +354,7 @@ impl Collector {
             published,
             consumed,
             gpu_prepared,
+            rtp_clock: self.clock_snapshot,
             omitted: 0,
         }
     }
@@ -461,6 +484,73 @@ mod tests {
         let migrated: OutputStats = serde_json::from_str(old).unwrap();
         assert!(migrated.consumed.fps.is_none());
         assert!(migrated.gpu_prepared.work.is_none());
+    }
+
+    #[test]
+    fn source_clock_observes_only_accepted_publications_and_publishes_at_one_hz() {
+        let t = Instant::now();
+        let mut c = Collector::new(1, t);
+        let mut source = SourceTrace {
+            input_id: 1,
+            generation: 0,
+            rtp_timestamp: 0,
+            first_packet_ms: 0,
+            complete_ms: 1,
+            emitted_ms: 2,
+        };
+        c.record(Event {
+            epoch: 1,
+            stage: Stage::Published,
+            source: Some(source),
+            at: t,
+            duration: None,
+        });
+        source.input_id = 2;
+        source.rtp_timestamp = 1500;
+        c.record(Event {
+            epoch: 1,
+            stage: Stage::Published,
+            source: Some(source),
+            at: t + Duration::from_millis(17),
+            duration: None,
+        });
+        // Old decoded output that never publishes must not reset the nominal model.
+        source.generation = 99;
+        c.record(Event {
+            epoch: 1,
+            stage: Stage::Decoded,
+            source: Some(source),
+            at: t + Duration::from_millis(18),
+            duration: None,
+        });
+        assert!(
+            c.snapshot(t + Duration::from_millis(20))
+                .rtp_clock
+                .is_none()
+        );
+        let snapshot = c.snapshot(t + WINDOW);
+        let clock = snapshot.rtp_clock.unwrap();
+        assert_eq!(clock.known_observations, 2);
+        assert_eq!(clock.generation_resets, 0);
+        assert_eq!(
+            clock.last_event,
+            Some(crate::rtp_clock::ClockEvent::Forward)
+        );
+        assert!(clock.last_phase_ms.unwrap().abs() < 0.34);
+        c.record(Event {
+            epoch: 1,
+            stage: Stage::Published,
+            source: None,
+            at: t + WINDOW,
+            duration: None,
+        });
+        assert_eq!(c.snapshot(t + WINDOW + Duration::from_millis(20)), snapshot);
+        assert_eq!(
+            c.snapshot(t + WINDOW * 2).rtp_clock.unwrap().missing_source,
+            1
+        );
+        let old: OutputStats = serde_json::from_str(r#"{"decoded":{},"published":{}}"#).unwrap();
+        assert!(old.rtp_clock.is_none());
     }
 
     #[test]

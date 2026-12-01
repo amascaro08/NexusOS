@@ -143,9 +143,10 @@ and paired queue-wait/decode-call microseconds. A raw RTP timestamp can wrap and
 not a globally unique frame ID. Diagnostic overflow can omit newer samples; the count
 is retained. Configuration-only calls have no picture identity.
 
-Identity is not yet mapped to asynchronous/reordered decoder output, the pacer, mailbox,
-GPU or display. Do not treat the input ID or a callback-age estimate as evidence that
-a particular picture was presented. Missing new measurements in old cached reports
+At this historical input-only stage identity was not yet mapped to asynchronous output.
+Version 0.1.37 adds verified native decoder/pacer/mailbox association where available;
+actual display association remains unavailable. Do not treat an input ID or callback
+age as evidence that a particular picture was presented. Missing new measurements in old cached reports
 remain unavailable. Reports may use compact JSON to fit the existing 32 KB data cap;
 the 30-sample/16-event retention bounds and typed privacy allowlist are unchanged.
 
@@ -167,3 +168,20 @@ plus the latest app-lifetime publication/acquisition/overwrite/clear/stale count
 Counts distinguish intentional latest-frame overwrites from network loss. Queue submission
 and display timing remain unavailable. New optional fields preserve older cached reports;
 the same bounds, consent, upload limits and review-on-request policy apply.
+
+## Manual submission and local fallback (0.1.39)
+
+Preview opening confirms a captured report exists, not a successful upload. Submit now
+shows an immediate toast and persistent Upload status directly below the button. After
+disconnect it queues the same in-memory report used by Preview; during gameplay it queues
+a current snapshot and defers credential access/upload until disconnect. Missing reports,
+full/unavailable workers and blocked or previously attempted reports have explicit feedback.
+A later capture of the same report preserves its attempted/blocked flags. Existing public
+upload consent, private token storage, uncertain-POST protection and hourly/daily caps remain.
+
+Save logs includes the validated bounded structured report from the current or last session,
+without GitHub configuration. This is an explicit local diagnostic export; it is not an
+automatic upload of raw logs. If an issue link does not appear, keep the visible status and
+export for review. Never attach tokens. Reports are reviewed when requested, without a
+scheduled reviewer. New optional clock/resolution fields preserve older cached reports and
+the same typed privacy allowlist and 32 KB report cap.

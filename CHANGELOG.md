@@ -2,6 +2,63 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.1.39 — 2026-12-01
+
+- Add observation-only nominal RTP-clock mapping at accepted mailbox publication.
+  Handle timestamp wrap, reordered/repeated timestamps and inputs, missing metadata,
+  decoder generation, idle gaps and confirmed discontinuities with bounded state.
+  Periodic rebasing preserves nominal time; large phase offsets reset the diagnostic
+  reference. Publication phase includes network/decoder/pacer/scheduling effects and
+  is not latency, actual display timing or proof of source-clock drift.
+- Show startup request, latest decoded frame size, reported size and local upscale
+  output separately. Prefer measured decoded size in the compact HUD when available.
+  Clarify that the Remote Play 1080p option is a ceiling; lower profiles stay lower
+  and the service may send less. FSR output does not add native source detail.
+- Label input-gap maxima as retained approximately five-second window observations,
+  with a separate latest input-window maximum in Detailed stats. Preserve phase/step
+  maxima and clock events in local diagnostics and bounded opt-in reports.
+- Make manual stutter submission respond immediately, show upload status beside Submit,
+  and queue the exact previewed report. Explain missing reports, blocked/previous attempts
+  and unavailable workers. Preserve duplicate-attempt guards and gameplay upload deferral.
+  Save logs now includes the bounded structured report without requiring GitHub setup.
+- Active pacing, quality, bitrate, traversal and power defaults remain unchanged.
+  This prepares future timestamp pacing; it does not enable new playback scheduling.
+
+### Test on the ROG Ally
+
+1. Compare with v0.1.38 using the same game/network, resolution profile, brightness,
+   refresh rate and power settings. Play on home Wi-Fi and the phone hotspot, including
+   game loading. Record time to first Xbox picture and whether playback remains sustained.
+2. Check Detailed stats: startup resolution request, latest decoded size and local
+   output should be distinct. A reported 720p → 1440p FSR is local upscaling. For the
+   internal 1080p display, compare a 1080p output target/Balanced profile separately;
+   it requests 1080p but cannot guarantee the service sends it. Do not change settings
+   during a stutter comparison; reconnect when testing a different request profile.
+3. Test Smooth playback off and on. Reconnect once and optionally suspend/resume.
+   Nominal clock resets are observations, not new buffers/delays or proven failures.
+   No additional timing/settings changes should be felt from the clock model itself.
+4. If the picture pauses, mark the perceived stutter and Save logs soon afterwards
+   from Settings → About & diagnostics. Note whether audio/input continued. Input max
+   retains the last published ~5-second window; it is not current latency. Preserve
+   the export for the observed local ~415 ms event if still available.
+
+5. After disconnecting, open Preview stutter report, then Submit saved stutter report.
+   Check the immediate toast and Upload status directly below the button. Expect either
+   an issue link or an actionable setup/error message; do not repeatedly submit an
+   uncertain prior attempt. Save logs should contain “Structured stutter report (local)”
+   even without GitHub credentials. Keep tokens private and attach the export if needed.
+
+### Risks and rollback
+
+The RTP model uses the native H.264 path's nominal 90 kHz rate and a local observed
+origin. It does not use RTCP sender-clock synchronization or compensate clock drift;
+phase resets can reflect multiple pipeline causes. Cached/window values can outlive
+an event. Startup request is a local launch snapshot, not service acknowledgement.
+Original Ally timing/power and the remaining startup/quality gaps still need validation.
+If behaviour regresses, exit and reinstall the [v0.1.38 AppImage](https://github.com/amascaro08/NexusOS/releases/tag/v0.1.38)
+using the normal installer after exporting diagnostics. Keep settings/authentication;
+automatic binary rollback remains planned.
+
 ## 0.1.38 — 2026-12-01
 
 - Reject verified old-generation video at mailbox publication/acquisition and queued

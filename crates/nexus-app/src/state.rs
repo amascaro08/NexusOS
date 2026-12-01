@@ -220,6 +220,10 @@ pub struct StreamSnapshot {
     pub hud_enabled: bool,
     pub stats: StreamingStatsSnapshot,
     pub pipeline_stats_ready: bool,
+    /// Local request captured at launch; not server acknowledgement.
+    pub requested_size: Option<(u32, u32)>,
+    /// Latest accepted decoded output, independently of server metadata.
+    pub decoded_size: Option<(u32, u32)>,
     pub decode_stats: nexus_stream::pipeline::DecodeStats,
     pub video_stats: nexus_proto::video_jitter::Stats,
     /// `nativeVideo`: the transport owns the media pipeline (native path).
@@ -426,7 +430,7 @@ pub struct AppSettings {
     /// Desktop Mode: start through Steam's NexusOS shortcut so Steam applies NexusOS's
     /// controller configuration instead of its Desktop Layout.
     pub desktop_via_steam: bool,
-    /// Remote Play streams at most 1080p (the handheld's screen), whatever the profile.
+    /// Cap Remote Play requests at 1080p; lower profiles remain lower and service output may differ.
     pub remote_play_1080p: bool,
     /// Reconnect automatically when the stream freezes or the connection drops.
     pub auto_reconnect: bool,

@@ -147,3 +147,35 @@ existing host poll; their first sample is unavailable until observed. Logs inclu
 bounded five-second summaries during an active session, and reports include only the
 latest numeric counter snapshot. Observers copy only source/timing metadata and never access pixels or retain an
 extra frame. No new timer/thread, readback, network request or unbounded queue is introduced. Original Ally performance/power acceptance is pending.
+
+## Nominal RTP clock and resolution (0.1.39)
+
+Only accepted mailbox publications with verified native H.264 source metadata advance
+an observation-only clock at the negotiated path's nominal 90 kHz rate. This follows
+[RFC 6184 §5.1](https://www.rfc-editor.org/rfc/rfc6184#section-5.1); no new protocol
+negotiation, RTCP synchronization or playback scheduling is introduced. Raw wrap is
+unwrapped using bounded signed differences, with a 64-entry identity cache. Repeated
+input IDs/timestamps are metadata observations, not proof of duplicate displayed pixels.
+Reordering does not rewind the forward watermark. Missing metadata remains unavailable.
+
+Two progressing distant observations confirm a discontinuity; a single outlier does
+not reset the map. Generation changes and observation gaps over two seconds reanchor.
+A phase magnitude above 250 ms resets the local diagnostic reference on forward
+progress. Thirty-second rebases preserve nominal projected time. Phase is callback
+arrival minus the local nominal map, combining transport, decode, pacer and scheduling
+effects; it is neither latency nor proof of sender oscillator drift. Maximum phase/step
+and reset counters are retained in the session summary. Overflow can omit observations.
+The existing one-Hz publication and bounded channel/log/report limits remain unchanged;
+there is no new worker, timer, GPU readback or automatic settings change.
+
+Startup request snapshots the effective local resolution preference, not server
+acknowledgement. Latest decoded size comes from accepted decoder output. Reported
+stream metadata and local upscale target remain separate. The compact HUD prefers
+available decoded dimensions. A 720p → 1440p FSR label describes local output, not
+native 1440p detail. The Remote Play 1080p toggle is a maximum request: 720p profiles
+stay 720p and the service may send less than requested.
+
+“Input max (~5s)” is the maximum accepted decoder-input interval in the last published
+approximately five-second health window. It remains visible until that summary changes;
+it is not continuous delay or actual presentation. Detailed stats also show the latest
+input-window maximum. A visible pause needs surrounding evidence for attribution.
