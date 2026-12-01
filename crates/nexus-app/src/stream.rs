@@ -2112,8 +2112,10 @@ mod tests {
         h.core.controller.start_cloud_stream("test", "test", "");
         h.core.capture_resolution_request();
         assert_eq!(h.handle.read().requested_size, Some((1920, 1080)));
-        let mut settings = AppSettings::default();
-        settings.resolution_profile = "720p".into();
+        let settings = AppSettings {
+            resolution_profile: "720p".into(),
+            ..Default::default()
+        };
         h.core.apply_settings(&settings);
         h.core.handle_command(StreamCommand::StartHomeStream {
             server_id: "ignored".into(),
