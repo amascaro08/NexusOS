@@ -13,5 +13,6 @@ pub mod decode_thread;
 pub mod error;
 pub mod orchestrator;
 pub mod pipeline;
+pub mod startup;
 
 pub use error::{Error, Result};

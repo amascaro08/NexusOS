@@ -798,6 +798,22 @@ struct InputWorker {
 }
 
 impl InputWorker {
+    fn publish_input_source(&self) {
+        let (samples, button_samples) = self.source.sample_counts();
+        let (physical_a_samples, filtered_a_samples, queued_a_samples) =
+            self.source.a_sample_counts();
+        self.snapshot.write().input_source = crate::state::InputSourceStats {
+            active: self.source.active(),
+            focused: self.source.input_focused(),
+            connected: self.source.connected(),
+            samples,
+            button_samples,
+            physical_a_samples,
+            filtered_a_samples,
+            queued_a_samples,
+        };
+    }
+
     fn handle(&mut self, message: InputMsg) {
         match message {
             InputMsg::Key { name, pressed } => self.source.set_key(&name, pressed),
@@ -807,8 +823,12 @@ impl InputWorker {
             InputMsg::ReleaseAll => self.source.release_all(),
             InputMsg::ActivityChanged => {
                 self.source.set_active(self.active.load(Ordering::Relaxed));
+                self.publish_input_source();
             }
-            InputMsg::Focus(focused) => self.source.set_input_focused(focused),
+            InputMsg::Focus(focused) => {
+                self.source.set_input_focused(focused);
+                self.publish_input_source();
+            }
             InputMsg::Guide(config) => self.source.set_system_buttons(config),
             InputMsg::Settings(settings) => {
                 self.source.set_settings(settings);
@@ -838,6 +858,9 @@ impl InputWorker {
     fn tick(&mut self) {
         self.source.set_active(self.active.load(Ordering::Relaxed));
         let report = self.source.tick(now_ms());
+        if self.source.sample_counts().0.is_multiple_of(125) || report.connection_changed {
+            self.publish_input_source();
+        }
         if !report.system_events.is_empty() {
             {
                 use nexus_input::system_buttons::SystemEvent;
@@ -1422,6 +1445,7 @@ impl HostCore {
         if now.saturating_duration_since(last) >= Duration::from_secs(1) {
             let stats = self.mailbox_guard.stats();
             mailbox_stats = Some(stats);
+            self.snapshot.write().input_path = Some(controller.orchestrator().input_path_stats());
             self.mailbox_sample.set((now, mailbox_stats));
             if self.controller.active()
                 && now.saturating_duration_since(self.mailbox_logged_at.get())
@@ -1452,6 +1476,7 @@ impl HostCore {
             }
             snapshot.hud_enabled = controller.hud_enabled();
             snapshot.stats = controller.stats();
+            snapshot.startup_history = controller.orchestrator().startup_history();
             snapshot.native_video = controller.native_video();
             snapshot.pipeline_stats_ready = report.generation > 0;
             snapshot.decode_stats = report.decode;
@@ -2278,12 +2303,14 @@ mod tests {
             let probe = h.probe();
             !probe.focused && probe.pressed.is_empty()
         }));
+        assert!(!h.handle.read().input_source.focused);
         h.core.handle_command(StreamCommand::SetInputFocused(true));
         h.core.handle_command(StreamCommand::SetKey {
             name: "x".into(),
             pressed: true,
         });
         assert!(wait_for(|| h.probe().pressed == vec!["x"]));
+        assert!(h.handle.read().input_source.focused);
         h.core.handle_command(StreamCommand::ReleaseAll);
         assert!(wait_for(|| h.probe().pressed.is_empty()));
 

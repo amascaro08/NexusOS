@@ -1,6 +1,25 @@
 # Development status
 
-_Last reviewed: 2026-12-01 · version 0.1.39 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-01 · version 0.1.40 (hardware baseline: 0.1.24)_
+
+v0.1.40 adds an explicit stable-build chooser for AppImage rollback/reinstall, using
+exact selected tags and the existing checksum/atomic replacement path. It also adds
+local input sampler/channel/handshake/enqueue diagnostics. The owner reports Remote
+Play input fails in GTA VI while NexusOS menus and Cloud Gaming (including A) work.
+Later testing found Xbox dashboard sticks/B work but A does not; reconnecting and
+tapping did not restore it. A guide-policy-change suppression defect is reproduced
+and fixed, but its relationship to the owner incident remains unconfirmed. No new
+incident export has been received.
+
+v0.1.40 retains bounded connection setup milestones for the latest four orchestrator
+attempts, with explicit retry/failure/stop outcomes and stale timing-update guards.
+Detailed stats shows the latest reached stage; Save logs and opt-in reports retain
+numeric history after disconnect. Earlier authentication, retry delays and first
+video/display timing remain outside these measurements. No startup or battery gain
+is claimed; owner hotspot/home comparison remains pending (CHANGELOG checklist).
+Local validation: 976 workspace Rust tests and nine packaging tests pass; formatting
+and workspace clippy pass with existing macOS warnings. Linux/package gates remain
+required before publication.
 
 v0.1.39 adds observation-only nominal RTP mapping with bounded wrap/reorder/reset
 handling; playback scheduling remains unchanged. Startup requested size, accepted

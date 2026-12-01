@@ -35,6 +35,11 @@ pub enum UpdateStatus {
     Idle,
     Checking,
     UpToDate,
+    Builds(Vec<BuildChoice>),
+    Selected {
+        tag: String,
+        notes: String,
+    },
     Available {
         version: String,
         notes: String,
@@ -59,6 +64,12 @@ pub enum UpdateStatus {
     Failed(String),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildChoice {
+    pub tag: String,
+    pub notes: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct Release {
     tag_name: String,
@@ -76,6 +87,53 @@ struct Release {
 struct Asset {
     name: String,
     browser_download_url: String,
+}
+
+fn valid_tag(tag: &str) -> bool {
+    parse_version(tag).is_some_and(|(a, b, c)| tag == format!("v{a}.{b}.{c}"))
+}
+
+fn release_assets(release: &Release) -> Result<(&Asset, &Asset), String> {
+    if !valid_tag(&release.tag_name) || release.draft || release.prerelease {
+        return Err("Only published stable version tags can be installed".into());
+    }
+    let name = format!("NexusOS-{}{}", release.tag_name, ASSET_SUFFIX);
+    let find = |name: &str| {
+        release.assets.iter().find(|a| {
+            a.name == name
+                && a.browser_download_url
+                    == format!(
+                        "https://github.com/{REPO}/releases/download/{}/{name}",
+                        release.tag_name
+                    )
+        })
+    };
+    let app = find(&name).ok_or("Release has no matching official AppImage")?;
+    let sums = find("SHA256SUMS").ok_or("Release has no official SHA256SUMS")?;
+    Ok((app, sums))
+}
+
+fn validate_release(release: &Release, expected: Option<&str>) -> Result<(), String> {
+    release_assets(release)?;
+    if expected.is_some_and(|tag| tag != release.tag_name) {
+        return Err("GitHub returned a different version; nothing installed".into());
+    }
+    Ok(())
+}
+
+fn build_choices(releases: Vec<Release>) -> Vec<BuildChoice> {
+    let mut choices: Vec<_> = releases
+        .into_iter()
+        .filter(|r| release_assets(r).is_ok())
+        .map(|r| BuildChoice {
+            tag: r.tag_name,
+            notes: r.body.lines().take(12).collect::<Vec<_>>().join("\n"),
+        })
+        .collect();
+    choices.sort_by_key(|a| std::cmp::Reverse(parse_version(&a.tag)));
+    choices.dedup_by(|a, b| a.tag == b.tag);
+    choices.truncate(30);
+    choices
 }
 
 /// `v0.1.10` / `0.1.10` → `(0, 1, 10)`; pre-release suffixes are ignored.
@@ -173,7 +231,15 @@ impl Updater {
     }
 
     async fn latest(client: &reqwest::Client) -> Result<Release, String> {
-        let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+        Self::release(client, None).await
+    }
+
+    async fn release(client: &reqwest::Client, tag: Option<&str>) -> Result<Release, String> {
+        if tag.is_some_and(|t| !valid_tag(t)) {
+            return Err("Invalid release version".into());
+        }
+        let suffix = tag.map_or("latest".to_owned(), |t| format!("tags/{t}"));
+        let url = format!("https://api.github.com/repos/{REPO}/releases/{suffix}");
         let release: Release = client
             .get(url)
             .header("Accept", "application/vnd.github+json")
@@ -185,15 +251,20 @@ impl Updater {
             .json()
             .await
             .map_err(|e| format!("unexpected reply from GitHub: {e}"))?;
-        if release.draft || release.prerelease {
-            return Err("the latest release is not published yet".into());
-        }
+        validate_release(&release, tag)?;
         Ok(release)
     }
 
     /// Looks for a newer release in the background.
     pub fn check(&self) {
-        if self.busy() {
+        if self.busy()
+            || matches!(
+                self.status(),
+                UpdateStatus::Builds(_)
+                    | UpdateStatus::Selected { .. }
+                    | UpdateStatus::Ready { .. }
+            )
+        {
             return;
         }
         if let Err(reason) = running_appimage() {
@@ -228,9 +299,80 @@ impl Updater {
         });
     }
 
-    /// Downloads, verifies and installs the latest release.
+    /// Explicit user action; stable AppImage releases only. No automatic install.
+    pub fn browse_builds(&self) {
+        if self.busy() || matches!(self.status(), UpdateStatus::Ready { .. }) {
+            return;
+        }
+        if let Err(reason) = running_appimage() {
+            *self.status.write() = UpdateStatus::Unsupported(reason);
+            return;
+        }
+        *self.status.write() = UpdateStatus::Checking;
+        let status = Arc::clone(&self.status);
+        let repaint = Arc::clone(&self.repaint);
+        self.runtime.spawn(async move {
+            let result = async {
+                let client = Self::client().map_err(|e| e.to_string())?;
+                let mut response = client
+                    .get(format!(
+                        "https://api.github.com/repos/{REPO}/releases?per_page=30"
+                    ))
+                    .timeout(std::time::Duration::from_secs(20))
+                    .send()
+                    .await
+                    .and_then(|r| r.error_for_status())
+                    .map_err(|e| e.to_string())?;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+                    if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+                        return Err("Release list exceeded its size limit".into());
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                let releases: Vec<Release> =
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                let choices = build_choices(releases);
+                if choices.is_empty() {
+                    Err("No compatible stable AppImage releases found".into())
+                } else {
+                    Ok(choices)
+                }
+            }
+            .await;
+            *status.write() = match result {
+                Ok(c) => UpdateStatus::Builds(c),
+                Err(e) => UpdateStatus::Failed(e),
+            };
+            repaint();
+        });
+    }
+
+    pub fn select_build(&self, tag: &str) {
+        let mut status = self.status.write();
+        if let UpdateStatus::Builds(choices) = &*status
+            && let Some(choice) = choices.iter().find(|c| c.tag == tag)
+        {
+            *status = UpdateStatus::Selected {
+                tag: choice.tag.clone(),
+                notes: choice.notes.clone(),
+            };
+        }
+        drop(status);
+        (self.repaint)();
+    }
+
+    /// Downloads, verifies and installs the explicitly reviewed release.
     pub fn install(&self) {
         if self.busy() {
+            return;
+        }
+        let tag = match self.status() {
+            UpdateStatus::Selected { tag, .. } => tag,
+            UpdateStatus::Available { version, .. } => format!("v{version}"),
+            _ => return,
+        };
+        if !valid_tag(&tag) {
             return;
         }
         let target = match running_appimage() {
@@ -248,7 +390,7 @@ impl Updater {
             total: 0,
         };
         self.runtime.spawn(async move {
-            let result = install(&target, &status, &repaint).await;
+            let result = install(&target, &status, &repaint, &tag).await;
             *status.write() = match result {
                 Ok(version) => {
                     tracing::info!(target: LOG, "installed NexusOS {version}; restart to use it");
@@ -268,20 +410,12 @@ async fn install(
     target: &Path,
     status: &RwLock<UpdateStatus>,
     repaint: &Repaint,
+    tag: &str,
 ) -> Result<String, String> {
     let client = Updater::client().map_err(|e| e.to_string())?;
-    let release = Updater::latest(&client).await?;
+    let release = Updater::release(&client, Some(tag)).await?;
     let version = release.tag_name.trim_start_matches('v').to_owned();
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.ends_with(ASSET_SUFFIX))
-        .ok_or("the latest release has no AppImage")?;
-    let sums_asset = release
-        .assets
-        .iter()
-        .find(|a| a.name == "SHA256SUMS")
-        .ok_or("the latest release has no SHA256SUMS; not installing it")?;
+    let (asset, sums_asset) = release_assets(&release)?;
     let sums = client
         .get(&sums_asset.browser_download_url)
         .send()
@@ -429,6 +563,82 @@ fn launch_replacement(mut command: std::process::Command, supervised: bool) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn release_fixture(tag: &str) -> Release {
+        Release {
+            tag_name: tag.into(),
+            body: (0..20).map(|i| format!("note {i}\n")).collect(),
+            draft: false,
+            prerelease: false,
+            assets: [format!("NexusOS-{tag}{ASSET_SUFFIX}"), "SHA256SUMS".into()]
+                .into_iter()
+                .map(|name| Asset {
+                    browser_download_url: format!(
+                        "https://github.com/{REPO}/releases/download/{tag}/{name}"
+                    ),
+                    name,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn selected_release_requires_exact_tag_and_official_matching_assets() {
+        let release = release_fixture("v0.1.38");
+        assert!(validate_release(&release, Some("v0.1.38")).is_ok());
+        assert!(validate_release(&release, Some("v0.1.39")).is_err());
+        for tag in [
+            "v0.1.38/other",
+            "v0.1.38-beta",
+            "v0.1.38.2",
+            "../latest",
+            "v0.1",
+        ] {
+            assert!(release_assets(&release_fixture(tag)).is_err());
+        }
+        for kind in 0..5 {
+            let mut r = release.clone();
+            match kind {
+                0 => r.draft = true,
+                1 => r.prerelease = true,
+                2 => {
+                    r.assets.pop();
+                }
+                3 => r.assets[0].browser_download_url = "https://example.com/app.AppImage".into(),
+                _ => r.assets[0].name = "wrong-linux-x86_64.AppImage".into(),
+            }
+            assert!(release_assets(&r).is_err());
+        }
+    }
+
+    #[test]
+    fn build_picker_filters_sorts_deduplicates_and_bounds_release_notes() {
+        let mut releases: Vec<_> = (1..=40)
+            .map(|v| release_fixture(&format!("v0.1.{v}")))
+            .collect();
+        releases.push(release_fixture("v0.1.40"));
+        let mut hidden = release_fixture("v9.0.0");
+        hidden.prerelease = true;
+        releases.push(hidden);
+        let choices = build_choices(releases);
+        assert_eq!(choices.len(), 30);
+        assert_eq!(choices[0].tag, "v0.1.40");
+        assert_eq!(choices[29].tag, "v0.1.11");
+        assert_eq!(choices[0].notes.lines().count(), 12);
+    }
+
+    #[tokio::test]
+    async fn choosing_a_build_only_selects_it_and_startup_check_does_not_override_it() {
+        let updater = Updater::new(tokio::runtime::Handle::current(), Arc::new(|| {}), "0.1.40");
+        *updater.status.write() =
+            UpdateStatus::Builds(build_choices(vec![release_fixture("v0.1.38")]));
+        updater.select_build("v0.1.37");
+        assert!(matches!(updater.status(), UpdateStatus::Builds(_)));
+        updater.select_build("v0.1.38");
+        assert!(matches!(updater.status(), UpdateStatus::Selected { tag, .. } if tag == "v0.1.38"));
+        updater.check(); // Must return before AppImage detection or any network request.
+        assert!(matches!(updater.status(), UpdateStatus::Selected { tag, .. } if tag == "v0.1.38"));
+    }
 
     #[cfg(unix)]
     #[test]

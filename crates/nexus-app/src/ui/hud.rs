@@ -310,6 +310,10 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
     let limit = s.stats.bitrate_limit_kbps;
     vec![
         (
+            "Latest setup attempt · excludes prior authentication",
+            startup_text(s),
+        ),
+        (
             "Startup resolution request · not a guarantee",
             size_text(s.requested_size),
         ),
@@ -337,6 +341,51 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             } else {
                 "None".into()
             },
+        ),
+        (
+            "Controller sampling · active / focused / detected",
+            format!(
+                "{} / {} / {}",
+                s.input_source.active, s.input_source.focused, s.input_source.connected
+            ),
+        ),
+        (
+            "Local controller samples / button samples",
+            format!(
+                "{} / {}",
+                s.input_source.samples, s.input_source.button_samples
+            ),
+        ),
+        (
+            "A samples · physical / filtered / queued",
+            format!(
+                "{} / {} / {}",
+                s.input_source.physical_a_samples,
+                s.input_source.filtered_a_samples,
+                s.input_source.queued_a_samples
+            ),
+        ),
+        (
+            "Input path · control / input / handshake / auth sequence / flush",
+            s.input_path.map_or("Unavailable".into(), |p| {
+                format!(
+                    "{} / {} / {} / {} / {}",
+                    p.control_open,
+                    p.input_open,
+                    p.message_ready,
+                    p.authorization_started,
+                    p.flush_running
+                )
+            }),
+        ),
+        (
+            "Input transport enqueues · accepted / rejected",
+            s.input_path.map_or("Unavailable".into(), |p| {
+                format!(
+                    "{} / {} · not Xbox acknowledgements",
+                    p.enqueue_successes, p.enqueue_failures
+                )
+            }),
         ),
         ("Video packets lost", v.lost_packets.to_string()),
         ("Incomplete video frames dropped", v.dropped.to_string()),
@@ -546,6 +595,29 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             },
         ),
     ]
+}
+
+fn startup_text(s: &StreamSnapshot) -> String {
+    s.startup_history
+        .attempts
+        .iter()
+        .flatten()
+        .last()
+        .map_or("Unavailable".into(), |a| {
+            let reached = nexus_stream::startup::Stage::ALL
+                .into_iter()
+                .rev()
+                .find_map(|stage| a.stages_ms[stage as usize].map(|ms| (stage, ms)));
+            reached.map_or("Unavailable".into(), |(stage, ms)| {
+                format!(
+                    "#{} · {:?} · {} at {:.3} s",
+                    a.number,
+                    a.outcome,
+                    stage.label(),
+                    ms as f64 / 1000.0
+                )
+            })
+        })
 }
 
 fn size_text(size: Option<(u32, u32)>) -> String {
@@ -813,6 +885,30 @@ mod tests {
         s.upscaled = true;
         s.output_height = 0;
         assert_eq!(hud_items(&s)[0].text, "1440p", "unknown output height");
+    }
+
+    #[test]
+    fn startup_summary_is_unavailable_until_observed_and_uses_the_latest_attempt() {
+        let mut s = sample();
+        assert_eq!(startup_text(&s), "Unavailable");
+        let mut stages = [None; nexus_stream::startup::STAGES];
+        stages[0] = Some(0);
+        stages[5] = Some(1250);
+        let a = nexus_stream::startup::Attempt {
+            number: 1,
+            stages_ms: stages,
+            ended_ms: Some(2000),
+            outcome: nexus_stream::startup::Outcome::Retrying,
+        };
+        s.startup_history.attempts[0] = Some(a);
+        assert!(startup_text(&s).contains("SDP answer received at 1.250 s"));
+        s.startup_history.attempts[1] = Some(nexus_stream::startup::Attempt {
+            number: 2,
+            stages_ms: [Some(0), None, None, None, None, None, None, None],
+            ended_ms: None,
+            outcome: nexus_stream::startup::Outcome::InProgress,
+        });
+        assert!(startup_text(&s).contains("#2 · InProgress · Attempt started at 0.000 s"));
     }
 
     #[test]

@@ -169,7 +169,9 @@ impl SystemButtons {
     }
 
     pub fn set_config(&mut self, config: SystemButtonConfig) {
-        self.config = config;
+        if self.config != config {
+            *self = Self::new(config);
+        }
     }
 
     /// Forgets held state (after focus changes); the next sample starts fresh.
@@ -299,6 +301,35 @@ mod tests {
         // A afterwards works normally.
         let (_, f) = s.process(A, Paddles::NONE);
         assert!(f.contains(A));
+    }
+
+    #[test]
+    fn changing_guide_policy_cannot_leave_a_permanently_suppressed() {
+        let mut s = SystemButtons::new(SystemButtonConfig::default());
+        s.process(N, Paddles::NONE);
+        s.process(b(&[N, A]), Paddles::NONE);
+        s.set_config(SystemButtonConfig::passthrough());
+        s.process(GamepadButtons::NONE, Paddles::NONE);
+        let (_, forwarded) = s.process(A, Paddles::NONE);
+        assert!(
+            forwarded.contains(A),
+            "a previous Guide+A chord must not survive a policy change"
+        );
+    }
+
+    #[test]
+    fn unchanged_configuration_preserves_chord_suppression_until_release() {
+        let config = SystemButtonConfig::default();
+        let mut s = SystemButtons::new(config);
+        s.process(b(&[N, A]), Paddles::NONE);
+        s.set_config(config);
+        let (_, forwarded) = s.process(A, Paddles::NONE);
+        assert!(
+            !forwarded.contains(A),
+            "applying identical settings must not leak a held chord A"
+        );
+        s.process(GamepadButtons::NONE, Paddles::NONE);
+        assert!(s.process(A, Paddles::NONE).1.contains(A));
     }
 
     #[test]

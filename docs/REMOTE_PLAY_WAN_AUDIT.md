@@ -284,3 +284,12 @@ Preview opened a report after disconnect, but Submit had no visible result and r
 issues contained no report when checked. Stutter and upload causes remain unconfirmed.
 The next release adds explicit request/decoded/output fields, retained-window labels and
 submission/local-export feedback; it does not claim to fix startup latency or this pause.
+
+## Retained setup observations — v0.1.40
+
+Setup history now survives the rolling log tail and disconnect, retaining the latest four
+attempts with numeric milestones and outcomes. This enables the owner's slow successful
+hotspot startup to be compared with failed/retried attempts without changing traversal.
+No new paired device measurement has been received. Earlier authentication, retry delay and
+first video/display timing are not included; obtain wall-clock first-picture timing and a
+Save logs export for comparison. The v0.1.39 reporting feedback also needs owner validation.

@@ -109,3 +109,28 @@ HTTP: no saved report, duplicate-attempt preservation, current report replacemen
 manual intent, active-session credential deferral, full/disconnected workers and structured
 local export without GitHub setup. Original Ally controller feedback/upload status and
 matched stutter/startup/power comparisons remain physical acceptance tasks (CHANGELOG).
+
+## Setup history (0.1.40)
+
+Tracker tests cover cumulative observations, repeated/missing milestones, backwards time,
+old attempt tokens across retries/new flows, terminal outcomes and fixed retention through
+100 attempts. Existing fake-HTTP startup tests assert complete successful milestones;
+peer-timeout and cancellation regressions assert that unconfirmed paths remain unconfirmed.
+HUD tests select the latest retained attempt and preserve unavailable values. Maximal stutter
+reports populate all four slots with maximum numeric fields, verify the existing size cap
+and migrate older reports without history. No real Xbox credentials or hardware are required.
+
+Build-picker tests reject mismatched selected tags, malformed version tags, drafts,
+prereleases, untrusted/mismatched asset URLs and missing checksums. They cover numeric
+ordering, duplicate filtering, list/note bounds and selection without installation or
+startup-check replacement. Existing atomic replacement/checksum/restart tests remain.
+Input-path tests distinguish open channels from application handshake/authorization and
+flush readiness; focus regression tests verify observed source state tracks loss/recovery.
+Maximal report tests preserve samples/events/input fields when omitting older setup history.
+Original Ally rollback/reinstall and Remote Play input comparison remain hardware tasks.
+
+A regression fails before the Guide+A policy-change fix and passes afterwards. A second
+case preserves held-chord suppression when applying identical settings. Source-counter
+tests distinguish physical A, focus suppression and A/B remapping. Owner GTA VI/dashboard
+A failure still requires a matching export/device comparison; it is not identified solely
+by this reproduced configuration-transition defect.

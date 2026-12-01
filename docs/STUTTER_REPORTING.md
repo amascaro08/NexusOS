@@ -185,3 +185,18 @@ automatic upload of raw logs. If an issue link does not appear, keep the visible
 export for review. Never attach tokens. Reports are reviewed when requested, without a
 scheduled reviewer. New optional clock/resolution fields preserve older cached reports and
 the same typed privacy allowlist and 32 KB report cap.
+
+Version 0.1.40 adds optional bounded connection setup history: four attempts, fixed numeric
+milestones and outcomes, no account/network identifiers or raw errors. Public reports retain
+the latest one-Hz sample; explicit Save logs also exports current history after disconnect.
+Older cached reports without this field remain readable. Setup timestamps exclude earlier
+authentication and first picture/display timing. Existing consent, rate caps and token storage
+are unchanged. See PERFORMANCE_INSTRUMENTATION for field order and measurement limits.
+
+Controller diagnostics in v0.1.40 retain fixed numeric sampler and transport readiness
+fields. Button-sample counts include physical button activity even when forwarding is
+unfocused; stick-only movement does not increment that counter. Enqueue acceptance is
+not delivery or Xbox acknowledgement. If compact JSON would exceed 32 KB, only older
+setup attempts are omitted (the omission count increases), preserving the latest attempt,
+input observations and all bounded stutter samples/events. The saved source report and
+separate explicit local setup-history export are unchanged. The cap is not increased.

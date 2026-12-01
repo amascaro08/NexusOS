@@ -159,3 +159,20 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`�
 
 * **"Controller RGB: Unavailable"** — on InputPlumber-only systems the LED sysfs node is
   root-only; install the optional udev rule in `integrations/rog-ally/`, or use hhd.
+
+## A works in NexusOS or Cloud Gaming but fails in Remote Play
+
+First distinguish a single game from the Xbox dashboard, and a single button from all
+controls. In the December 1 owner report, GTA VI input failed, while Xbox dashboard
+sticks/B worked but A did not. A worked in NexusOS and Cloud Gaming. Reconnecting and
+tapping the picture did not help. No incident export has yet established a root cause.
+
+Version 0.1.40 fixes one separately reproduced defect: a Guide+A suppression latch could
+survive a change in guide-button policy. Applying identical settings keeps suppression
+until release, so held shortcut buttons do not leak. This does not prove the owner's
+incident has that cause. Test A with the guide closed, inspect the aggregate physical,
+filtered and queued A counts in Detailed stats, and Save logs while failure is active.
+Counts are local observations, not Xbox receipt. Record the game and whether the Xbox
+dashboard and Cloud Gaming respond. Use Settings → Updates → Choose another build /
+roll back for a controlled comparison; install an older AppImage manually if NexusOS
+cannot start. Keep the same settings and save progress before restarting a game.

@@ -119,6 +119,12 @@ pub struct StutterReport {
     pub decoded_size: Option<(u32, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_output_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_history: Option<nexus_stream::startup::History>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_source: Option<crate::state::InputSourceStats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_path: Option<nexus_stream::orchestrator::InputPathStats>,
     pub hardware_decode_requested: bool,
     pub zero_copy_requested: bool,
     pub smooth_playback_requested: bool,
@@ -162,6 +168,23 @@ impl StutterReport {
         // existing payload limit. The schema/data/cap do not change.
         if json.len() > 32_000 {
             json = serde_json::to_string(self).map_err(|_| "Report encoding failed")?;
+        }
+        // Preserve samples/events and the latest setup attempt. Older setup attempts
+        // may be omitted only to fit the unchanged public payload cap. The source
+        // report and the separate local setup-history export remain intact.
+        if json.len() > 32_000 && self.startup_history.is_some() {
+            let mut bounded = self.clone();
+            while json.len() > 32_000 {
+                let history = bounded.startup_history.as_mut().unwrap();
+                if history.attempts.iter().flatten().count() <= 1 {
+                    break;
+                }
+                let first = history.attempts.iter().position(Option::is_some).unwrap();
+                history.attempts.copy_within(first + 1.., first);
+                history.attempts[nexus_stream::startup::RETAINED_ATTEMPTS - 1] = None;
+                history.omitted_attempts = history.omitted_attempts.saturating_add(1);
+                json = serde_json::to_string(&bounded).map_err(|_| "Report encoding failed")?;
+            }
         }
         if json.len() > 32_000 {
             return Err("Report exceeded its size limit".into());
@@ -224,6 +247,9 @@ impl Monitor {
             architecture: std::env::consts::ARCH.into(),
             remote_play,
             requested_fps: fps,
+            startup_history: None,
+            input_source: None,
+            input_path: None,
             startup_requested_size: None,
             decoded_size: None,
             local_output_height: None,
@@ -363,6 +389,10 @@ impl Monitor {
             .map(crate::output_timing::MailboxCounts::from);
         r.last_assembled = d.last_assembled;
         r.last_recorded_input = d.last_decode_input.map(InputTrace::from);
+        r.input_source =
+            (s.input_source.samples > 0 || s.input_source.active).then_some(s.input_source);
+        r.input_path = s.input_path;
+        r.startup_history = s.startup_history.attempts[0].map(|_| s.startup_history);
         r.startup_requested_size = s.requested_size;
         r.decoded_size = s.decoded_size;
         r.local_output_height = (s.output_height > 0).then_some(s.output_height);
@@ -592,6 +622,34 @@ mod tests {
             }),
             omitted: u64::MAX,
         });
+        report.input_source = Some(crate::state::InputSourceStats {
+            active: true,
+            focused: true,
+            connected: true,
+            samples: u64::MAX,
+            button_samples: u64::MAX,
+            physical_a_samples: u64::MAX,
+            filtered_a_samples: u64::MAX,
+            queued_a_samples: u64::MAX,
+        });
+        report.input_path = Some(nexus_stream::orchestrator::InputPathStats {
+            control_open: true,
+            input_open: true,
+            message_ready: true,
+            authorization_started: true,
+            flush_running: true,
+            enqueue_successes: u64::MAX,
+            enqueue_failures: u64::MAX,
+        });
+        report.startup_history = Some(nexus_stream::startup::History {
+            attempts: [Some(nexus_stream::startup::Attempt {
+                number: u32::MAX,
+                stages_ms: [Some(u64::MAX); nexus_stream::startup::STAGES],
+                ended_ms: Some(u64::MAX),
+                outcome: nexus_stream::startup::Outcome::Retrying,
+            }); nexus_stream::startup::RETAINED_ATTEMPTS],
+            omitted_attempts: u64::MAX,
+        });
         report.startup_requested_size = Some((u32::MAX, u32::MAX));
         report.decoded_size = Some((u32::MAX, u32::MAX));
         report.local_output_height = Some(u32::MAX);
@@ -607,13 +665,47 @@ mod tests {
         assert_eq!(report.events.len(), EVENTS);
         let text = report.markdown().unwrap_or_else(|error| {
             panic!(
-                "{error}: {} JSON bytes",
-                serde_json::to_string_pretty(&report).unwrap().len()
+                "{error}: {} pretty / {} compact JSON bytes",
+                serde_json::to_string_pretty(&report).unwrap().len(),
+                serde_json::to_string(&report).unwrap().len()
             )
         });
         assert!(text.len() < 33_000);
+        let encoded = text
+            .split("```json\n")
+            .nth(1)
+            .unwrap()
+            .split("\n```")
+            .next()
+            .unwrap();
+        let bounded: StutterReport = serde_json::from_str(encoded).unwrap();
+        assert_eq!(bounded.samples.len(), SAMPLES);
+        assert_eq!(bounded.events.len(), EVENTS);
+        assert_eq!(bounded.input_path, report.input_path);
+        assert_eq!(bounded.input_source, report.input_source);
+        let kept = bounded
+            .startup_history
+            .unwrap()
+            .attempts
+            .into_iter()
+            .flatten()
+            .count();
+        assert!(kept > 0 && kept < nexus_stream::startup::RETAINED_ATTEMPTS);
+        assert_eq!(
+            report
+                .startup_history
+                .unwrap()
+                .attempts
+                .into_iter()
+                .flatten()
+                .count(),
+            nexus_stream::startup::RETAINED_ATTEMPTS
+        );
         let mut old = serde_json::to_value(&report).unwrap();
         let fields = old.as_object_mut().unwrap();
+        fields.remove("startup_history");
+        fields.remove("input_source");
+        fields.remove("input_path");
         fields.remove("startup_requested_size");
         fields.remove("decoded_size");
         fields.remove("local_output_height");
@@ -634,6 +726,7 @@ mod tests {
         }
         let migrated: StutterReport = serde_json::from_value(old).unwrap();
         assert!(migrated.last_recorded_input.is_none());
+        assert!(migrated.startup_history.is_none());
         assert!(migrated.last_output_timing.is_none());
         assert!(migrated.last_mailbox_counts.is_none());
         assert!(
