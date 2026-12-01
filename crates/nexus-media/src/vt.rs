@@ -111,6 +111,7 @@ struct CallbackState {
 
 /// Per-frame reference passed as `sourceFrameRefCon`; reclaimed in the callback.
 struct FrameRef {
+    source: Option<crate::SourceTiming>,
     t_received: Instant,
     t_submitted: Instant,
 }
@@ -328,7 +329,12 @@ impl VtDecoder {
 
     /// Submits one access unit to the current session. `Ok(false)` means the AU carried
     /// no slice data (parameter sets only) and nothing was submitted.
-    fn submit(&mut self, au: &[u8], t_received: Instant) -> std::result::Result<bool, i32> {
+    fn submit(
+        &mut self,
+        au: &[u8],
+        t_received: Instant,
+        source: Option<crate::SourceTiming>,
+    ) -> std::result::Result<bool, i32> {
         let avcc =
             annexb::annexb_to_avcc_filtered(au, |t| !matches!(t, NAL_SPS | NAL_PPS | NAL_AUD));
         if avcc.is_empty() {
@@ -346,6 +352,7 @@ impl VtDecoder {
             flags |= VTDecodeFrameFlags::Frame_EnableAsynchronousDecompression;
         }
         let frame_ref = Box::into_raw(Box::new(FrameRef {
+            source,
             t_received,
             t_submitted: Instant::now(),
         }));
@@ -372,8 +379,16 @@ impl VtDecoder {
 
 impl VideoDecoder for VtDecoder {
     fn decode(&mut self, au: &[u8], t_received: Instant) -> Result<()> {
+        self.decode_traced(au, t_received, None)
+    }
+    fn decode_traced(
+        &mut self,
+        au: &[u8],
+        t_received: Instant,
+        source: Option<crate::SourceTiming>,
+    ) -> Result<()> {
         self.ensure_session(au)?;
-        match self.submit(au, t_received) {
+        match self.submit(au, t_received, source) {
             Ok(_) => Ok(()),
             Err(status) if status == kVTVideoDecoderBadDataErr => {
                 tracing::warn!(target: "Video", "VideoToolbox rejected access unit (bad data)");
@@ -625,6 +640,7 @@ unsafe extern "C-unwind" fn output_callback(
     };
 
     let frame = Frame {
+        source: frame_ref.source,
         width: CVPixelBufferGetWidth(&buffer) as u32,
         height: CVPixelBufferGetHeight(&buffer) as u32,
         color: color_info(&buffer),
@@ -728,6 +744,33 @@ mod tests {
             Err(Error::WaitingForParameterSets)
         ));
         assert!(decoder.dimensions().is_none());
+    }
+
+    #[test]
+    fn asynchronous_callback_preserves_per_submission_source_identity() {
+        let (sink, frames) = collecting_sink();
+        let mut decoder = VtDecoder::new(VtConfig::default(), sink);
+        for (i, au) in split_access_units(FIXTURE).iter().take(6).enumerate() {
+            let source = crate::SourceTiming {
+                input_id: i as u64 + 1,
+                generation: 3,
+                rtp_timestamp: (i as u32).wrapping_mul(3000),
+                first_packet_ms: i as u64,
+                complete_ms: i as u64 + 1,
+                emitted_ms: i as u64 + 2,
+            };
+            decoder
+                .decode_traced(au, Instant::now(), Some(source))
+                .unwrap();
+        }
+        decoder.flush();
+        let frames = frames.lock().unwrap();
+        assert_eq!(frames.len(), 6);
+        for (i, frame) in frames.iter().enumerate() {
+            assert_eq!(frame.source.unwrap().generation, 3);
+            assert_eq!(frame.source.unwrap().input_id, i as u64 + 1);
+            assert_eq!(frame.source.unwrap().rtp_timestamp, i as u32 * 3000);
+        }
     }
 
     #[test]

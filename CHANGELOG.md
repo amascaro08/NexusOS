@@ -2,6 +2,44 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.1.37 — 2026-12-01
+
+- Preserve admitted input identity through native FFmpeg/VideoToolbox decoding,
+  fallback, the existing pacer and mailbox. FFmpeg uses supported opaque metadata
+  without rewriting PTS/DTS; delayed/reordered output uses its matching input times.
+  Bounded metadata eviction or unsupported association stays Unknown and never drops video.
+- Add mapped/unknown output counts and latest RTP/generation/input IDs to diagnostics
+  and the existing bounded opt-in report. No new polling, threads, network traffic or
+  per-packet bookkeeping allocation in the FFmpeg path. Pacing/quality defaults are unchanged.
+- Require version-specific Ally testing and rollback instructions in release automation.
+  This is a prerequisite for future timestamp pacing, not a measured stutter/battery fix.
+
+### Test on the ROG Ally
+
+1. Compare with v0.1.36 using the same game, network, brightness, refresh rate and power
+   profile. Play on home Wi-Fi for ten minutes, load a game and open/close the guide.
+   Confirm video, audio, controls and colour remain normal.
+2. Repeat on the phone hotspot, including the game-loading transition that stalled.
+   Record time to first Xbox picture, any disconnect, and whether reconnect completes.
+3. Test Smooth playback off, then on. In the HUD's Detailed stats, mapped decoded output
+   should normally grow on the supported native path; inspect latest decoded/mailbox
+   IDs. Unknown means no verified metadata match, not necessarily a broken stream.
+4. Disconnect/reconnect once, then test suspend/resume if convenient. Confirm a fresh
+   picture appears and no old picture remains. Note any repeated Wi-Fi password prompt.
+5. Mark a perceived stutter with the configured shortcut. Use Settings → About &
+   diagnostics → Save logs after a problem; note whether audio/input continued and
+   keep the previous-release comparison. Do not send Xbox tokens or Wi-Fi passwords.
+
+### Risks and rollback
+
+Decoder metadata and corrected delayed-frame timing need original Ally/VA-API validation;
+unit/software decoder results do not establish hardware performance. Display timing remains
+unavailable. Source identity is intentionally absent for arbitrary byte-stream parser mode
+and missing/evicted metadata. No numerical power, latency or smoothness gain is claimed.
+If playback regresses, exit NexusOS and reinstall the [v0.1.36 AppImage](https://github.com/amascaro08/NexusOS/releases/tag/v0.1.36)
+using the normal installer; preserve settings/authentication and export logs first.
+Known-good binary retention/automatic AppImage rollback is still planned.
+
 ## 0.1.36 — 2026-12-01
 
 - Independently measure decoder callbacks, optional pacer releases and mailbox

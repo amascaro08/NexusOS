@@ -520,18 +520,31 @@ mod tests {
             sample.observed_ap_changes = Some(1);
             sample.observed_ipv4_changes = Some(1);
         }
+        let stage = crate::output_timing::StageStats {
+            mapped_outputs: u64::MAX,
+            unmapped_outputs: u64::MAX,
+            last_source: Some(crate::output_timing::SourceTrace {
+                input_id: 1,
+                generation: u32::MAX,
+                rtp_timestamp: u32::MAX,
+                first_packet_ms: u64::MAX,
+                complete_ms: u64::MAX,
+                emitted_ms: u64::MAX,
+            }),
+            intervals: 256,
+            avg_ms: 16.667,
+            p50_ms: 16.667,
+            p95_ms: 30.0,
+            p99_ms: 33.334,
+            max_ms: 50.0,
+            fps: Some(59.12345678912345),
+            silence_ms: Some(1000),
+        };
         report.last_output_timing = Some(crate::output_timing::OutputStats {
-            decoded: crate::output_timing::StageStats {
-                intervals: 256,
-                avg_ms: 16.667,
-                p50_ms: 16.667,
-                p95_ms: 30.0,
-                p99_ms: 33.334,
-                max_ms: 50.0,
-                fps: Some(59.12345678912345),
-                silence_ms: Some(1000),
-            },
-            ..Default::default()
+            decoded: stage,
+            paced: stage,
+            published: stage,
+            omitted: u64::MAX,
         });
         assert_eq!(report.samples.len(), SAMPLES);
         assert_eq!(report.events.len(), EVENTS);

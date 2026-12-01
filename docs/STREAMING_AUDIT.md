@@ -22,7 +22,7 @@ queue expiry recovery and noninteractive Wi-Fi permission prechecks. Initial nat
 hotspot playback on v0.1.34 was confirmed by the owner, followed by a stall and failed
 reconnect. v0.1.35 sustained playback/hardware acceptance remains pending.
 
-Current gaps: pacer still estimates decoded-arrival EMA, jitter hold/NACK constants
+At the audited v0.1.35 baseline: pacer still estimates decoded-arrival EMA, jitter hold/NACK constants
 remain 200/40 ms with 32 frames/five requests, bitrate remains loss-based REMB.
 RTP identity ends at decoder input. GPU/display feedback and hardware power baselines
 remain incomplete. Updater verifies same-release SHA256 and atomically replaces the
@@ -48,6 +48,26 @@ policies: see [instrumentation boundaries](PERFORMANCE_INSTRUMENTATION.md). Its
 non-blocking bounded event channel and fixed interval histories add no worker/timer
 or network traffic. Existing tests, Linux CI and hardware validation are separate
 acceptance gates; source inspection does not establish measured performance.
+
+## v0.1.37 source-association update
+
+Native complete-AU FFmpeg and VideoToolbox input context now survives delayed/reordered
+output, runtime fallback, the existing pacer and mailbox. This supersedes the v0.1.35
+input-only identity finding above. FFmpeg COPY_OPAQUE uses an integer token and bounded
+128-entry context table without changing PTS/DTS. Byte-stream parsing, missing metadata,
+eviction or ID exhaustion remain unknown. Matched FFmpeg output uses its own input times;
+legacy unknown timings remain estimates. No new pacing/quality policy or display feedback.
+
+939 local workspace Rust tests and nine packaging tests pass; formatting and workspace
+clippy pass. Generated real B-frame luma, native macOS callbacks, fallback resubmission,
+actual decode queue/mailbox reset and repeated/wrapping RTP metadata are covered. Linux
+CI, static FFmpeg/package validation and original Ally VA-API acceptance are separate
+release gates. Device performance/battery gains are not established.
+
+The release workflow and packaging tests now reject current-version CHANGELOG entries
+without substantive Ally testing and risks/rollback sections. Future releases must include
+these instructions, and physical results must remain separate from simulations/CI.
+See [instrumentation](PERFORMANCE_INSTRUMENTATION.md) and the published checklist.
 
 ## Historical initial audit
 

@@ -1702,6 +1702,7 @@ mod tests {
             .collect();
         let now = Instant::now();
         Frame {
+            source: None,
             buf: NativeBuffer::Nv12Cpu {
                 y,
                 uv,

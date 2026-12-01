@@ -73,3 +73,13 @@ Deterministic tests cover independent burst/paced/published boundaries, fraction
 between one-second publications, bounded history/channel overflow, old epochs and
 backwards observations. Public report tests exercise a populated latest output summary at the
 existing size limit and migrate older reports with missing fields.
+
+## Decoder identity and release instructions
+
+`nexus-media` source-association tests include deterministic real B-frame luma/content,
+opaque-metadata loss, byte-stream non-attribution, bounded table eviction/duplicate RTP/
+wrap/reset, native VideoToolbox callbacks and runtime fallback forwarding. Decode-thread
+tests verify actual queue/mailbox identity and distinct input IDs across reset.
+`tests/packaging/test_release_notes.py` rejects missing/empty testing or rollback sections
+and prevents an older version's instructions from satisfying a new release.
+Each published CHANGELOG entry contains the owner’s physical test checklist.

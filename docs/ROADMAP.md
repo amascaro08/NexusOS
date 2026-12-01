@@ -19,8 +19,9 @@ steps. Remote Play remains inside NexusOS; the website is a diagnostic reference
 
 ## Maintenance
 
-* Recheck dependency advisories in cargo-deny; the historical chrono warning is not
-  evidence of a current failing audit. Record any migration against current output.
+* Recheck dependency advisories in cargo-deny. Its existing explicit exception for
+  unmaintained chrono (RUSTSEC-2026-0543) is not a failing security check; migration
+  to jiff remains planned and must be validated against current expiry/date behaviour.
 
 ## Historical follow-ups (rescheduled in the evolution plan)
 
@@ -298,8 +299,11 @@ checks must pass before merge/tag/publication, experimental features default off
 - Linux CI, licence/advisory checks, smoke tests and AppImage/Flatpak build validation
   are required gates in the existing release workflow; see the milestone PR/run results.
 - [ ] Physical comparison on Ally, including hotspot game loading and permission prompts.
-- [ ] Next: source identity through asynchronous/reordered decoder output, then mailbox
-  consumption/GPU submission observations before introducing RTP-based pacing.
+- [x] v0.1.37: native decoder input/output association through fallback/pacer/mailbox,
+  bounded unknown-on-miss metadata, corrected delayed-output input timestamps and
+  deterministic B-frame/duplicate/RTP-wrap/reset tests. Physical VA-API validation pending.
+- [ ] Next: mailbox consumption/GPU submission observations, stale-generation handling
+  and RTP clock/discontinuity simulations before introducing timestamp-based pacing.
 
 ## UX evolution — v0.1.29
 
@@ -327,5 +331,12 @@ checks must pass before merge/tag/publication, experimental features default off
 - [x] Carry raw RTP timestamp and transport-clock observations through accepted decode inputs.
 - [x] Pair source metadata with bounded queue/call samples; filter old decoder generations.
 - [x] Include bounded latest-input context and stage summaries in opt-in stutter reports.
-- [ ] Map source identity through asynchronous/reordered decoder output before timestamp pacing changes.
+- [x] Native source association implemented in v0.1.37; byte-stream/unsupported cases
+  remain unknown. Timestamp-based pacing is still separate and unimplemented.
 - [ ] Continue propagation through pacing, mailbox, GPU and actual compositor feedback where supported.
+
+## Release hardware instructions — v0.1.37 onward
+
+- [x] Require current-version Ally testing and risks/rollback sections before release builds.
+- [x] Preserve the checklist in published notes through the existing CHANGELOG extraction.
+- [ ] Owner validates each release when available; keep physical results separate from CI.

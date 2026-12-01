@@ -413,6 +413,7 @@ fn run<D: VideoDecoder>(
     shared: Arc<Shared>,
 ) {
     let mut applied_generation = shared.generation.load(Ordering::Acquire);
+    let mut next_input_id = Some(0u64);
     let apply_reset = |decoder: &mut D, applied: &mut u32| {
         let current = shared.generation.load(Ordering::Acquire);
         if *applied != current {
@@ -439,7 +440,19 @@ fn run<D: VideoDecoder>(
                 }
                 let started = Instant::now();
                 let waited = started.saturating_duration_since(t_received);
-                let result = decoder.decode(&data, t_received);
+                next_input_id = next_input_id.and_then(|n| n.checked_add(1));
+                let identity =
+                    source
+                        .zip(next_input_id)
+                        .map(|(s, input_id)| nexus_media::SourceTiming {
+                            input_id,
+                            generation,
+                            rtp_timestamp: s.rtp_timestamp,
+                            first_packet_ms: s.first_packet_ms,
+                            complete_ms: s.complete_ms,
+                            emitted_ms: s.emitted_ms,
+                        });
+                let result = decoder.decode_traced(&data, t_received, identity);
                 shared
                     .timings
                     .record(generation, waited, started.elapsed(), source);
@@ -488,6 +501,14 @@ mod tests {
 
     impl VideoDecoder for FakeDecoder {
         fn decode(&mut self, au: &[u8], t_received: Instant) -> nexus_media::Result<()> {
+            self.decode_traced(au, t_received, None)
+        }
+        fn decode_traced(
+            &mut self,
+            au: &[u8],
+            t_received: Instant,
+            source: Option<nexus_media::SourceTiming>,
+        ) -> nexus_media::Result<()> {
             // Log before the simulated decode time so a test that waits for the log entry
             // gets the whole delay as its window to act while this access unit is "busy".
             self.log.lock().push(au.to_vec());
@@ -500,6 +521,7 @@ mod tests {
             }
             let now = Instant::now();
             (self.sink)(Frame {
+                source,
                 buf: NativeBuffer::Nv12Cpu {
                     y: vec![au.first().copied().unwrap_or(0); 4],
                     uv: vec![0; 2],
@@ -675,7 +697,7 @@ mod tests {
 
     #[test]
     fn observed_input_reaches_the_actual_decode_thread() {
-        let h = harness(0);
+        let mut h = harness(0);
         let source = AccessUnitTiming {
             rtp_timestamp: 9876,
             first_packet_ms: 10,
@@ -690,8 +712,22 @@ mod tests {
         let feedback = h.thread.take_feedback();
         assert_eq!(feedback.last_input.unwrap().source, source);
         assert_eq!(feedback.last_input.unwrap().generation, 0);
+        let frame = h.reader.take_latest().unwrap();
+        assert_eq!(frame.source.unwrap().rtp_timestamp, source.rtp_timestamp);
+        assert_eq!(frame.source.unwrap().generation, 0);
+        assert_eq!(frame.source.unwrap().input_id, 1);
         h.thread.reset();
         assert!(h.thread.take_feedback().last_input.is_none());
+        wait_until(|| h.flushes.load(Ordering::Relaxed) > 0);
+        assert_eq!(
+            h.thread.submit_observed(&[8], Instant::now(), Some(source)),
+            SubmitOutcome::Accepted
+        );
+        wait_until(|| h.thread.shared.queue_count.load(Ordering::Relaxed) > 0);
+        let frame = h.reader.take_latest().unwrap();
+        assert_eq!(frame.source.unwrap().generation, 1);
+        assert_eq!(frame.source.unwrap().input_id, 2);
+        assert_eq!(frame.source.unwrap().rtp_timestamp, source.rtp_timestamp);
     }
 
     #[test]

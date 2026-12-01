@@ -1,6 +1,16 @@
 # Development status
 
-_Last reviewed: 2026-12-01 · version 0.1.36 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-01 · version 0.1.37 (hardware baseline: 0.1.24)_
+
+v0.1.37 preserves native decoder source context through delayed/reordered output,
+fallback, the existing pacer and mailbox. Mapped/unknown counts are exposed without
+inventing display timing. Real H.264 B-frame content and native macOS callback tests
+validate association; original Ally VA-API acceptance remains pending. Release automation
+now requires an explicit current-version device test checklist and rollback instructions.
+Local validation: 939 workspace Rust tests and nine packaging tests pass; formatting
+and workspace clippy pass with existing macOS warnings. Linux CI/package checks are
+required release gates. See CHANGELOG and
+[measurement boundaries](PERFORMANCE_INSTRUMENTATION.md).
 
 v0.1.34 adds one-shot xHome HTTP 401 credential recovery and tracks each selected
 Wi-Fi activation through NetworkManager rather than the departing adapter state.

@@ -202,6 +202,7 @@ struct OpenCodec {
     hwaccel_active: bool,
     /// [`FfmpegConfig::native_frames`].
     native_frames: bool,
+    stamps: crate::source_timing::StampTable,
 }
 
 /// FFmpeg-backed [`VideoDecoder`].
@@ -319,6 +320,7 @@ impl FfmpegDecoder {
             return;
         };
         codec.decoder.flush();
+        codec.stamps.clear();
         match Parser::new(self.config.complete_frames) {
             Ok(parser) => codec.parser = parser,
             Err(err) => {
@@ -335,10 +337,34 @@ impl FfmpegDecoder {
         packet: &[u8],
         t_received: Instant,
         t_submitted: Instant,
+        source: Option<crate::SourceTiming>,
+        associate: bool,
         emit: &mut dyn FnMut(Frame),
     ) -> std::result::Result<(), ffmpeg::Error> {
+        use ffmpeg::packet::Ref as _;
         let borrowed = ffmpeg::Packet::borrow(packet);
-        codec.decoder.send_packet(&borrowed)?;
+        let token = associate
+            .then(|| {
+                codec.stamps.insert(crate::source_timing::DecodeStamp {
+                    source,
+                    received: t_received,
+                    submitted: t_submitted,
+                })
+            })
+            .flatten();
+        // SAFETY: Borrow::new owns no buffer/side-data references. This stack copy
+        // borrows the same bytes until send_packet returns, exactly as the existing
+        // borrowed-packet path. FFmpeg copies opaque without dereferencing/freeing it.
+        // Only a non-dereferenceable integer token is attached; no payload copy or
+        // per-packet metadata allocation, and PTS/DTS are unchanged.
+        let status = unsafe {
+            let mut tagged = std::ptr::read(borrowed.as_ptr());
+            tagged.opaque = std::ptr::without_provenance_mut(token.unwrap_or(0));
+            ffi::avcodec_send_packet(codec.decoder.as_mut_ptr(), &tagged)
+        };
+        if status < 0 {
+            return Err(ffmpeg::Error::from(status));
+        }
         Self::receive_all(codec, t_received, t_submitted, emit)
     }
 
@@ -359,12 +385,25 @@ impl FfmpegDecoder {
                 Err(err) => return Err(err),
             }
             let t_decoded = Instant::now();
-            let frame = convert_frame(codec, t_received, t_submitted, t_decoded);
+            // Read the matching input before conversion/unref changes the AVFrame.
+            // Missing/evicted metadata remains unknown; never use call order or
+            // best_effort_timestamp to invent a source association.
+            // SAFETY: codec.frame owns the live decoded AVFrame; opaque is read as
+            // an integer token only, never dereferenced.
+            let stamp = codec
+                .stamps
+                .get(unsafe { (*codec.frame.as_ptr()).opaque.addr() });
+            let received = stamp.map_or(t_received, |s| s.received);
+            let submitted = stamp.map_or(t_submitted, |s| s.submitted);
+            let frame = convert_frame(codec, received, submitted, t_decoded);
             // SAFETY: `frame` is our own allocated AVFrame; unref releases the decoder's
             // buffers so the next receive starts clean.
             unsafe { ffi::av_frame_unref(codec.frame.as_mut_ptr()) };
             match frame {
-                Ok(Some(frame)) => emit(frame),
+                Ok(Some(mut frame)) => {
+                    frame.source = stamp.and_then(|s| s.source);
+                    emit(frame);
+                }
                 Ok(None) => {}
                 Err(err) => return Err(err),
             }
@@ -374,6 +413,14 @@ impl FfmpegDecoder {
 
 impl VideoDecoder for FfmpegDecoder {
     fn decode(&mut self, au: &[u8], t_received: Instant) -> Result<()> {
+        self.decode_traced(au, t_received, None)
+    }
+    fn decode_traced(
+        &mut self,
+        au: &[u8],
+        t_received: Instant,
+        source: Option<crate::SourceTiming>,
+    ) -> Result<()> {
         let t_submitted = Instant::now();
         let Some(codec) = self.codec.as_mut() else {
             return Err(Error::Unavailable(
@@ -419,7 +466,15 @@ impl VideoDecoder for FfmpegDecoder {
                 remaining = &remaining[used..];
                 continue;
             };
-            match Self::decode_packet(codec, packet, t_received, t_submitted, &mut emit) {
+            match Self::decode_packet(
+                codec,
+                packet,
+                t_received,
+                t_submitted,
+                source,
+                self.config.complete_frames,
+                &mut emit,
+            ) {
                 Ok(()) => {}
                 Err(ffmpeg::Error::InvalidData) => bad_data = true,
                 Err(ffmpeg::Error::Other {
@@ -467,7 +522,7 @@ impl VideoDecoder for FfmpegDecoder {
         // SAFETY: live contexts; an empty input is the documented parser flush.
         let pending = unsafe { codec.parser.parse(codec.decoder.as_mut_ptr(), &[]) };
         if let Ok((_, Some(packet))) = pending
-            && let Err(err) = Self::decode_packet(codec, packet, now, now, &mut emit)
+            && let Err(err) = Self::decode_packet(codec, packet, now, now, None, false, &mut emit)
         {
             tracing::debug!(target: LOG, error = %err, "flush: pending packet rejected");
         }
@@ -504,7 +559,7 @@ fn open_codec(config: &FfmpegConfig) -> Result<OpenCodec> {
         // Low latency: a single thread avoids the frame reordering delay an auto-threaded
         // decoder introduces, which matters for a game stream.
         (*ctx).thread_count = 1;
-        (*ctx).flags |= ffi::AV_CODEC_FLAG_LOW_DELAY as c_int;
+        (*ctx).flags |= (ffi::AV_CODEC_FLAG_LOW_DELAY | ffi::AV_CODEC_FLAG_COPY_OPAQUE) as c_int;
         (*ctx).flags2 |= ffi::AV_CODEC_FLAG2_FAST;
         (*ctx).err_recognition = ffi::AV_EF_EXPLODE;
         hwaccel_active
@@ -523,6 +578,7 @@ fn open_codec(config: &FfmpegConfig) -> Result<OpenCodec> {
         sws_out: ffmpeg::frame::Video::empty(),
         hwaccel_active,
         native_frames: config.native_frames,
+        stamps: crate::source_timing::StampTable::default(),
     })
 }
 
@@ -811,6 +867,7 @@ fn convert_frame(
                 && let Some(buf) = native_pixel_buffer(&codec.frame)
             {
                 return Ok(Some(Frame {
+                    source: None,
                     buf,
                     width,
                     height,
@@ -828,6 +885,7 @@ fn convert_frame(
             match unsafe { dmabuf::export(codec.frame.as_ptr()) } {
                 Ok(d) => {
                     return Ok(Some(Frame {
+                        source: None,
                         buf: NativeBuffer::DmaBuf(d),
                         width,
                         height,
@@ -856,6 +914,7 @@ fn convert_frame(
         }
         let buf = nv12_from_software_frame(&software, &mut codec.sws, &mut codec.sws_out)?;
         return Ok(Some(Frame {
+            source: None,
             buf,
             width,
             height,
@@ -868,6 +927,7 @@ fn convert_frame(
 
     let buf = nv12_from_software_frame(&codec.frame, &mut codec.sws, &mut codec.sws_out)?;
     Ok(Some(Frame {
+        source: None,
         buf,
         width,
         height,
@@ -1058,6 +1118,136 @@ mod tests {
         let bytes = std::fs::read(&path).ok()?;
         let _ = std::fs::remove_file(&path);
         Some(bytes)
+    }
+
+    #[test]
+    fn opaque_identity_survives_b_frame_reordering_drain_and_reset() {
+        // Solid luma encodes display order independently of the attached metadata.
+        // Fixed two B frames/no B pyramid makes coded order deterministic.
+        let bytes = ffmpeg_stream(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "nullsrc=s=64x64:r=30,geq=lum='16+N*10':cb=128:cr=128",
+            "-frames:v",
+            "12",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "10",
+            "-x264-params",
+            "keyint=30:min-keyint=30:scenecut=0:bframes=2:b-adapt=0:b-pyramid=none:aud=1",
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "h264",
+        ])
+        .expect("ffmpeg/libx264 is required for the deterministic reordering fixture");
+        let aus = split_access_units(&bytes);
+        assert_eq!(aus.len(), 12);
+        let order = [0u32, 3, 1, 2, 6, 4, 5, 9, 7, 8, 11, 10];
+        let (sink, frames) = collecting_sink();
+        let mut decoder = FfmpegDecoder::new(software_config(), sink);
+        let base = Instant::now();
+        let received: Vec<_> = (0..12).map(|i| base + Duration::from_millis(i)).collect();
+        for (i, au) in aus.iter().enumerate() {
+            let source = crate::SourceTiming {
+                input_id: i as u64 + 1,
+                generation: 4,
+                rtp_timestamp: u32::MAX.wrapping_sub(6000).wrapping_add(order[i] * 3000),
+                first_packet_ms: i as u64,
+                complete_ms: i as u64 + 1,
+                emitted_ms: i as u64 + 2,
+            };
+            decoder
+                .decode_traced(au, received[i], Some(source))
+                .unwrap();
+        }
+        decoder.flush();
+        let frames = frames.lock().unwrap();
+        assert_eq!(frames.len(), 12);
+        for (display, frame) in frames.iter().enumerate() {
+            let source = frame
+                .source
+                .expect("backend association must survive delayed output");
+            let input = order.iter().position(|n| *n == display as u32).unwrap();
+            assert_eq!(source.generation, 4);
+            assert_eq!(source.first_packet_ms, input as u64);
+            assert_eq!(source.input_id, input as u64 + 1);
+            assert_eq!(frame.t_received, received[input]);
+            assert_eq!(
+                source.rtp_timestamp,
+                u32::MAX
+                    .wrapping_sub(6000)
+                    .wrapping_add(display as u32 * 3000)
+            );
+            let y = frame.nv12_planes().unwrap().0[0];
+            assert!(
+                (i32::from(y) - (16 + display as i32 * 10)).abs() <= 2,
+                "luma {y} at display {display}"
+            );
+        }
+        assert!(
+            decoder.codec.as_ref().unwrap().stamps.get(1).is_none(),
+            "flush clears associations"
+        );
+    }
+
+    #[test]
+    fn absent_backend_opaque_metadata_remains_unknown_without_losing_video() {
+        let aus = split_access_units(FIXTURE);
+        let (sink, frames) = collecting_sink();
+        let mut decoder = FfmpegDecoder::new(software_config(), sink);
+        // SAFETY: test owns the live decoder, before any packet has been submitted.
+        // Negative control: emulate a backend that does not copy opaque metadata.
+        unsafe {
+            (*decoder.codec.as_mut().unwrap().decoder.as_mut_ptr()).flags &=
+                !(ffi::AV_CODEC_FLAG_COPY_OPAQUE as c_int);
+        }
+        let source = crate::SourceTiming {
+            input_id: 1,
+            generation: 1,
+            rtp_timestamp: 123,
+            first_packet_ms: 0,
+            complete_ms: 1,
+            emitted_ms: 2,
+        };
+        decoder
+            .decode_traced(aus[0], Instant::now(), Some(source))
+            .unwrap();
+        decoder.flush();
+        let frames = frames.lock().unwrap();
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].source.is_none());
+    }
+
+    #[test]
+    fn byte_stream_mode_never_claims_current_call_is_the_source() {
+        let aus = split_access_units(FIXTURE);
+        let (sink, frames) = collecting_sink();
+        let mut config = software_config();
+        config.complete_frames = false;
+        let mut decoder = FfmpegDecoder::new(config, sink);
+        let source = crate::SourceTiming {
+            input_id: 1,
+            generation: 1,
+            rtp_timestamp: 123,
+            first_packet_ms: 0,
+            complete_ms: 1,
+            emitted_ms: 2,
+        };
+        decoder
+            .decode_traced(aus[0], Instant::now(), Some(source))
+            .unwrap();
+        decoder
+            .decode_traced(aus[1], Instant::now(), Some(source))
+            .unwrap();
+        decoder.flush();
+        let frames = frames.lock().unwrap();
+        assert!(!frames.is_empty());
+        assert!(frames.iter().all(|f| f.source.is_none()));
     }
 
     fn assert_nv12_1080p(frame: &Frame) {
