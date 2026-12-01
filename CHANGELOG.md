@@ -9,10 +9,13 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   SHA-256 and atomic replacement path. Require matching official repository/tag assets;
   reject changed versions, drafts, prereleases and missing checksums. Startup checks
   do not overwrite the selection or automatically reinstall the latest build.
+- Fix a reproduced stale Guide+A suppression latch when guide-button policy changes;
+  identical settings preserve held-chord suppression. Hardware incident confirmation
+  remains pending.
 - Add controller-source and input-path diagnostics: active/focused/detected state,
-  sample/button-sample counts, channel/handshake readiness and accepted/rejected transport
-  enqueues. These are local observations, not Xbox acknowledgements. The reported Remote
-  Play-only input failure is not yet reproduced or fixed; Cloud Gaming works for the owner.
+  sample/button-sample counts, aggregate physical/filtered/queued A counts, channel/handshake
+  readiness and accepted/rejected transport enqueues. These are local observations, not Xbox acknowledgements. The reported Remote
+  Play A-button incident is not yet reproduced; Cloud Gaming A works for the owner.
 - Keep the structured report within its existing 32 KB cap. If required, omit older
   setup attempts with an omission count while preserving stutter samples/events, latest
   attempt and input diagnostics. Separate local setup history retains all four attempts.
@@ -39,7 +42,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 2. Test controller input in the Xbox dashboard and a Remote Play game, then Cloud Gaming.
    Open/close the guide, return from Settings and reconnect. If Remote Play controls fail,
    Save logs while failure is active if possible and note whether Cloud Gaming still works.
-   Detailed stats now separates sampling/focus from handshake/flush readiness and queue results.
+   Detailed stats separates sampling/focus from handshake/flush readiness and queue results.
+   With the guide closed, compare physical/filtered/queued A counts while holding A briefly;
+   the guide intentionally blocks forwarding. Check that A works after changing guide policy.
 3. Compare with v0.1.39 using the same console, game and settings. Connect once on home
    Wi-Fi and once through the phone hotspot. Note wall-clock time from launch to the
    first Xbox picture and whether playback stays connected through game loading.

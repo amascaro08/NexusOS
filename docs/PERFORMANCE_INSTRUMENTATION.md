@@ -218,3 +218,8 @@ No extra hardware polling, network probe, timer/thread or controller values are 
 Detailed stats and explicit Save logs expose current observations; opt-in structured reports
 retain their latest one-Hz sample. A frozen sampler count can have several causes and does
 not independently prove a thread failure. Compare while the failure is active.
+
+Aggregate A counts separately observe physical detection, merged A after shortcut/focus
+filtering, and A queued after game-button remapping. Keyboard/paddle A can contribute
+after filtering; swapping A/B changes the queued A count. These are cumulative counts,
+not captured button values or a gameplay input trace, and never prove remote receipt.

@@ -628,12 +628,15 @@ mod tests {
             connected: true,
             samples: u64::MAX,
             button_samples: u64::MAX,
+            physical_a_samples: u64::MAX,
+            filtered_a_samples: u64::MAX,
+            queued_a_samples: u64::MAX,
         });
         report.input_path = Some(nexus_stream::orchestrator::InputPathStats {
             control_open: true,
             input_open: true,
             message_ready: true,
-            authorized: true,
+            authorization_started: true,
             flush_running: true,
             enqueue_successes: u64::MAX,
             enqueue_failures: u64::MAX,

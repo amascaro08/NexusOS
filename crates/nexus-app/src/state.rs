@@ -215,6 +215,9 @@ pub struct InputSourceStats {
     pub connected: bool,
     pub samples: u64,
     pub button_samples: u64,
+    pub physical_a_samples: u64,
+    pub filtered_a_samples: u64,
+    pub queued_a_samples: u64,
 }
 
 /// `StreamController` + `GamepadInputSource` properties the stream view and HUD read.

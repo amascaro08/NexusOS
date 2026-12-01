@@ -128,3 +128,9 @@ Input-path tests distinguish open channels from application handshake/authorizat
 flush readiness; focus regression tests verify observed source state tracks loss/recovery.
 Maximal report tests preserve samples/events/input fields when omitting older setup history.
 Original Ally rollback/reinstall and Remote Play input comparison remain hardware tasks.
+
+A regression fails before the Guide+A policy-change fix and passes afterwards. A second
+case preserves held-chord suppression when applying identical settings. Source-counter
+tests distinguish physical A, focus suppression and A/B remapping. Owner GTA VI/dashboard
+A failure still requires a matching export/device comparison; it is not identified solely
+by this reproduced configuration-transition defect.

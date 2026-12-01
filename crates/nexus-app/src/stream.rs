@@ -800,12 +800,17 @@ struct InputWorker {
 impl InputWorker {
     fn publish_input_source(&self) {
         let (samples, button_samples) = self.source.sample_counts();
+        let (physical_a_samples, filtered_a_samples, queued_a_samples) =
+            self.source.a_sample_counts();
         self.snapshot.write().input_source = crate::state::InputSourceStats {
             active: self.source.active(),
             focused: self.source.input_focused(),
             connected: self.source.connected(),
             samples,
             button_samples,
+            physical_a_samples,
+            filtered_a_samples,
+            queued_a_samples,
         };
     }
 

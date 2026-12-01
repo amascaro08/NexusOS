@@ -357,11 +357,24 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             ),
         ),
         (
-            "Input path · control / input / handshake / authorized / flush",
+            "A samples · physical / filtered / queued",
+            format!(
+                "{} / {} / {}",
+                s.input_source.physical_a_samples,
+                s.input_source.filtered_a_samples,
+                s.input_source.queued_a_samples
+            ),
+        ),
+        (
+            "Input path · control / input / handshake / auth sequence / flush",
             s.input_path.map_or("Unavailable".into(), |p| {
                 format!(
                     "{} / {} / {} / {} / {}",
-                    p.control_open, p.input_open, p.message_ready, p.authorized, p.flush_running
+                    p.control_open,
+                    p.input_open,
+                    p.message_ready,
+                    p.authorization_started,
+                    p.flush_running
                 )
             }),
         ),

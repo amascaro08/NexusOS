@@ -104,6 +104,7 @@ pub struct GamepadInputSource {
     focused: bool,
     samples: u64,
     pressed_samples: u64,
+    a_samples: (u64, u64, u64),
     queue: Option<SharedInputQueue>,
     handler: GamepadHandler,
     chords: ChordRecognizer,
@@ -137,6 +138,7 @@ impl GamepadInputSource {
             focused: true,
             samples: 0,
             pressed_samples: 0,
+            a_samples: (0, 0, 0),
             queue: None,
             handler: GamepadHandler::new(0),
             chords: ChordRecognizer::default(),
@@ -170,6 +172,12 @@ impl GamepadInputSource {
     }
 
     /// App-lifetime local sample counters; button_samples excludes stick-only activity.
+    /// Physical A, merged A after shortcut/focus filtering, and A queued after remapping.
+    /// Aggregate sample counts only; none proves network delivery or remote effect.
+    pub fn a_sample_counts(&self) -> (u64, u64, u64) {
+        self.a_samples
+    }
+
     pub fn sample_counts(&self) -> (u64, u64) {
         (self.samples, self.pressed_samples)
     }
@@ -380,6 +388,8 @@ impl GamepadInputSource {
             return report;
         };
         let physical = (self.sampler)();
+        self.a_samples.0 +=
+            u64::from(physical.connected && physical.state.buttons.contains(GamepadButtons::A));
         self.samples += 1;
         if !physical.state.buttons.is_empty() {
             self.pressed_samples += 1;
@@ -429,7 +439,9 @@ impl GamepadInputSource {
             state.left_trigger_pressed |= self.state.left_trigger_pressed;
             state.right_trigger_pressed |= self.state.right_trigger_pressed;
         }
+        self.a_samples.1 += u64::from(state.buttons.contains(GamepadButtons::A));
         let frame = self.handler.read_frame(&state, &self.settings);
+        self.a_samples.2 += u64::from(frame.buttons.contains(GamepadButtons::A));
         report.shortcuts = self.chords.process(&frame, now_ms);
         queue.lock().enqueue_gamepad_frame(frame);
         report
@@ -512,6 +524,34 @@ mod tests {
     }
 
     // --- tst_gamepadinputsource.cpp -------------------------------------------
+
+    #[test]
+    fn a_counters_distinguish_detection_focus_and_game_button_remapping() {
+        let queue: SharedInputQueue = Arc::new(Mutex::new(InputQueue::new()));
+        let script = Scripted::new(NativeGamepadSample {
+            connected: true,
+            name: "test".into(),
+            state: RawGamepadState {
+                buttons: GamepadButtons::A,
+                ..Default::default()
+            },
+        });
+        let mut source = GamepadInputSource::new(script.sampler());
+        source.set_input_queue(Some(queue));
+        source.set_active(true);
+        source.tick(0);
+        assert_eq!(source.a_sample_counts(), (1, 1, 1));
+        source.set_input_focused(false);
+        source.tick(8);
+        assert_eq!(source.a_sample_counts(), (2, 1, 1));
+        source.set_input_focused(true);
+        source.set_settings(ControllerSettings {
+            swap_ab: true,
+            ..Default::default()
+        });
+        source.tick(16);
+        assert_eq!(source.a_sample_counts(), (3, 2, 1));
+    }
 
     #[test]
     fn physical_input_and_disconnect() {

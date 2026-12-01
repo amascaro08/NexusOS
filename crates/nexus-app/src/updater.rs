@@ -130,7 +130,7 @@ fn build_choices(releases: Vec<Release>) -> Vec<BuildChoice> {
             notes: r.body.lines().take(12).collect::<Vec<_>>().join("\n"),
         })
         .collect();
-    choices.sort_by(|a, b| parse_version(&b.tag).cmp(&parse_version(&a.tag)));
+    choices.sort_by_key(|a| std::cmp::Reverse(parse_version(&a.tag)));
     choices.dedup_by(|a, b| a.tag == b.tag);
     choices.truncate(30);
     choices

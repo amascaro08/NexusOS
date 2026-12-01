@@ -221,7 +221,7 @@ pub struct InputPathStats {
     pub control_open: bool,
     pub input_open: bool,
     pub message_ready: bool,
-    pub authorized: bool,
+    pub authorization_started: bool,
     pub flush_running: bool,
     pub enqueue_successes: u64,
     pub enqueue_failures: u64,
@@ -1420,7 +1420,7 @@ impl SignalingOrchestrator {
             control_open: state.control_open,
             input_open: state.input_open,
             message_ready: state.message_ready,
-            authorized: state.control_startup_completed,
+            authorization_started: state.control_startup_completed,
             flush_running: state.input.as_ref().is_some_and(InputChannel::is_running),
             enqueue_successes: state.input.as_ref().map_or(0, InputChannel::send_successes),
             enqueue_failures: state.input.as_ref().map_or(0, InputChannel::send_failures),
@@ -2898,7 +2898,7 @@ mod tests {
         }
         let waiting = o.input_path_stats();
         assert!(waiting.control_open && waiting.input_open);
-        assert!(!waiting.message_ready && !waiting.authorized && !waiting.flush_running);
+        assert!(!waiting.message_ready && !waiting.authorization_started && !waiting.flush_running);
         assert_eq!(waiting.enqueue_successes, 0);
         {
             let mut state = o.shared.state.lock();
@@ -2906,11 +2906,11 @@ mod tests {
                 .execute(&mut state, vec![ChannelAction::HandshakeCompleted]);
         }
         let ready = o.input_path_stats();
-        assert!(ready.message_ready && ready.authorized && ready.flush_running);
+        assert!(ready.message_ready && ready.authorization_started && ready.flush_running);
         assert!(ready.enqueue_successes + ready.enqueue_failures > 0);
         o.disconnect(DisconnectIntent::UserInitiated);
         let ended = o.input_path_stats();
-        assert!(!ended.authorized && !ended.flush_running);
+        assert!(!ended.authorization_started && !ended.flush_running);
     }
 
     #[tokio::test(start_paused = true)]
