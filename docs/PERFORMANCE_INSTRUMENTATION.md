@@ -205,3 +205,16 @@ thread, media event or GPU readback is needed. Snapshot changes only at mileston
 Earlier transfer-token authentication and retry delays are outside each attempt's origin.
 First RTP/decoded/mailbox/display correlation is future work; peer confirmation is not a
 picture. Use a stopwatch alongside exports for a paired startup comparison on the Ally.
+
+### Controller forwarding observations
+
+During active input polling, local source state/counters are sampled every 125 existing
+input ticks (nominally one second), and on focus/activity/device changes. Counters are
+app-lifetime; button samples exclude stick-only movement and do not prove forwarding.
+The existing one-second host sampling gate records control/input open, message handshake,
+authorization sequence issued, input flush running and transport enqueue acceptance/failure.
+These are not service authorization acknowledgements, wire delivery or remote input effect.
+No extra hardware polling, network probe, timer/thread or controller values are uploaded.
+Detailed stats and explicit Save logs expose current observations; opt-in structured reports
+retain their latest one-Hz sample. A frozen sampler count can have several causes and does
+not independently prove a thread failure. Compare while the failure is active.

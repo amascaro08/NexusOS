@@ -2,13 +2,19 @@
 
 _Last reviewed: 2026-12-01 · version 0.1.40 (hardware baseline: 0.1.24)_
 
+v0.1.40 adds an explicit stable-build chooser for AppImage rollback/reinstall, using
+exact selected tags and the existing checksum/atomic replacement path. It also adds
+local input sampler/channel/handshake/enqueue diagnostics. The owner reports Remote
+Play input fails while NexusOS menus and Cloud Gaming work; reconnecting and tapping
+the picture did not restore it. No new export/root cause or confirmed fix yet.
+
 v0.1.40 retains bounded connection setup milestones for the latest four orchestrator
 attempts, with explicit retry/failure/stop outcomes and stale timing-update guards.
 Detailed stats shows the latest reached stage; Save logs and opt-in reports retain
 numeric history after disconnect. Earlier authentication, retry delays and first
 video/display timing remain outside these measurements. No startup or battery gain
 is claimed; owner hotspot/home comparison remains pending (CHANGELOG checklist).
-Local validation: 969 workspace Rust tests and nine packaging tests pass; formatting
+Local validation: 973 workspace Rust tests and nine packaging tests pass; formatting
 and workspace clippy pass with existing macOS warnings. Linux/package gates remain
 required before publication.
 

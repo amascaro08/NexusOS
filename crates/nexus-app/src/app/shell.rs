@@ -875,6 +875,18 @@ impl App {
                     u.check();
                 }
             }
+            DashAction::BrowseBuilds => {
+                if !self.controllers.stream.with(|s| s.active)
+                    && let Some(u) = &self.nexus.updater
+                {
+                    u.browse_builds();
+                }
+            }
+            DashAction::SelectBuild(tag) => {
+                if let Some(u) = &self.nexus.updater {
+                    u.select_build(&tag);
+                }
+            }
             DashAction::InstallUpdate => {
                 if self.controllers.stream.with(|s| s.active) {
                     self.nexus
@@ -1278,15 +1290,6 @@ impl App {
                 ),
             );
         }
-        if let Some(stutter) = self
-            .nexus
-            .stutter
-            .snapshot()
-            .or_else(|| self.nexus.last_stutter_report.clone())
-            && let Ok(text) = stutter.markdown()
-        {
-            report.section("Stutter timeline", text);
-        }
         let settings = self.controllers.settings.read().clone();
         report.section("Settings", format!("{settings:#?}"));
         report.section(
@@ -1309,6 +1312,13 @@ impl App {
         if let Ok(history) = serde_json::to_string_pretty(&stream.startup_history) {
             report.section("Connection setup history (not first picture)", history);
         }
+        report.section(
+            "Controller input observations (not Xbox acknowledgements)",
+            format!(
+                "source: {:?}\npath: {:?}",
+                stream.input_source, stream.input_path
+            ),
+        );
         report.section(
             "Last stream",
             format!(

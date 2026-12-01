@@ -1474,7 +1474,24 @@ pub fn settings(
                 );
             }
             match cx.update {
-                crate::updater::UpdateStatus::Available { notes, .. } => {
+                crate::updater::UpdateStatus::Builds(choices) => {
+                    info(
+                        ui,
+                        "Choose a stable build to review. Selecting a build does not install it.",
+                    );
+                    for choice in choices {
+                        let label = if choice.tag.trim_start_matches('v') == cx.app_version {
+                            format!("Review {} · current build", choice.tag)
+                        } else {
+                            format!("Review {}", choice.tag)
+                        };
+                        if row_button(ui, &label, Icon::Refresh).clicked() {
+                            actions.push(DashAction::SelectBuild(choice.tag.clone()));
+                        }
+                    }
+                }
+                crate::updater::UpdateStatus::Available { notes, .. }
+                | crate::updater::UpdateStatus::Selected { notes, .. } => {
                     if !notes.trim().is_empty() {
                         info(ui, notes.trim());
                     }
@@ -1510,6 +1527,29 @@ pub fn settings(
                     }
                 }
             }
+            let can_browse = !cx.stream.active
+                && !matches!(
+                    cx.update,
+                    crate::updater::UpdateStatus::Checking
+                        | crate::updater::UpdateStatus::Downloading { .. }
+                        | crate::updater::UpdateStatus::Verifying { .. }
+                        | crate::updater::UpdateStatus::Installing { .. }
+                        | crate::updater::UpdateStatus::Ready { .. }
+                        | crate::updater::UpdateStatus::Unsupported(_)
+                );
+            if ui
+                .add_enabled_ui(can_browse, |ui| {
+                    row_button(ui, "Choose another build / roll back", Icon::Refresh)
+                })
+                .inner
+                .clicked()
+            {
+                actions.push(DashAction::BrowseBuilds);
+            }
+            info(
+                ui,
+                "Startup update checks only notify you. Older builds are installed only when you choose Download and install; your settings and sign-in are kept.",
+            );
             if toggle_row(ui, "Check for updates at start-up", s.update_check).clicked() {
                 s.update_check = !s.update_check;
                 changed = true;
@@ -1645,7 +1685,11 @@ fn update_text(status: &crate::updater::UpdateStatus, current: &str) -> String {
     use crate::updater::UpdateStatus as U;
     match status {
         U::Idle => format!("NexusOS {current}."),
-        U::Checking => "Checking for updates…".into(),
+        U::Checking => "Checking GitHub releases…".into(),
+        U::Builds(_) => format!("Choose a build · currently running {current}."),
+        U::Selected { tag, .. } => format!(
+            "Selected {tag} · currently running {current}. Review, then Download and install to confirm."
+        ),
         U::UpToDate => format!("NexusOS {current} is the latest version."),
         U::Available { version, .. } => {
             format!("NexusOS {version} is available (you have {current}).")

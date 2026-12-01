@@ -214,6 +214,19 @@ fn replace_task(slot: &mut Option<JoinHandle<()>>, handle: Option<JoinHandle<()>
     *slot = handle;
 }
 
+/// Client-side input readiness. Accepted sends are transport enqueues, not Xbox ACKs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct InputPathStats {
+    pub control_open: bool,
+    pub input_open: bool,
+    pub message_ready: bool,
+    pub authorized: bool,
+    pub flush_running: bool,
+    pub enqueue_successes: u64,
+    pub enqueue_failures: u64,
+}
+
 /// The members of the C++ class, guarded by one mutex.
 struct State {
     config: StreamingConfig,
@@ -1399,6 +1412,19 @@ impl SignalingOrchestrator {
 
     fn clear_startup_history(&self) {
         self.shared.state.lock().startup.clear();
+    }
+
+    pub fn input_path_stats(&self) -> InputPathStats {
+        let state = self.shared.state.lock();
+        InputPathStats {
+            control_open: state.control_open,
+            input_open: state.input_open,
+            message_ready: state.message_ready,
+            authorized: state.control_startup_completed,
+            flush_running: state.input.as_ref().is_some_and(InputChannel::is_running),
+            enqueue_successes: state.input.as_ref().map_or(0, InputChannel::send_successes),
+            enqueue_failures: state.input.as_ref().map_or(0, InputChannel::send_failures),
+        }
     }
 
     pub fn startup_history(&self) -> History {
@@ -2855,6 +2881,36 @@ mod tests {
         let attempt = o.startup_history().attempts[0].unwrap();
         assert_eq!(attempt.outcome, Outcome::Stopped);
         assert!(attempt.stages_ms[Stage::PeerConnected as usize].is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn input_path_readiness_distinguishes_open_channels_from_application_authorization() {
+        let fake = Arc::new(FakeTransport::new());
+        let o = SignalingOrchestrator::new(None, None, fake as Arc<dyn Transport>).unwrap();
+        assert_eq!(o.input_path_stats(), InputPathStats::default());
+        {
+            let mut state = o.shared.state.lock();
+            o.shared.install_channels(&mut state);
+            o.shared
+                .on_channel_opened(&mut state, DataChannelKind::Control);
+            o.shared
+                .on_channel_opened(&mut state, DataChannelKind::Input);
+        }
+        let waiting = o.input_path_stats();
+        assert!(waiting.control_open && waiting.input_open);
+        assert!(!waiting.message_ready && !waiting.authorized && !waiting.flush_running);
+        assert_eq!(waiting.enqueue_successes, 0);
+        {
+            let mut state = o.shared.state.lock();
+            o.shared
+                .execute(&mut state, vec![ChannelAction::HandshakeCompleted]);
+        }
+        let ready = o.input_path_stats();
+        assert!(ready.message_ready && ready.authorized && ready.flush_running);
+        assert!(ready.enqueue_successes + ready.enqueue_failures > 0);
+        o.disconnect(DisconnectIntent::UserInitiated);
+        let ended = o.input_path_stats();
+        assert!(!ended.authorized && !ended.flush_running);
     }
 
     #[tokio::test(start_paused = true)]

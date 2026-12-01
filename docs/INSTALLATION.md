@@ -55,6 +55,22 @@ nexusos --update      # downloads the latest release, verifies SHA256SUMS, repla
 or install a newer AppImage with `./NexusOS-vNEW.AppImage --install`. Settings, sign-in and
 favourites are kept.
 
+### Choose a previous build (from v0.1.40)
+
+Open **Settings › Updates › Choose another build / roll back**, choose a version to
+review, then **Download and install** and **Restart NexusOS now**. Selection alone does
+not install anything. The latest 30 GitHub releases are filtered to published stable
+builds with matching Linux x86_64 AppImage and SHA256SUMS assets. Older versions may be
+absent if no compatible package remains available. Installation is pinned to the reviewed
+tag and refuses a different response/version or missing/mismatched checksum.
+
+Settings and sign-in are kept. Startup update checks only notify; they do not undo a
+rollback automatically. Use the old build's update check to return to the latest release.
+This requires internet access and a working NexusOS app. If the app cannot start, download
+a previous AppImage from GitHub and use its normal installer/manual recovery instructions.
+Flatpak/development builds retain their existing update methods. Same-release SHA-256
+checks do not replace independently trusted signature verification.
+
 ### Uninstalling
 
 ```sh

@@ -169,6 +169,11 @@ impl GamepadInputSource {
         self.queue.as_ref()
     }
 
+    /// App-lifetime local sample counters; button_samples excludes stick-only activity.
+    pub fn sample_counts(&self) -> (u64, u64) {
+        (self.samples, self.pressed_samples)
+    }
+
     pub fn active(&self) -> bool {
         self.active
     }

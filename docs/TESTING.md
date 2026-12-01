@@ -119,3 +119,12 @@ peer-timeout and cancellation regressions assert that unconfirmed paths remain u
 HUD tests select the latest retained attempt and preserve unavailable values. Maximal stutter
 reports populate all four slots with maximum numeric fields, verify the existing size cap
 and migrate older reports without history. No real Xbox credentials or hardware are required.
+
+Build-picker tests reject mismatched selected tags, malformed version tags, drafts,
+prereleases, untrusted/mismatched asset URLs and missing checksums. They cover numeric
+ordering, duplicate filtering, list/note bounds and selection without installation or
+startup-check replacement. Existing atomic replacement/checksum/restart tests remain.
+Input-path tests distinguish open channels from application handshake/authorization and
+flush readiness; focus regression tests verify observed source state tracks loss/recovery.
+Maximal report tests preserve samples/events/input fields when omitting older setup history.
+Original Ally rollback/reinstall and Remote Play input comparison remain hardware tasks.

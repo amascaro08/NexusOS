@@ -342,6 +342,38 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
                 "None".into()
             },
         ),
+        (
+            "Controller sampling · active / focused / detected",
+            format!(
+                "{} / {} / {}",
+                s.input_source.active, s.input_source.focused, s.input_source.connected
+            ),
+        ),
+        (
+            "Local controller samples / button samples",
+            format!(
+                "{} / {}",
+                s.input_source.samples, s.input_source.button_samples
+            ),
+        ),
+        (
+            "Input path · control / input / handshake / authorized / flush",
+            s.input_path.map_or("Unavailable".into(), |p| {
+                format!(
+                    "{} / {} / {} / {} / {}",
+                    p.control_open, p.input_open, p.message_ready, p.authorized, p.flush_running
+                )
+            }),
+        ),
+        (
+            "Input transport enqueues · accepted / rejected",
+            s.input_path.map_or("Unavailable".into(), |p| {
+                format!(
+                    "{} / {} · not Xbox acknowledgements",
+                    p.enqueue_successes, p.enqueue_failures
+                )
+            }),
+        ),
         ("Video packets lost", v.lost_packets.to_string()),
         ("Incomplete video frames dropped", v.dropped.to_string()),
         (

@@ -4,6 +4,19 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## 0.1.40 — 2026-12-01
 
+- Add Updates → Choose another build / roll back. Review a published stable AppImage
+  release, then explicitly download/install that exact version through the existing
+  SHA-256 and atomic replacement path. Require matching official repository/tag assets;
+  reject changed versions, drafts, prereleases and missing checksums. Startup checks
+  do not overwrite the selection or automatically reinstall the latest build.
+- Add controller-source and input-path diagnostics: active/focused/detected state,
+  sample/button-sample counts, channel/handshake readiness and accepted/rejected transport
+  enqueues. These are local observations, not Xbox acknowledgements. The reported Remote
+  Play-only input failure is not yet reproduced or fixed; Cloud Gaming works for the owner.
+- Keep the structured report within its existing 32 KB cap. If required, omit older
+  setup attempts with an omission count while preserving stutter samples/events, latest
+  attempt and input diagnostics. Separate local setup history retains all four attempts.
+  Remove duplicate structured-report output from Save logs.
 - Retain connection setup observations for the latest four attempts, including cleanup,
   session creation, provisioning/traversal preparation, local description/candidates,
   SDP answer, successful candidate exchange and peer-path confirmation. Preserve
@@ -19,22 +32,33 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ### Test on the ROG Ally
 
-1. Compare with v0.1.39 using the same console, game and settings. Connect once on home
+1. Open Settings → Updates → Choose another build / roll back. Review v0.1.38 and
+   confirm that selecting it does not install it. If you choose to roll back, Download
+   and install, then Restart NexusOS; verify the running version and retained sign-in.
+   Use that older build's normal update check to return to the latest published version.
+2. Test controller input in the Xbox dashboard and a Remote Play game, then Cloud Gaming.
+   Open/close the guide, return from Settings and reconnect. If Remote Play controls fail,
+   Save logs while failure is active if possible and note whether Cloud Gaming still works.
+   Detailed stats now separates sampling/focus from handshake/flush readiness and queue results.
+3. Compare with v0.1.39 using the same console, game and settings. Connect once on home
    Wi-Fi and once through the phone hotspot. Note wall-clock time from launch to the
    first Xbox picture and whether playback stays connected through game loading.
-2. Open Detailed stats: the latest setup milestone should eventually show peer path
+4. Open Detailed stats: the latest setup milestone should eventually show peer path
    confirmed after connection. This does not claim that the Xbox picture is displayed.
    Save logs after a slow connection; check “Connection setup history (not first picture)”.
    Keep the export even if setup fails, so reached stages and retries can be compared.
-3. Disconnect and export again: history should remain. Start another session: old flow
+5. Disconnect and export again: history should remain. Start another session: old flow
    history should clear. If practical, test one failed connection and reconnect normally;
    a failed attempt must not claim peer confirmation. Do not alter your router for this test.
-4. Recheck Preview → Submit feedback after streaming. If a visible picture pause occurs,
+6. Recheck Preview → Submit feedback after streaming. If a visible picture pause occurs,
    mark it and Save logs promptly; note whether audio/input continued. Attach the export
    if upload fails, keeping credentials private. Compare battery only under matched settings.
 
 ### Risks and rollback
 
+The build picker requires internet access and a working app; it is not offline recovery
+or automatic binary rollback. Older builds share settings/authentication. Same-release
+SHA-256 detects corruption, not independent cryptographic authenticity.
 These observations exclude pre-attempt authentication, retry delays and first media/display
 latency; missing stages are unavailable, not zero-duration successes. Cleanup is best effort
 and the provisioning milestone includes traversal preparation. Latest four attempts are

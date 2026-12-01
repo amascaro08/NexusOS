@@ -101,6 +101,8 @@ pub enum DashAction {
     SubmitStutterReport,
     ResumeStream,
     CheckForUpdate,
+    BrowseBuilds,
+    SelectBuild(String),
     InstallUpdate,
     RestartForUpdate,
     SetBootSession(bool),

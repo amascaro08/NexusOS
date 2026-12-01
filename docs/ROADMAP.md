@@ -309,6 +309,8 @@ checks must pass before merge/tag/publication, experimental features default off
   reordering, fractional timing, long-run and ±100 ppm simulated drift tests. No active
   timestamp scheduling or drift compensation yet. Separate requested/decoded/upscaled
   resolution, explain retained input maxima and improve manual-report feedback/export.
+- [x] v0.1.40: explicit stable AppImage build chooser for manual rollback/reinstall;
+  local input-path diagnostics (Remote Play-only failure still unconfirmed).
 - [x] v0.1.40: bounded setup milestone history across retries, exported independently
   of rolling logs. Pre-attempt authentication and first video/display timing remain open.
 - [ ] Next: correlate pre-attempt authentication and first media with setup history;

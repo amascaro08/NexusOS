@@ -206,6 +206,17 @@ pub type LibraryHandle = Handle<LibrarySnapshot, LibraryCommand>;
 
 // ----------------------------------------------------------------------------- stream
 
+/// Local sampler observations, never proof of remote delivery.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InputSourceStats {
+    pub active: bool,
+    pub focused: bool,
+    pub connected: bool,
+    pub samples: u64,
+    pub button_samples: u64,
+}
+
 /// `StreamController` + `GamepadInputSource` properties the stream view and HUD read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StreamSnapshot {
@@ -221,6 +232,8 @@ pub struct StreamSnapshot {
     pub stats: StreamingStatsSnapshot,
     pub pipeline_stats_ready: bool,
     pub startup_history: nexus_stream::startup::History,
+    pub input_source: InputSourceStats,
+    pub input_path: Option<nexus_stream::orchestrator::InputPathStats>,
     /// Local request captured at launch; not server acknowledgement.
     pub requested_size: Option<(u32, u32)>,
     /// Latest accepted decoded output, independently of server metadata.
