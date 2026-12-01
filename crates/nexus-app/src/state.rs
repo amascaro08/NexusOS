@@ -220,6 +220,7 @@ pub struct StreamSnapshot {
     pub hud_enabled: bool,
     pub stats: StreamingStatsSnapshot,
     pub pipeline_stats_ready: bool,
+    pub startup_history: nexus_stream::startup::History,
     /// Local request captured at launch; not server acknowledgement.
     pub requested_size: Option<(u32, u32)>,
     /// Latest accepted decoded output, independently of server metadata.

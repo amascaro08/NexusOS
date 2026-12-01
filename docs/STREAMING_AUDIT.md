@@ -365,3 +365,12 @@ and a local visible pause with a retained 415 ms input maximum; causes and power
 remain unmeasured. Manual report feedback/local export now make missing GitHub reports
 investigable without publishing raw logs or weakening token/duplicate-attempt controls.
 See PERFORMANCE_INSTRUMENTATION, STUTTER_REPORTING and the current release checklist.
+
+## v0.1.40 retained setup history
+
+Fixed numeric history retains four connection attempts and success/failure/retry/stop
+boundaries independently of the rolling log tail. Late timing updates require the current
+attempt token. This guards observations without changing protocol execution or timeouts.
+Direct fake-HTTP tests cover complete setup, unconfirmed peer timeout and cancellation.
+Pre-attempt authentication, retry delay, first video/display and actual hardware startup
+latency remain outside the model. See PERFORMANCE_INSTRUMENTATION and CHANGELOG.

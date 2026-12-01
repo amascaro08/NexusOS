@@ -1452,6 +1452,7 @@ impl HostCore {
             }
             snapshot.hud_enabled = controller.hud_enabled();
             snapshot.stats = controller.stats();
+            snapshot.startup_history = controller.orchestrator().startup_history();
             snapshot.native_video = controller.native_video();
             snapshot.pipeline_stats_ready = report.generation > 0;
             snapshot.decode_stats = report.decode;

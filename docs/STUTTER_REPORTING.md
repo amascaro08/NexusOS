@@ -185,3 +185,10 @@ automatic upload of raw logs. If an issue link does not appear, keep the visible
 export for review. Never attach tokens. Reports are reviewed when requested, without a
 scheduled reviewer. New optional clock/resolution fields preserve older cached reports and
 the same typed privacy allowlist and 32 KB report cap.
+
+Version 0.1.40 adds optional bounded connection setup history: four attempts, fixed numeric
+milestones and outcomes, no account/network identifiers or raw errors. Public reports retain
+the latest one-Hz sample; explicit Save logs also exports current history after disconnect.
+Older cached reports without this field remain readable. Setup timestamps exclude earlier
+authentication and first picture/display timing. Existing consent, rate caps and token storage
+are unchanged. See PERFORMANCE_INSTRUMENTATION for field order and measurement limits.

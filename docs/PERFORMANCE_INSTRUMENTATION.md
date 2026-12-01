@@ -179,3 +179,29 @@ stay 720p and the service may send less than requested.
 approximately five-second health window. It remains visible until that summary changes;
 it is not continuous delay or actual presentation. Detailed stats also show the latest
 input-window maximum. A visible pause needs surrounding evidence for attribution.
+
+## Retained setup history (0.1.40)
+
+The latest four orchestrator attempts retain fixed numeric milestone fields and outcomes,
+oldest first. `stages_ms` contains cumulative milliseconds since that attempt began, in
+this order: start, stale-session cleanup finished (best effort), session creation response,
+provisioned plus traversal preparation, local description/candidates ready, SDP answer
+received, successful candidate exchange, peer path confirmed. `None` is unobserved; zero
+is a valid observation under clock resolution. These are client call boundaries, not
+isolated server latencies. Candidate exchange errors do not mark success. A fixed outcome
+identifies in-progress, peer-connected, retrying, failed or stopped. `ended_ms` is the
+terminal observation time, potentially including gameplay; never call it connection latency.
+
+The pausable monotonic clock supports deterministic tests. Milestones record once, reject
+backwards observations and require the current attempt token; late work cannot rewrite a
+new attempt's timing. This guards diagnostic metadata, not every protocol race. Four slots
+bound storage; `omitted_attempts` counts older attempts. A new launch clears previous history,
+even if authentication fails before an attempt starts. Disconnect preserves current history.
+
+Detailed stats shows the latest reached milestone. Explicit Save logs includes full history,
+and the one-Hz typed stutter snapshot includes its latest available history within the same
+32 KB bound. No raw errors, targets, tokens, IPs or SSIDs are added. No new polling timer,
+thread, media event or GPU readback is needed. Snapshot changes only at milestones/outcomes.
+Earlier transfer-token authentication and retry delays are outside each attempt's origin.
+First RTP/decoded/mailbox/display correlation is future work; peer confirmation is not a
+picture. Use a stopwatch alongside exports for a paired startup comparison on the Ally.

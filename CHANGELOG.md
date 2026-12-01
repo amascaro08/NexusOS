@@ -2,6 +2,47 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.1.40 — 2026-12-01
+
+- Retain connection setup observations for the latest four attempts, including cleanup,
+  session creation, provisioning/traversal preparation, local description/candidates,
+  SDP answer, successful candidate exchange and peer-path confirmation. Preserve
+  failure/retry/stop outcomes without inventing successful stages. Ignore late timing
+  updates from older attempts. Fixed fields contain no account or network identifiers.
+- Show the latest observed setup milestone in Detailed stats and include the complete
+  bounded history in Save logs and structured stutter reports. Clear old flow history
+  on a new launch, including authentication failures before a connection attempt.
+- This is diagnostic work: clocks start at each orchestrator attempt, excluding earlier
+  authentication and inter-attempt retry delays. Milestones are cumulative observations,
+  not isolated service latency or first-video/display timing. Connection policy, timeouts,
+  pacing, bitrate, quality, power settings and authentication remain unchanged.
+
+### Test on the ROG Ally
+
+1. Compare with v0.1.39 using the same console, game and settings. Connect once on home
+   Wi-Fi and once through the phone hotspot. Note wall-clock time from launch to the
+   first Xbox picture and whether playback stays connected through game loading.
+2. Open Detailed stats: the latest setup milestone should eventually show peer path
+   confirmed after connection. This does not claim that the Xbox picture is displayed.
+   Save logs after a slow connection; check “Connection setup history (not first picture)”.
+   Keep the export even if setup fails, so reached stages and retries can be compared.
+3. Disconnect and export again: history should remain. Start another session: old flow
+   history should clear. If practical, test one failed connection and reconnect normally;
+   a failed attempt must not claim peer confirmation. Do not alter your router for this test.
+4. Recheck Preview → Submit feedback after streaming. If a visible picture pause occurs,
+   mark it and Save logs promptly; note whether audio/input continued. Attach the export
+   if upload fails, keeping credentials private. Compare battery only under matched settings.
+
+### Risks and rollback
+
+These observations exclude pre-attempt authentication, retry delays and first media/display
+latency; missing stages are unavailable, not zero-duration successes. Cleanup is best effort
+and the provisioning milestone includes traversal preparation. Latest four attempts are
+retained; older counts remain visible. Hardware startup/stutter/power improvements are not
+claimed. If playback or diagnostics regress, export logs and reinstall the
+[v0.1.39 AppImage](https://github.com/amascaro08/NexusOS/releases/tag/v0.1.39) using the normal
+installer, preserving settings/authentication. Automatic binary rollback remains planned.
+
 ## 0.1.39 — 2026-12-01
 
 - Add observation-only nominal RTP-clock mapping at accepted mailbox publication.

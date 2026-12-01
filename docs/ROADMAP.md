@@ -309,8 +309,10 @@ checks must pass before merge/tag/publication, experimental features default off
   reordering, fractional timing, long-run and ±100 ppm simulated drift tests. No active
   timestamp scheduling or drift compensation yet. Separate requested/decoded/upscaled
   resolution, explain retained input maxima and improve manual-report feedback/export.
-- [ ] Next: startup-stage timing/history to explain slow time-to-first-picture, then
-  timestamp pacing experiments behind an independent disabled-by-default option.
+- [x] v0.1.40: bounded setup milestone history across retries, exported independently
+  of rolling logs. Pre-attempt authentication and first video/display timing remain open.
+- [ ] Next: correlate pre-attempt authentication and first media with setup history;
+  timestamp pacing experiments require an independent disabled-by-default option.
   Actual GPU submission/compositor feedback and hardware power comparison remain open.
 
 ## UX evolution — v0.1.29

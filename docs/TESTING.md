@@ -109,3 +109,13 @@ HTTP: no saved report, duplicate-attempt preservation, current report replacemen
 manual intent, active-session credential deferral, full/disconnected workers and structured
 local export without GitHub setup. Original Ally controller feedback/upload status and
 matched stutter/startup/power comparisons remain physical acceptance tasks (CHANGELOG).
+
+## Setup history (0.1.40)
+
+Tracker tests cover cumulative observations, repeated/missing milestones, backwards time,
+old attempt tokens across retries/new flows, terminal outcomes and fixed retention through
+100 attempts. Existing fake-HTTP startup tests assert complete successful milestones;
+peer-timeout and cancellation regressions assert that unconfirmed paths remain unconfirmed.
+HUD tests select the latest retained attempt and preserve unavailable values. Maximal stutter
+reports populate all four slots with maximum numeric fields, verify the existing size cap
+and migrate older reports without history. No real Xbox credentials or hardware are required.

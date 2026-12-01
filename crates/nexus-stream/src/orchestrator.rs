@@ -65,6 +65,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::startup::{History, Outcome, Stage, Tracker};
 use crate::{Error, Result};
 
 const LOG: &str = "Streaming";
@@ -251,6 +252,7 @@ struct State {
     browser_ice_retry: bool,
 
     tasks: Tasks,
+    startup: Tracker,
 }
 
 impl State {
@@ -286,6 +288,7 @@ impl State {
             failure_cleaned: false,
             browser_ice_retry: false,
             tasks: Tasks::default(),
+            startup: Tracker::default(),
         }
     }
 
@@ -359,7 +362,16 @@ impl Shared {
             code,
             StreamErrorCode::WebRtc | StreamErrorCode::Signaling | StreamErrorCode::Network
         );
-        if retryable && !state.cancelled && state.attempt < state.max_attempts {
+        let retrying = retryable && !state.cancelled && state.attempt < state.max_attempts;
+        state.startup.finish(
+            if retrying {
+                Outcome::Retrying
+            } else {
+                Outcome::Failed
+            },
+            tokio::time::Instant::now(),
+        );
+        if retrying {
             if state.kind == StreamKind::Home
                 && state.lifecycle == StreamLifecycleState::ConnectingWebRTC
                 && self.transport.connection_state() != PeerConnectionState::Connected
@@ -783,6 +795,8 @@ impl Shared {
             return;
         }
         state.attempt += 1;
+        let attempt = state.attempt;
+        let timing_token = state.startup.begin(attempt, tokio::time::Instant::now());
         tracing::info!(
             target: LOG,
             "starting stream attempt {} of {}",
@@ -812,9 +826,11 @@ impl Shared {
         let target_id = state.target_id.clone();
         let user_token = state.user_token.clone();
         let shared = Arc::clone(self);
-        let connect = self
-            .runtime
-            .spawn(async move { shared.run_connect(api, kind, target_id, user_token).await });
+        let connect = self.runtime.spawn(async move {
+            shared
+                .run_connect(api, kind, target_id, user_token, timing_token)
+                .await
+        });
         replace_task(&mut state.tasks.connect, Some(connect));
     }
 
@@ -893,21 +909,24 @@ impl Shared {
         kind: StreamKind,
         target_id: String,
         msa_user_token: String,
+        timing_token: u64,
     ) {
-        // NexusOS: where the time of a slow start goes, for the log.
-        let started = std::time::Instant::now();
-        let timing = move |phase: &str| {
-            tracing::info!(
-                target: LOG,
-                "connect timing: {phase} after {:.1} s",
-                started.elapsed().as_secs_f64()
-            );
+        let timing = |stage: Stage| {
+            let mut state = self.state.lock();
+            if state
+                .startup
+                .mark(timing_token, stage, tokio::time::Instant::now())
+            {
+                tracing::info!(target: LOG, stage = ?stage, history = ?state.startup.snapshot(),
+                    "Connection setup observation; not first displayed picture");
+            }
         };
         // The service allows one session per account; clear any left behind.
         if let Err(error) = api.cleanup_stale_sessions(kind).await {
             tracing::debug!(target: LOG, "cleanupStaleSessions: {error}");
         }
 
+        timing(Stage::CleanupFinished);
         let preferences = self.state.lock().preferences.clone();
         let start = api.start_stream(kind, &target_id, &preferences).await;
         if self.cancelled() {
@@ -921,6 +940,7 @@ impl Shared {
             }
         };
 
+        timing(Stage::SessionCreated);
         let session = Arc::new(StreamSession::new(Arc::clone(&api), &start));
         let (intermediate_tx, mut intermediate_rx) = mpsc::unbounded_channel::<IntermediateState>();
         session.set_intermediate_state_sender(intermediate_tx);
@@ -1020,7 +1040,7 @@ impl Shared {
         self.transport
             .configure_stun_servers(&traversal.stun_servers);
         tracing::info!(target: LOG, stun_servers = traversal.stun_servers.len(), console_endpoints = traversal.console_endpoints.len(), "Session traversal hints applied");
-        timing("session provisioned");
+        timing(Stage::Provisioned);
         self.set_lifecycle_now(StreamLifecycleState::ConnectingWebRTC);
 
         let native = self.transport.rtcp_sender().is_some();
@@ -1054,7 +1074,7 @@ impl Shared {
             return;
         }
 
-        timing("local candidates gathered");
+        timing(Stage::LocalCandidates);
         let answer_sdp = match session.exchange_sdp(&processed_sdp).await {
             Ok(answer) => answer,
             Err(error) => {
@@ -1082,7 +1102,7 @@ impl Shared {
             candidate_kinds(&local_candidates)
         );
 
-        timing("SDP answer received");
+        timing(Stage::SdpAnswer);
         let mode = if kind == StreamKind::Home && self.state.lock().browser_ice_retry {
             nexus_xbox::client::IceExchangeMode::BrowserCompatible
         } else {
@@ -1091,7 +1111,9 @@ impl Shared {
         let remote_candidates = session
             .exchange_ice_with_mode(&local_candidates, preferences.prefer_ipv6, mode)
             .await;
-        timing("ICE candidates exchanged");
+        if remote_candidates.is_ok() {
+            timing(Stage::CandidatesExchanged);
+        }
 
         // Some backends require candidates before the remote description.
         // The webrtc-rs backend needs the remote description first.
@@ -1165,7 +1187,6 @@ impl Shared {
             // NexusOS: a failed peer connection does not recover; fail now (the attempt is
             // retried with a fresh session) instead of waiting out the 30 s.
             if current == PeerConnectionState::Failed {
-                timing("peer connection failed");
                 self.fail_now(
                     StreamErrorCode::WebRtc,
                     if kind == StreamKind::Home {
@@ -1192,7 +1213,7 @@ impl Shared {
             self.fail_now(StreamErrorCode::WebRtc, "Could not establish the streaming network connection within 30 seconds. The console session started, but no network path was confirmed. Try reconnecting; connection logs can help identify the failed stage.");
             return;
         }
-        timing("peer connected");
+        timing(Stage::PeerConnected);
 
         let mut state = self.state.lock();
         if state.cancelled || state.failure_cleaned {
@@ -1213,6 +1234,9 @@ impl Shared {
         let session = {
             let mut state = self.state.lock();
             state.disconnect_intent = intent;
+            state
+                .startup
+                .finish(Outcome::Stopped, tokio::time::Instant::now());
             state.cancelled = true;
             self.set_lifecycle(&mut state, StreamLifecycleState::Disconnecting);
 
@@ -1345,6 +1369,7 @@ impl SignalingOrchestrator {
             state.user_token = msa_user_token.to_owned();
             state.attempt = 0;
             state.browser_ice_retry = false;
+            state.startup.clear();
         }
         self.shared.start_attempt();
     }
@@ -1357,7 +1382,11 @@ impl SignalingOrchestrator {
     /// `cancelPendingConnect`: cancels the current connection attempt (used when
     /// leaving the stream view).
     pub fn cancel_pending_connect(&self) {
-        self.shared.state.lock().cancelled = true;
+        let mut state = self.shared.state.lock();
+        state.cancelled = true;
+        state
+            .startup
+            .finish(Outcome::Stopped, tokio::time::Instant::now());
     }
 
     pub fn lifecycle(&self) -> StreamLifecycleState {
@@ -1366,6 +1395,14 @@ impl SignalingOrchestrator {
 
     pub fn stats(&self) -> StreamingStatsSnapshot {
         self.shared.state.lock().stats.clone()
+    }
+
+    fn clear_startup_history(&self) {
+        self.shared.state.lock().startup.clear();
+    }
+
+    pub fn startup_history(&self) -> History {
+        self.shared.state.lock().startup.snapshot()
     }
 
     pub fn last_error(&self) -> StreamError {
@@ -1913,6 +1950,7 @@ impl StreamController {
             state.home = true;
         }
 
+        self.orchestrator.clear_startup_history();
         self.refresh_preferences();
         self.orchestrator.set_diagnostics_polling_enabled(true);
         self.orchestrator.set_gamepad_connection_state(0, true);
@@ -1980,6 +2018,7 @@ impl StreamController {
             state.active = true;
         }
 
+        self.orchestrator.clear_startup_history();
         self.refresh_preferences();
         self.orchestrator.set_diagnostics_polling_enabled(true);
         // One logical Xbox controller supports both physical and keyboard input.
@@ -2813,6 +2852,9 @@ mod tests {
         tokio::task::yield_now().await;
         assert_eq!(fake.offers_created(), 0);
         assert_eq!(o.lifecycle(), StreamLifecycleState::Disconnected);
+        let attempt = o.startup_history().attempts[0].unwrap();
+        assert_eq!(attempt.outcome, Outcome::Stopped);
+        assert!(attempt.stages_ms[Stage::PeerConnected as usize].is_none());
     }
 
     #[tokio::test(start_paused = true)]
@@ -2839,6 +2881,16 @@ mod tests {
                 .message
                 .contains("no network path was confirmed")
         );
+        let history = o.startup_history();
+        let attempts: Vec<_> = history.attempts.into_iter().flatten().collect();
+        assert_eq!(attempts.len(), MAX_ATTEMPTS as usize);
+        assert!(
+            attempts
+                .iter()
+                .all(|a| a.stages_ms[Stage::PeerConnected as usize].is_none())
+        );
+        assert_eq!(attempts.last().unwrap().outcome, Outcome::Failed);
+        assert!(attempts.iter().all(|a| a.ended_ms.is_some()));
     }
 
     #[tokio::test(start_paused = true)]
@@ -3118,6 +3170,13 @@ mod tests {
         // Candidates-first backend: every candidate before the remote description.
         assert_eq!(fake.remote_candidates().len(), 1);
         assert_eq!(fake.candidates_added_before_remote_description(), 1);
+
+        let startup = orchestrator.startup_history();
+        let attempt = startup.attempts[0].expect("retained setup history");
+        assert_eq!(attempt.number, 1);
+        assert_eq!(attempt.outcome, Outcome::PeerConnected);
+        assert!(attempt.stages_ms.iter().all(Option::is_some));
+        assert!(attempt.stages_ms.windows(2).all(|pair| pair[0] <= pair[1]));
 
         // The local candidate was tagged with the offer's ufrag and posted.
         let ice_post = http

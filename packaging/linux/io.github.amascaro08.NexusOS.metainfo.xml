@@ -28,6 +28,9 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.40" date="2026-12-01">
+      <description><p>Retain bounded connection setup milestones across retries and diagnostic exports.</p></description>
+    </release>
     <release version="0.1.39" date="2026-12-01">
       <description><p>Observe nominal RTP clocks and distinguish requested, decoded and upscale resolution.</p></description>
     </release>

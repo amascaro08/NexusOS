@@ -119,6 +119,8 @@ pub struct StutterReport {
     pub decoded_size: Option<(u32, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_output_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_history: Option<nexus_stream::startup::History>,
     pub hardware_decode_requested: bool,
     pub zero_copy_requested: bool,
     pub smooth_playback_requested: bool,
@@ -224,6 +226,7 @@ impl Monitor {
             architecture: std::env::consts::ARCH.into(),
             remote_play,
             requested_fps: fps,
+            startup_history: None,
             startup_requested_size: None,
             decoded_size: None,
             local_output_height: None,
@@ -363,6 +366,7 @@ impl Monitor {
             .map(crate::output_timing::MailboxCounts::from);
         r.last_assembled = d.last_assembled;
         r.last_recorded_input = d.last_decode_input.map(InputTrace::from);
+        r.startup_history = s.startup_history.attempts[0].map(|_| s.startup_history);
         r.startup_requested_size = s.requested_size;
         r.decoded_size = s.decoded_size;
         r.local_output_height = (s.output_height > 0).then_some(s.output_height);
@@ -592,6 +596,15 @@ mod tests {
             }),
             omitted: u64::MAX,
         });
+        report.startup_history = Some(nexus_stream::startup::History {
+            attempts: [Some(nexus_stream::startup::Attempt {
+                number: u32::MAX,
+                stages_ms: [Some(u64::MAX); nexus_stream::startup::STAGES],
+                ended_ms: Some(u64::MAX),
+                outcome: nexus_stream::startup::Outcome::Retrying,
+            }); nexus_stream::startup::RETAINED_ATTEMPTS],
+            omitted_attempts: u64::MAX,
+        });
         report.startup_requested_size = Some((u32::MAX, u32::MAX));
         report.decoded_size = Some((u32::MAX, u32::MAX));
         report.local_output_height = Some(u32::MAX);
@@ -614,6 +627,7 @@ mod tests {
         assert!(text.len() < 33_000);
         let mut old = serde_json::to_value(&report).unwrap();
         let fields = old.as_object_mut().unwrap();
+        fields.remove("startup_history");
         fields.remove("startup_requested_size");
         fields.remove("decoded_size");
         fields.remove("local_output_height");
@@ -634,6 +648,7 @@ mod tests {
         }
         let migrated: StutterReport = serde_json::from_value(old).unwrap();
         assert!(migrated.last_recorded_input.is_none());
+        assert!(migrated.startup_history.is_none());
         assert!(migrated.last_output_timing.is_none());
         assert!(migrated.last_mailbox_counts.is_none());
         assert!(

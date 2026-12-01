@@ -1306,6 +1306,9 @@ impl App {
             report.section("Structured stutter report (local)", body);
         }
         let stream = self.controllers.stream.read().clone();
+        if let Ok(history) = serde_json::to_string_pretty(&stream.startup_history) {
+            report.section("Connection setup history (not first picture)", history);
+        }
         report.section(
             "Last stream",
             format!(
