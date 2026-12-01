@@ -9,7 +9,6 @@ Five independent callback boundaries are observed:
 | Decoded | Entry to decoder output callback, before RGB/pacer work; verified source metadata when supplied | Isolated asynchronous GPU decode execution time |
 | Optional pacer release | Due decoded output accepted for delivery by the pacer | Unpaced bypass, GPU/display timing |
 | Mailbox publish | Immediately after accepted triple-buffer publication | Mailbox consumption, GPU upload/submission, compositor or scanout |
-
 | Mailbox acquisition | First reader update that acquires a newly published frame | Redraws of retained frames, rendering or display |
 | GPU preparation | Successful renderer prepare callback; CPU duration of preparation | Actual queue submission, GPU execution or display |
 
