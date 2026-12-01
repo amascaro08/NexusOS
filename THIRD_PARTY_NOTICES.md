@@ -43,7 +43,7 @@ code from them is included in NexusOS.
 
 ## AMD FidelityFX Super Resolution 1.0
 
-The EASU and RCAS WGSL shaders in `crates/xcloud-gpu/src/shaders/` are ports of
+The EASU and RCAS WGSL shaders in `crates/nexus-gpu/src/shaders/` are ports of
 AMD's `ffx_fsr1.h`. Both source files retain this notice:
 
 ```text

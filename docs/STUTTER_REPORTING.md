@@ -148,3 +148,11 @@ GPU or display. Do not treat the input ID or a callback-age estimate as evidence
 a particular picture was presented. Missing new measurements in old cached reports
 remain unavailable. Reports may use compact JSON to fit the existing 32 KB data cap;
 the 30-sample/16-event retention bounds and typed privacy allowlist are unchanged.
+
+## Output cadence evidence (0.1.36)
+
+Reports add the latest numeric decoded/pacer/mailbox callback summary and per-sample
+pacer evictions. Percentiles and silence describe those boundaries, never display
+presentation. The latest summary is not an output timeline for every event. The same
+32 KB limit, opt-in consent, redaction, upload caps and review-on-request policy apply.
+See [measurement details](PERFORMANCE_INSTRUMENTATION.md).

@@ -14,3 +14,11 @@
   is planned for Milestone 5 once measured on hardware. At 1080p60 the copy is ~3 MB/frame.
 * Rendering uses `desired_maximum_frame_latency = 1` and `Immediate` presentation by default
   (tearing is preferable to latency inside gamescope, which can still vsync).
+
+## Implementation update — 2026-12-01
+
+The original "deferred" description above is historical. Experimental opt-in DMA-BUF
+export/import now exists with fallback to the working NV12 copy path. Original Ally
+acceptance remains pending; it is not the stable default. The presentation request is
+now `AutoNoVsync` by default (FIFO is selectable), with desired maximum frame latency 1.
+The requested mode is not proof of the effective compositor/display behaviour.

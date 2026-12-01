@@ -398,6 +398,8 @@ struct FrameMeta {
     /// `videoFrameSerial`.
     serial: AtomicU64,
     available_serial: AtomicU64,
+    output_timing: crate::output_timing::OutputTiming,
+    pacer_evictions: AtomicU64,
     /// `gpuVideo`: the latest frame is IOSurface-backed.
     gpu: AtomicBool,
     /// NexusOS: ambient colour sampling.
@@ -413,6 +415,10 @@ struct FrameMeta {
 impl FrameMeta {
     /// Runs on the decoder's output thread before the frame enters the mailbox.
     fn note(&self, frame: &Frame) {
+        self.output_timing.record(
+            self.epoch.load(Ordering::Relaxed),
+            crate::output_timing::Stage::Decoded,
+        );
         self.available_serial.fetch_add(1, Ordering::Relaxed);
         let gpu = is_gpu_frame(frame);
         self.gpu.store(gpu, Ordering::Relaxed);
@@ -486,12 +492,19 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
                     };
                     let now = Instant::now();
                     if let Some(item) = received {
+                        let before = pacer.dropped();
                         pacer.push(now, item);
+                        frames
+                            .pacer_evictions
+                            .fetch_add(pacer.dropped() - before, Ordering::Relaxed);
                     }
                     let (due, next) = pacer.poll(now);
                     if let Some((epoch, frame)) = due
                         && epoch == frames.epoch.load(Ordering::Relaxed)
                     {
+                        frames
+                            .output_timing
+                            .record(epoch, crate::output_timing::Stage::Paced);
                         (sink.lock())(frame);
                     }
                     wake = next;
@@ -939,6 +952,10 @@ impl HostCore {
             let snapshot = Arc::clone(&snapshot);
             let repaint = Arc::clone(&repaint);
             Box::new(move || {
+                frames.output_timing.record(
+                    frames.epoch.load(Ordering::Relaxed),
+                    crate::output_timing::Stage::Published,
+                );
                 let serial = frames.serial.fetch_add(1, Ordering::Relaxed) + 1;
                 {
                     let mut snapshot = snapshot.write();
@@ -1348,6 +1365,10 @@ impl HostCore {
     fn sync_snapshot(&self) {
         let controller = &self.controller;
         let report = self.pipeline_report.lock().clone();
+        let output_timing = self
+            .frames
+            .output_timing
+            .snapshot(self.frames.epoch.load(Ordering::Relaxed));
         let changed = {
             let mut snapshot = self.snapshot.write();
             let before = snapshot.clone();
@@ -1373,6 +1394,8 @@ impl HostCore {
             snapshot.decoded_available_serial =
                 self.frames.available_serial.load(Ordering::Relaxed);
             snapshot.pacer_input_drops = self.frames.pacer_input_drops.load(Ordering::Relaxed);
+            snapshot.pacer_evictions = self.frames.pacer_evictions.load(Ordering::Relaxed);
+            snapshot.output_timing = output_timing;
             snapshot.decode_ms_avg = report.decode.decode.avg_ms;
             snapshot.decode_ms_max = report.decode.decode.max_ms;
             snapshot.jitter_ms_avg = report.decode.jitter.avg_ms;
@@ -1568,6 +1591,42 @@ mod tests {
         fn flush(&mut self) {
             self.flushes.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    #[test]
+    fn unpaced_output_observations_remain_separate_from_the_optional_pacer() {
+        let frames = Arc::new(FrameMeta::default());
+        let published = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&published);
+        let mut decoder = FakeDecoder {
+            sink: observe_frames(
+                paced_frames(
+                    Box::new(move |_| {
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }),
+                    Arc::clone(&frames),
+                ),
+                Arc::clone(&frames),
+            ),
+            flushes: Arc::new(AtomicUsize::new(0)),
+        };
+        for _ in 0..3 {
+            decoder.decode(&[1, 1], Instant::now()).unwrap();
+        }
+        assert_eq!(frames.available_serial.load(Ordering::Relaxed), 3);
+        assert_eq!(published.load(Ordering::Relaxed), 3);
+        // The callback adapter must not invent optional-pacer releases or publish
+        // observations: the real mailbox's on_frame callback owns publication.
+        let stats = frames
+            .output_timing
+            .snapshot_at(0, Instant::now() + Duration::from_secs(1));
+        assert_eq!(stats.decoded.intervals, 2);
+        assert!(stats.decoded.fps.unwrap() > 0.0);
+        assert_eq!(stats.paced.fps, Some(0.0));
+        assert_eq!(stats.published.fps, Some(0.0));
+        assert_eq!(stats.paced.intervals, 0);
+        assert_eq!(stats.published.intervals, 0);
+        assert_eq!(frames.pacer_evictions.load(Ordering::Relaxed), 0);
     }
 
     #[test]

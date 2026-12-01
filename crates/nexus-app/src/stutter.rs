@@ -46,6 +46,8 @@ pub struct Sample {
     pub queue_drops: u32,
     pub decode_errors: u32,
     pub pacer_input_drops: u64,
+    #[serde(default)]
+    pub pacer_evictions: u64,
     pub rtt_ms: Option<f64>,
     pub gpu_execution_ms: Option<f64>,
     pub frame_age_ms: Option<f64>,
@@ -121,6 +123,9 @@ pub struct StutterReport {
     pub total_events: u64,
     pub last_assembled: Option<nexus_proto::video_jitter::AccessUnitTiming>,
     pub last_recorded_input: Option<InputTrace>,
+    /// Latest one-Hz callback summary, not a per-event display measurement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output_timing: Option<crate::output_timing::OutputStats>,
     pub samples: VecDeque<Sample>,
     pub events: VecDeque<Event>,
 }
@@ -222,6 +227,7 @@ impl Monitor {
             total_events: 0,
             last_assembled: None,
             last_recorded_input: None,
+            last_output_timing: None,
             samples: VecDeque::with_capacity(SAMPLES),
             events: VecDeque::with_capacity(EVENTS),
         });
@@ -316,6 +322,7 @@ impl Monitor {
             queue_drops: d.dropped_full,
             decode_errors: d.decode_errors,
             pacer_input_drops: s.pacer_input_drops,
+            pacer_evictions: s.pacer_evictions,
             gpu_execution_ms: measured(s.gpu_ms),
             frame_age_ms: measured(s.frame_age_ms),
             render_completion_upper_bound_ms: measured(s.present_ms),
@@ -338,6 +345,7 @@ impl Monitor {
         self.available_serial = s.decoded_available_serial;
         self.sampled_at = now;
         let r = self.report.as_mut().expect("due requires a report");
+        r.last_output_timing = s.output_timing.decoded.silence_ms.map(|_| s.output_timing);
         r.last_assembled = d.last_assembled;
         r.last_recorded_input = d.last_decode_input.map(InputTrace::from);
         r.width = s.resolution_width();
@@ -512,6 +520,19 @@ mod tests {
             sample.observed_ap_changes = Some(1);
             sample.observed_ipv4_changes = Some(1);
         }
+        report.last_output_timing = Some(crate::output_timing::OutputStats {
+            decoded: crate::output_timing::StageStats {
+                intervals: 256,
+                avg_ms: 16.667,
+                p50_ms: 16.667,
+                p95_ms: 30.0,
+                p99_ms: 33.334,
+                max_ms: 50.0,
+                fps: Some(59.12345678912345),
+                silence_ms: Some(1000),
+            },
+            ..Default::default()
+        });
         assert_eq!(report.samples.len(), SAMPLES);
         assert_eq!(report.events.len(), EVENTS);
         let text = report.markdown().unwrap_or_else(|error| {
@@ -525,8 +546,10 @@ mod tests {
         let fields = old.as_object_mut().unwrap();
         fields.remove("last_assembled");
         fields.remove("last_recorded_input");
+        fields.remove("last_output_timing");
         for sample in fields.get_mut("samples").unwrap().as_array_mut().unwrap() {
             for name in [
+                "pacer_evictions",
                 "packet_assembly_ms",
                 "packet_assembly_max_ms",
                 "ordered_wait_ms",
@@ -537,6 +560,7 @@ mod tests {
         }
         let migrated: StutterReport = serde_json::from_value(old).unwrap();
         assert!(migrated.last_recorded_input.is_none());
+        assert!(migrated.last_output_timing.is_none());
         assert!(
             migrated.samples[0].packet_assembly_ms.is_none(),
             "unknown old measurements must not become zero"

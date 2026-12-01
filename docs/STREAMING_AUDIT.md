@@ -1,5 +1,56 @@
 # Streaming evolution audit
 
+## Current audit — 2026-12-01
+
+The complete 52-section brief supersedes the truncated initial attachment. Current
+baseline is released v0.1.35, `cb45e3a66af1771b4c09a11167a7db6fd832aabe`, with a clean
+main at audit start. Origin branches/tags were fetched; retained enhancement branches
+are historical work, not unreleased proof of functionality. GitHub latest release
+and its AppImage/Flatpak/installer/checksum/licence assets were rechecked. Baseline
+[Linux CI](https://github.com/amascaro08/NexusOS/actions/runs/46520388755) and
+[release packaging](https://github.com/amascaro08/NexusOS/actions/runs/46557607275)
+are successful at that exact source. Workspace has ten crates; toolchain remains
+1.99.1, egui/wgpu native, WebRTC is now 0.21.2. All five ADRs and relevant architecture,
+protocol, status, controls/testing, installation/integration/recovery and CI paths
+were reviewed. No new library or external source is incorporated in this increment.
+
+Implemented since the original audit: one-Hz redacted stutter evidence/markers/opt-in
+issue upload; idle-worker parking; controller Settings/scroll/Back fixes; paired
+assembly/ordered wait/decode input timing; bounded first-video and native traversal
+recovery; serialized auth renewal; compatible saved Wi-Fi activation; full jitter
+queue expiry recovery and noninteractive Wi-Fi permission prechecks. Initial native
+hotspot playback on v0.1.34 was confirmed by the owner, followed by a stall and failed
+reconnect. v0.1.35 sustained playback/hardware acceptance remains pending.
+
+Current gaps: pacer still estimates decoded-arrival EMA, jitter hold/NACK constants
+remain 200/40 ms with 32 frames/five requests, bitrate remains loss-based REMB.
+RTP identity ends at decoder input. GPU/display feedback and hardware power baselines
+remain incomplete. Updater verifies same-release SHA256 and atomically replaces the
+AppImage, but does not retain a known-good previous binary or perform health-based
+rollback/independently trusted signature verification. Existing session crash-loop
+Steam fallback is not binary rollback. Only Xbox Cloud is registered as a library
+provider; Steam, Bluetooth management, Intelligence, audio DSP, capture, system update
+UI and advanced providers remain roadmap work rather than completed features.
+
+Documentation drift corrected: incomplete roadmap scope, stale hotspot failure claim,
+shader attribution path, old deferred-DMA-BUF statement, Immediate vs AutoNoVsync
+request, optional privileged helpers and client bitrate ceiling. The original ADR
+context and audit below are preserved as dated evidence, not current acceptance.
+
+Current local increment baseline: 747 selected Rust tests pass (four ignored), six
+Python packaging tests pass, and workspace clippy/format checks pass. Existing macOS
+unused SteamOS constants and newer-toolchain manifest warnings remain. Linux CI,
+licence/advisory and software-Vulkan/package checks run through the existing workflow;
+physical results are still separate and pending.
+
+This increment fills callback cadence gaps without changing stable transport/media
+policies: see [instrumentation boundaries](PERFORMANCE_INSTRUMENTATION.md). Its
+non-blocking bounded event channel and fixed interval histories add no worker/timer
+or network traffic. Existing tests, Linux CI and hardware validation are separate
+acceptance gates; source inspection does not establish measured performance.
+
+## Historical initial audit
+
 Reviewed 2026-11-30. Baseline: `d1771d9b7563329ce47391792a3557a9b5b1048e`,
 workspace v0.1.24, GPL-3.0-only. This is a source/automation audit, not a new hardware
 performance report. Remaining work is tracked in [ROADMAP.md](ROADMAP.md#evolution-plan).

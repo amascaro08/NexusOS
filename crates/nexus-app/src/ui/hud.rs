@@ -358,6 +358,34 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             "Pacer input drops · app total",
             s.pacer_input_drops.to_string(),
         ),
+        (
+            "Pacer queue evictions · app total",
+            s.pacer_evictions.to_string(),
+        ),
+        (
+            "Output telemetry omissions · app total",
+            s.output_timing.omitted.to_string(),
+        ),
+        (
+            "Decoded callback · FPS / p95 / p99 / max",
+            output_text(s.output_timing.decoded),
+        ),
+        (
+            "Optional pacer release · FPS / p95 / p99 / max",
+            output_text(s.output_timing.paced),
+        ),
+        (
+            "Mailbox publish · FPS / p95 / p99 / max",
+            output_text(s.output_timing.published),
+        ),
+        (
+            "Decoded / publish silence",
+            format!(
+                "{} / {}",
+                silence_text(s.output_timing.decoded.silence_ms),
+                silence_text(s.output_timing.published.silence_ms)
+            ),
+        ),
         ("Displayed FPS", "Unavailable".into()),
         ("Compositor / display timing", "Unavailable".into()),
         ("Audio packets lost", s.stats.audio_packets_lost.to_string()),
@@ -372,6 +400,23 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             },
         ),
     ]
+}
+
+fn output_text(s: crate::output_timing::StageStats) -> String {
+    let Some(fps) = s.fps else {
+        return "Waiting for measurements…".into();
+    };
+    if s.intervals == 0 {
+        return format!("{fps:.1} / — / — / —");
+    }
+    format!(
+        "{fps:.1} / {:.2} / {:.2} / {:.2} ms",
+        s.p95_ms, s.p99_ms, s.max_ms
+    )
+}
+
+fn silence_text(ms: Option<u64>) -> String {
+    ms.map_or("Unobserved".into(), |ms| format!("{ms} ms"))
 }
 
 fn cadence_text(c: nexus_stream::cadence::CadenceStats) -> String {

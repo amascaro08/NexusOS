@@ -84,8 +84,9 @@ DELETE /v5/sessions/{kind}/{id}            on disconnect; stale sessions are cle
   `candidates` envelope and all gathered families after an unconfirmed peer; first
   attempt/cloud defaults are retained. No TURN relay is configured; neither relay
   behavior of the official client nor the cause of a specific WAN failure is inferred. See the [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md).
-* Adaptive bitrate is decided by the server; NexusOS reports network feedback (RTCP) and
-  requests keyframes on loss. The diagnostics overlay shows negotiated resolution, bitrate,
+* The server determines supported stream capabilities and actual bitrate. NexusOS
+  reports RTCP feedback and has a client REMB loss-based ceiling controller
+  (`nexus-stream/src/bitrate.rs`); it also requests keyframes during recovery. The diagnostics overlay shows negotiated resolution, bitrate,
   RTT, jitter, packet loss, decode/render timings and drops.
 
 ## 6. Input

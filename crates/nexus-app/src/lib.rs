@@ -16,6 +16,7 @@ pub mod consoles;
 pub mod frame_pacer;
 pub mod gamescope_focus;
 pub mod library;
+pub mod output_timing;
 pub mod profiles;
 pub mod providers;
 pub mod reporting;

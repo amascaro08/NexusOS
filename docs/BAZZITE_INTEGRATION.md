@@ -1,9 +1,10 @@
 # Bazzite integration
 
 NexusOS integrates in three stages. Stages A and B are ordinary application installs;
-Stage C is optional and explicitly opt-in. All three are **user-local**: nothing is written to
-`/usr` or `/etc`, so Bazzite updates, rollbacks and rebases are unaffected, and removing
-NexusOS restores the system exactly.
+Stage C is optional and explicitly opt-in. The core session/application install is **user-local**. Optional explicitly enabled
+Wi-Fi and controller helpers can install narrow system helpers/rules; these are
+separate from ordinary installation and updates. See the installer enable/disable
+commands before enabling them.
 
 Research basis: ublue-os/bazzite `b42cdec6`, ChimeraOS/gamescope-session `73d2da84`,
 InputPlumber `0f4b1995`, Handheld Daemon `144dd638`.
@@ -82,10 +83,15 @@ There is therefore always a path back to Steam and Desktop Mode without a termin
 
 ### What is not done
 
-* NexusOS never edits SDDM configuration, `/etc`, polkit rules or the image, never removes
+* The core session install never edits SDDM configuration or the OS image, and never removes
   Steam, gamescope, InputPlumber/hhd or the desktop, and never changes the default login
   session. A separate "NexusOS" entry in the SDDM session list would require writing to
   `/usr/local/share/wayland-sessions` as root; it is not needed and not offered.
+
+Optional Wi-Fi tuning uses a fixed helper and a narrow polkit rule installed only
+through the explicit enable command. Automatic runtime tuning first checks existing
+authorization without interaction and skips unavailable grants; app updates do not
+automatically install this rule. Optional controller mappings are also separate.
 
 ## Hardware services used
 
