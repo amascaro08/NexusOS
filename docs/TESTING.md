@@ -93,3 +93,19 @@ callback tests check old generations do not encode or trigger GPU failure/fallba
 Bounded telemetry tests separate residence from CPU preparation, retain one-Hz publication
 and mark idle work measurements unavailable. Maximal reports exercise all five stages
 and counter fields within the existing 32 KB limit; older report fields remain optional.
+
+## Clock observations and report submission (0.1.39)
+
+Deterministic nominal-clock tests cover fractional frame intervals, wrap, outliers versus
+confirmed discontinuities, missing metadata, repeated/reordered input, generation/idle/
+backwards observations, variable source steps, ±100 ppm simulated drift, phase reanchor,
+periodic rebasing through multiple wraps and checked projection overflow. These are
+algorithm simulations, not measured hardware oscillator/display performance. Collector
+tests ensure only accepted publications advance the map and one-Hz snapshots remain stable.
+
+Resolution tests distinguish local request, accepted decoded frame and local upscale output;
+cap tests keep lower profiles unchanged. Manual-report tests use no real credentials or
+HTTP: no saved report, duplicate-attempt preservation, current report replacement with
+manual intent, active-session credential deferral, full/disconnected workers and structured
+local export without GitHub setup. Original Ally controller feedback/upload status and
+matched stutter/startup/power comparisons remain physical acceptance tasks (CHANGELOG).

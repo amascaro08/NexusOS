@@ -305,8 +305,13 @@ checks must pass before merge/tag/publication, experimental features default off
 - [x] v0.1.38: mailbox acquisition/residence, atomic unread overwrite counters, CPU
   GPU-preparation observations and known stale-generation rejection at mailbox/render
   boundaries. Physical acceptance and in-flight reset race validation remain pending.
-- [ ] Next: actual GPU submission/compositor feedback where supported, plus RTP clock/
-  drift/discontinuity simulations before introducing timestamp-based pacing.
+- [x] v0.1.39: nominal RTP-clock observations at accepted publication; wrap, discontinuity,
+  reordering, fractional timing, long-run and ±100 ppm simulated drift tests. No active
+  timestamp scheduling or drift compensation yet. Separate requested/decoded/upscaled
+  resolution, explain retained input maxima and improve manual-report feedback/export.
+- [ ] Next: startup-stage timing/history to explain slow time-to-first-picture, then
+  timestamp pacing experiments behind an independent disabled-by-default option.
+  Actual GPU submission/compositor feedback and hardware power comparison remain open.
 
 ## UX evolution — v0.1.29
 

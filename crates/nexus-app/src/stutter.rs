@@ -113,6 +113,12 @@ pub struct StutterReport {
     pub architecture: String,
     pub remote_play: bool,
     pub requested_fps: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_requested_size: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoded_size: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_output_height: Option<u32>,
     pub hardware_decode_requested: bool,
     pub zero_copy_requested: bool,
     pub smooth_playback_requested: bool,
@@ -161,7 +167,7 @@ impl StutterReport {
             return Err("Report exceeded its size limit".into());
         }
         Ok(format!(
-            "<!-- nexusos-stutter-report:v1:{} -->\nNexusOS structured stutter diagnostics.\n\nObserved decoder-input irregularities and user markers; actual display timing is unavailable. RTP identity ends at the decoder input call; output-frame association is unavailable. Evidence identifies possible contributions, not a proven root cause. Context is sampled once per second; short events and discarded older history may be absent. Includes available GPU timing, battery power and network-quality sensors (platform sensors refresh at most once per five seconds), plus requested settings; these are not proof of the effective decoder/display configuration. No raw application logs, account/network identifiers or gameplay media are included.\n\n```json\n{}\n```",
+            "<!-- nexusos-stutter-report:v1:{} -->\nNexusOS structured stutter diagnostics.\n\nObserved decoder-input irregularities and user markers; actual display timing is unavailable. Native paths carry verified input/output metadata where available; missing metadata remains unknown. Nominal RTP-clock phase is observation-only, not latency or proof of source-clock drift. Evidence identifies possible contributions, not a proven root cause. Context is sampled once per second; short events and discarded older history may be absent. Includes available GPU timing, battery power and network-quality sensors (platform sensors refresh at most once per five seconds), plus requested settings; these are not proof of the effective decoder/display configuration. No raw application logs, account/network identifiers or gameplay media are included.\n\n```json\n{}\n```",
             self.id, json
         ))
     }
@@ -218,6 +224,9 @@ impl Monitor {
             architecture: std::env::consts::ARCH.into(),
             remote_play,
             requested_fps: fps,
+            startup_requested_size: None,
+            decoded_size: None,
+            local_output_height: None,
             hardware_decode_requested: false,
             zero_copy_requested: false,
             smooth_playback_requested: false,
@@ -354,6 +363,9 @@ impl Monitor {
             .map(crate::output_timing::MailboxCounts::from);
         r.last_assembled = d.last_assembled;
         r.last_recorded_input = d.last_decode_input.map(InputTrace::from);
+        r.startup_requested_size = s.requested_size;
+        r.decoded_size = s.decoded_size;
+        r.local_output_height = (s.output_height > 0).then_some(s.output_height);
         r.width = s.resolution_width();
         r.height = s.resolution_height();
         let new_window = d.window_id != self.last_window;
@@ -557,8 +569,32 @@ mod tests {
             published: stage,
             consumed: stage,
             gpu_prepared: stage,
+            rtp_clock: Some(crate::rtp_clock::ClockStats {
+                nominal_rate_hz: 90_000,
+                known_observations: u64::MAX,
+                missing_source: u64::MAX,
+                repeated_timestamps: u64::MAX,
+                repeated_inputs: u64::MAX,
+                reordered: u64::MAX,
+                discontinuity_candidates: u64::MAX,
+                discontinuity_resets: u64::MAX,
+                generation_resets: u64::MAX,
+                idle_resets: u64::MAX,
+                phase_reanchors: u64::MAX,
+                arithmetic_reanchors: u64::MAX,
+                backwards_observations: u64::MAX,
+                rebases: u64::MAX,
+                last_event: Some(crate::rtp_clock::ClockEvent::Forward),
+                last_step_ms: Some(16.667),
+                max_step_ms: Some(415.12345678912345),
+                last_phase_ms: Some(23.12345678912345),
+                max_abs_phase_ms: Some(99.12345678912345),
+            }),
             omitted: u64::MAX,
         });
+        report.startup_requested_size = Some((u32::MAX, u32::MAX));
+        report.decoded_size = Some((u32::MAX, u32::MAX));
+        report.local_output_height = Some(u32::MAX);
         report.last_mailbox_counts = Some(crate::output_timing::MailboxCounts {
             published: u64::MAX,
             consumed: u64::MAX,
@@ -578,6 +614,9 @@ mod tests {
         assert!(text.len() < 33_000);
         let mut old = serde_json::to_value(&report).unwrap();
         let fields = old.as_object_mut().unwrap();
+        fields.remove("startup_requested_size");
+        fields.remove("decoded_size");
+        fields.remove("local_output_height");
         fields.remove("last_assembled");
         fields.remove("last_recorded_input");
         fields.remove("last_output_timing");

@@ -25,6 +25,7 @@ pub enum Command {
     ConfigureDevice(String),
     Forget,
     Capture(Box<StutterReport>),
+    SubmitReport(Box<StutterReport>),
     Submit,
     Flush(Sender<()>),
 }
@@ -109,8 +110,21 @@ impl Reporter {
         self.status.read().clone()
     }
     pub fn send(&self, command: Command) {
-        if self.tx.try_send(command).is_err() {
-            *self.status.write() = "Reporting worker is busy; request was not queued.".into();
+        self.enqueue(command);
+    }
+    pub fn enqueue(&self, command: Command) -> bool {
+        match self.tx.try_send(command) {
+            Ok(()) => true,
+            Err(crossbeam_channel::TrySendError::Full(_)) => {
+                *self.status.write() = "Reporting worker is busy; request was not queued.".into();
+                false
+            }
+            Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                *self.status.write() =
+                    "Reporting worker is unavailable. Restart NexusOS or save diagnostic logs."
+                        .into();
+                false
+            }
         }
     }
     /// State changes interrupt the worker's command/deadline wait. If the bounded
@@ -367,23 +381,39 @@ fn run(
                     Err(e) => status(e),
                 }
             }
-            Ok(Command::Capture(report)) => {
+            Ok(command @ (Command::Capture(_) | Command::SubmitReport(_))) => {
+                let (report, requested) = match command {
+                    Command::Capture(report) => (report, false),
+                    Command::SubmitReport(report) => (report, true),
+                    _ => unreachable!(),
+                };
+                let same = pending.as_ref().filter(|old| old.report.id == report.id);
                 let p = Pending {
                     report: *report,
-                    attempted: false,
-                    blocked: false,
+                    attempted: same.is_some_and(|old| old.attempted),
+                    blocked: same.is_some_and(|old| old.blocked),
                 };
                 if p.report.markdown().is_err() || write(&pending_path, &p).is_err() {
                     status("Could not save the bounded stutter report; nothing uploaded.".into());
                     continue;
                 }
                 pending = Some(p);
-                status(
+                manual |= requested;
+                status(if requested && streaming.load(Ordering::Relaxed) {
+                    "Current stutter report saved locally; upload queued until the stream disconnects.".into()
+                } else {
                     "Stutter diagnostics saved locally. Public upload waits until gameplay ends."
-                        .into(),
-                );
+                        .into()
+                });
             }
-            Ok(Command::Submit) => manual = true,
+            Ok(Command::Submit) => {
+                manual = pending.is_some();
+                if !manual {
+                    status("No saved stutter report yet. Mark a stutter and finish the stream, then submit it.".into());
+                } else if streaming.load(Ordering::Relaxed) {
+                    status("Saved report upload queued until the stream disconnects.".into());
+                }
+            }
             Ok(Command::Flush(reply)) => {
                 let _ = reply.send(());
             }
@@ -393,11 +423,19 @@ fn run(
         if streaming.load(Ordering::Relaxed) || !(manual || enabled.load(Ordering::Relaxed)) {
             continue;
         }
-        manual = false;
         let Some(p) = &mut pending else {
             continue;
         };
+        let requested = manual;
+        manual = false;
         if p.attempted || p.blocked {
+            if requested {
+                status(if p.attempted {
+                    "This report was already attempted. Check GitHub or the prior result before submitting another report.".into()
+                } else {
+                    "This report remains local; check GitHub reporting setup and the previous error.".into()
+                });
+            }
             continue;
         }
         if !ledger.allowed(now()) {
@@ -513,6 +551,181 @@ mod tests {
         fn remove(&self) -> Result<(), String> {
             panic!("Credentials must not be accessed");
         }
+    }
+
+    fn fixture_report() -> StutterReport {
+        let mut monitor = crate::stutter::Monitor::default();
+        monitor.begin(0.0, "0.1.39", true, 50, 60);
+        monitor.mark(1.0);
+        monitor.finish().unwrap()
+    }
+
+    #[test]
+    fn no_saved_report_and_an_already_attempted_report_have_visible_status_without_credentials() {
+        for existing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let report = fixture_report();
+            if existing {
+                write(
+                    &dir.path().join("latest.json"),
+                    &Pending {
+                        report: report.clone(),
+                        attempted: true,
+                        blocked: false,
+                    },
+                )
+                .unwrap();
+            }
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let handle = runtime.handle().clone();
+            let path = dir.path().to_owned();
+            let (tx, rx) = crossbeam_channel::bounded(4);
+            let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let observed = Arc::clone(&messages);
+            let worker = std::thread::spawn(move || {
+                run(
+                    rx,
+                    &path,
+                    &handle,
+                    &AtomicBool::new(false),
+                    &AtomicBool::new(false),
+                    &|s| observed.lock().unwrap().push(s),
+                    &NoCredentials,
+                )
+            });
+            if existing {
+                // A later final snapshot must not clear an existing attempted flag.
+                tx.send(Command::SubmitReport(Box::new(report))).unwrap();
+            } else {
+                tx.send(Command::Submit).unwrap();
+            }
+            let (flush, ready) = crossbeam_channel::bounded(1);
+            tx.send(Command::Flush(flush)).unwrap();
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            drop(tx);
+            worker.join().unwrap();
+            let messages = messages.lock().unwrap();
+            assert!(
+                messages.iter().any(|s| s.contains(if existing {
+                    "already attempted"
+                } else {
+                    "No saved stutter report"
+                })),
+                "{messages:?}"
+            );
+            if existing {
+                assert!(
+                    read::<Pending>(&dir.path().join("latest.json"))
+                        .unwrap()
+                        .unwrap()
+                        .attempted
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn current_session_submission_is_atomic_deferred_and_manual_even_with_auto_disabled() {
+        struct Missing(Arc<std::sync::atomic::AtomicUsize>);
+        impl Credentials for Missing {
+            fn load(&self) -> Result<String, String> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Err("missing test credential".into())
+            }
+            fn save(&self, _: &str) -> Result<(), String> {
+                panic!("not requested")
+            }
+            fn remove(&self) -> Result<(), String> {
+                panic!("not requested")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let old = fixture_report();
+        let mut current = fixture_report();
+        current.id.push('a');
+        write(
+            &dir.path().join("latest.json"),
+            &Pending {
+                report: old,
+                attempted: false,
+                blocked: false,
+            },
+        )
+        .unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let handle = runtime.handle().clone();
+        let path = dir.path().to_owned();
+        let streaming = Arc::new(AtomicBool::new(true));
+        let active = Arc::clone(&streaming);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let credential_calls = Arc::clone(&calls);
+        let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = Arc::clone(&messages);
+        let (tx, rx) = crossbeam_channel::bounded(4);
+        let worker = std::thread::spawn(move || {
+            run(
+                rx,
+                &path,
+                &handle,
+                &AtomicBool::new(false),
+                &active,
+                &|s| observed.lock().unwrap().push(s),
+                &Missing(credential_calls),
+            )
+        });
+        tx.send(Command::SubmitReport(Box::new(current.clone())))
+            .unwrap();
+        let (flush, ready) = crossbeam_channel::bounded(1);
+        tx.send(Command::Flush(flush)).unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            read::<Pending>(&dir.path().join("latest.json"))
+                .unwrap()
+                .unwrap()
+                .report
+                .id,
+            current.id
+        );
+        assert!(
+            messages
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| s.contains("queued until the stream disconnects"))
+        );
+        streaming.store(false, Ordering::Relaxed);
+        tx.send(Command::Wake).unwrap();
+        let (flush, ready) = crossbeam_channel::bounded(1);
+        tx.send(Command::Flush(flush)).unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(
+            messages
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| s.contains("Configure GitHub"))
+        );
+    }
+
+    #[test]
+    fn full_or_stopped_worker_is_reported_without_claiming_a_queued_request() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let reporter = Reporter {
+            tx,
+            status: Arc::default(),
+            enabled: Arc::default(),
+            streaming: Arc::default(),
+        };
+        assert!(reporter.enqueue(Command::Wake));
+        assert!(!reporter.enqueue(Command::Submit));
+        assert!(reporter.status().contains("busy"));
+        drop(rx);
+        assert!(!reporter.enqueue(Command::Submit));
+        assert!(reporter.status().contains("unavailable"));
     }
 
     #[test]

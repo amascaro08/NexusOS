@@ -363,6 +363,12 @@ impl DecodeThread {
         self.shared.take_feedback()
     }
 
+    /// Latest accepted decoded output dimensions; cleared with the decode window on reset.
+    pub fn decoded_resolution(&self) -> Option<(u32, u32)> {
+        let packed = self.shared.resolution.load(Ordering::Relaxed);
+        (packed != 0).then_some(((packed >> 32) as u32, packed as u32))
+    }
+
     /// Access units currently waiting for the decoder.
     pub fn queue_len(&self) -> usize {
         self.tx.as_ref().map_or(0, Sender::len)

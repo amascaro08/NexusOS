@@ -270,3 +270,17 @@ same canonical program path that [pkexec resolves](https://github.com/polkit-org
 The optional installer rule covers the fixed /usr/local and Bazzite /var/usrlocal
 helper paths for local active wheel users only. Runtime tuning skips if not already
 authorized; only explicitly running one-time setup asks for administrator approval.
+
+## Latest owner comparison — December 1, v0.1.39 preparation
+
+The owner reports the latest installed build connected through the Optus phone hotspot
+and sustained playback, with slower startup than the website and a 720p → 1440p FSR HUD.
+The selected profile was custom or uncertain; no new export or timed paired test establishes
+startup stages, requested quality or the cause of the difference. The label means local
+upscaling of decoded video, not additional source detail. The native path remains in NexusOS.
+
+A separate home-network test had a visible pause and retained 415 ms decoder-input maximum.
+Preview opened a report after disconnect, but Submit had no visible result and repository
+issues contained no report when checked. Stutter and upload causes remain unconfirmed.
+The next release adds explicit request/decoded/output fields, retained-window labels and
+submission/local-export feedback; it does not claim to fix startup latency or this pause.

@@ -1197,13 +1197,19 @@ pub fn settings(
                 ui,
                 "Shows hardware-decoded frames without copying them through system memory: lower latency and battery use. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
             );
-            if toggle_row(ui, "Remote Play at 1080p", s.remote_play_1080p).clicked() {
+            if toggle_row(
+                ui,
+                "Limit Remote Play requests to 1080p",
+                s.remote_play_1080p,
+            )
+            .clicked()
+            {
                 s.remote_play_1080p = !s.remote_play_1080p;
                 changed = true;
             }
             info(
                 ui,
-                "Streams from your Xbox at the screen's 1080p even with a higher profile: half the data of 1440p, so fewer stutters on Wi-Fi. Cloud Gaming keeps the profile's resolution.",
+                "Caps Remote Play requests at 1080p. Lower selected profiles stay lower, and the console/service may send a lower resolution. Cloud Gaming keeps its selected profile. Local FSR upscaling changes output size, not source detail.",
             );
             if toggle_row(ui, "Reconnect automatically", s.auto_reconnect).clicked() {
                 s.auto_reconnect = !s.auto_reconnect;
@@ -1527,7 +1533,6 @@ pub fn settings(
         }
         if selected == SettingsSection::Diagnostics {
             info(ui, &format!("NexusOS {}", cx.app_version));
-            info(ui, cx.reporting_status);
             if row_button(
                 ui,
                 &format!("Stutter trigger: {} ms", s.stutter_threshold_ms),
@@ -1584,9 +1589,20 @@ pub fn settings(
             if row_button(ui, "Preview stutter report", Icon::Gauge).clicked() {
                 actions.push(DashAction::PreviewStutterReport);
             }
-            if row_button(ui, "Submit saved stutter report", Icon::External).clicked() {
+            if row_button(
+                ui,
+                if cx.stream.active {
+                    "Queue current stutter report"
+                } else {
+                    "Submit saved stutter report"
+                },
+                Icon::External,
+            )
+            .clicked()
+            {
                 actions.push(DashAction::SubmitStutterReport);
             }
+            info(ui, &format!("Upload status: {}", cx.reporting_status));
             if row_button(ui, "Save logs", Icon::External).clicked() {
                 actions.push(DashAction::ExportDiagnostics);
             }
