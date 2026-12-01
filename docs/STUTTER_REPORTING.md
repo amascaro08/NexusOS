@@ -161,3 +161,9 @@ Version 0.1.37 adds numeric verified source context (input ID, decoder generatio
 and observed transport times) plus mapped/unknown output counts to that latest summary.
 These are not Xbox/account/network identifiers. Missing metadata remains unknown; older
 reports deserialize with unknown source fields. No extra uploads or scheduling are added.
+
+Version 0.1.38 adds mailbox acquisition/residence and CPU GPU-preparation observations,
+plus the latest app-lifetime publication/acquisition/overwrite/clear/stale counters.
+Counts distinguish intentional latest-frame overwrites from network loss. Queue submission
+and display timing remain unavailable. New optional fields preserve older cached reports;
+the same bounds, consent, upload limits and review-on-request policy apply.

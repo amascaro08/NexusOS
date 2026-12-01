@@ -302,8 +302,11 @@ checks must pass before merge/tag/publication, experimental features default off
 - [x] v0.1.37: native decoder input/output association through fallback/pacer/mailbox,
   bounded unknown-on-miss metadata, corrected delayed-output input timestamps and
   deterministic B-frame/duplicate/RTP-wrap/reset tests. Physical VA-API validation pending.
-- [ ] Next: mailbox consumption/GPU submission observations, stale-generation handling
-  and RTP clock/discontinuity simulations before introducing timestamp-based pacing.
+- [x] v0.1.38: mailbox acquisition/residence, atomic unread overwrite counters, CPU
+  GPU-preparation observations and known stale-generation rejection at mailbox/render
+  boundaries. Physical acceptance and in-flight reset race validation remain pending.
+- [ ] Next: actual GPU submission/compositor feedback where supported, plus RTP clock/
+  drift/discontinuity simulations before introducing timestamp-based pacing.
 
 ## UX evolution — v0.1.29
 

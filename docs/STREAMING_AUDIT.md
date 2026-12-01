@@ -69,6 +69,28 @@ without substantive Ally testing and risks/rollback sections. Future releases mu
 these instructions, and physical results must remain separate from simulations/CI.
 See [instrumentation](PERFORMANCE_INSTRUMENTATION.md) and the published checklist.
 
+## v0.1.38 mailbox/render admission update
+
+Native decoder generation is shared with mailbox publication/acquisition and queued
+GPU preparation checks. Verified old output is rejected; unknown metadata preserves
+the existing fallback, and previously submitted GPU/compositor work cannot be cancelled.
+Skipping a known stale GPU callback does not count as a GPU failure or trigger fallback.
+
+Mailbox overwrite counts now use triple_buffer's pinned atomic unread result, separating
+unread pictures from clear markers. Acquisition is counted once per publication rather
+than once per redraw. Entry-ready-to-reader handoff is an upper bound on post-publication
+residence; successful GPU preparation measures CPU call time, not actual queue submission,
+GPU execution or display feedback. The existing bounded channel covers five boundaries;
+metadata-only observers add no pixel access, extra frame retention, timer or worker.
+Counter publication remains one Hz with bounded active-session logs and optional reports.
+
+Tests cover synchronized reset during decoding, cached stale pictures, queued stale GPU
+callbacks, concurrent overwrite accounting, redraws/clear markers, independent measured
+work, old-report migration and maximal five-stage report bounds. 946 local workspace Rust tests and nine packaging tests pass; formatting and workspace
+clippy pass with existing macOS warnings. Linux CI/package checks remain release gates.
+Physical Ally acceptance is pending; no measured wattage, latency or smoothness
+improvement is inferred.
+
 ## Historical initial audit
 
 Reviewed 2026-11-30. Baseline: `d1771d9b7563329ce47391792a3557a9b5b1048e`,

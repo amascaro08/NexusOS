@@ -2,6 +2,47 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.1.38 — 2026-12-01
+
+- Reject verified old-generation video at mailbox publication/acquisition and queued
+  GPU preparation boundaries after decoder reset. Rejected publication does not wake
+  the UI; skipped stale GPU callbacks do not count as GPU failures or trigger CPU fallback.
+  Unknown source identity retains the existing recovery behaviour.
+- Measure new mailbox acquisitions independently of redraws, unread frame overwrites,
+  clear-discarded unread frames, entry-ready-to-reader handoff and CPU GPU preparation time.
+  Use the triple buffer's atomic unread result for overwrite counts. Diagnostics and
+  bounded opt-in reports show the new stages/counters; actual queue submission and
+  compositor/display feedback remain unavailable.
+- Keep publication at one Hz and bounded logs/channels, with no new timer/thread or
+  GPU readback. Existing pacing, bitrate, decoding quality and power defaults remain.
+
+### Test on the ROG Ally
+
+1. Compare with v0.1.37 on the same game/network and matched brightness, refresh rate,
+   power profile and Smooth playback setting. Play ten minutes; check video, colours,
+   audio, input and guide return. Expected benefit: clearer diagnosis and rejection of
+   known stale output after reset, not a measured smoothness/battery increase.
+2. Disconnect/reconnect several times, including during game loading. Confirm the new
+   Xbox picture appears, the old picture does not remain, and no unexpected CPU fallback
+   or repeated Wi-Fi authorization prompt appears. Repeat through the phone hotspot.
+3. Test Smooth playback off and on, then suspend/resume if convenient. Open the guide,
+   return Home briefly and return to the stream. Overwrites while the view is hidden
+   are normal latest-frame behaviour, not automatically network loss or display stutter.
+4. Inspect Detailed stats if useful: mailbox acquisition rate, handoff, overwrites,
+   stale rejection and GPU preparation CPU time are separate. Mark perceived stutters,
+   then use Settings → About & diagnostics → Save logs after a problem. Note whether
+   audio/input continued and whether reconnect completed.
+
+### Risks and rollback
+
+Generation checks cover verified native source metadata at these boundaries. Unknown
+metadata keeps the existing flush/clear fallback; already submitted GPU/compositor work
+cannot be cancelled by this guard. CPU preparation time is not GPU execution or display
+latency. Original Ally/VA-API, suspend and hotspot acceptance remain pending.
+If playback regresses, exit and reinstall the [v0.1.37 AppImage](https://github.com/amascaro08/NexusOS/releases/tag/v0.1.37)
+using the normal installer after exporting diagnostics. Preserve settings/authentication;
+automatic known-good AppImage retention/rollback remains planned.
+
 ## 0.1.37 — 2026-12-01
 
 - Preserve admitted input identity through native FFmpeg/VideoToolbox decoding,

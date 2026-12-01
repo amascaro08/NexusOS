@@ -83,3 +83,13 @@ tests verify actual queue/mailbox identity and distinct input IDs across reset.
 `tests/packaging/test_release_notes.py` rejects missing/empty testing or rollback sections
 and prevents an older version's instructions from satisfying a new release.
 Each published CHANGELOG entry contains the owner’s physical test checklist.
+
+## Mailbox/render boundaries (0.1.38)
+
+Tests distinguish redraws, unread frames and clear markers; concurrent publication and
+acquisition counts balance after final drain. A synchronized decoder test resets while
+an input is held and verifies late known output cannot publish or repaint. Queued GPU
+callback tests check old generations do not encode or trigger GPU failure/fallback.
+Bounded telemetry tests separate residence from CPU preparation, retain one-Hz publication
+and mark idle work measurements unavailable. Maximal reports exercise all five stages
+and counter fields within the existing 32 KB limit; older report fields remain optional.

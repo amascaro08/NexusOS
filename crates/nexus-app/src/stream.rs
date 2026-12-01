@@ -915,6 +915,9 @@ struct HostCore {
     decoder: Arc<DecodeThread>,
     audio: Arc<Mutex<AudioOutput>>,
     frames: Arc<FrameMeta>,
+    mailbox_guard: nexus_media::FrameGuard,
+    mailbox_sample: std::cell::Cell<(Instant, Option<nexus_media::MailboxStats>)>,
+    mailbox_logged_at: std::cell::Cell<Instant>,
     input: InputThread,
     /// NexusOS: automatic recovery of stalled or lost streams.
     watchdog: crate::stream_watchdog::Watchdog,
@@ -954,8 +957,23 @@ impl HostCore {
         controller.set_home_api(home_api);
 
         // Frames: the mailbox lives as long as the app; the reader is the view's source.
-        let (writer, reader) = FrameMailbox::open();
         let frames = Arc::new(FrameMeta::default());
+        let observed = Arc::clone(&frames);
+        let observer: nexus_media::FrameObserver = Arc::new(move |stage, source, duration| {
+            let stage = match stage {
+                nexus_media::FrameStage::Published => crate::output_timing::Stage::Published,
+                nexus_media::FrameStage::Consumed => crate::output_timing::Stage::Consumed,
+                nexus_media::FrameStage::GpuPrepared => crate::output_timing::Stage::GpuPrepared,
+            };
+            observed.output_timing.record_work(
+                observed.epoch.load(Ordering::Relaxed),
+                stage,
+                source,
+                duration,
+            );
+        });
+        let (writer, reader) = FrameMailbox::open_observed(Some(observer));
+        let mailbox_guard = reader.frame_guard();
         frames
             .smooth
             .store(settings.smooth_playback, Ordering::Relaxed);
@@ -976,18 +994,7 @@ impl HostCore {
         let decode_thread = Arc::new(DecodeThread::spawn(writer, Some(on_frame), {
             let frames = Arc::clone(&frames);
             move |sink| {
-                let publish_frames = Arc::clone(&frames);
-                let mut sink = sink;
-                let observed_publish: FrameSink = Box::new(move |frame| {
-                    let source = frame.source;
-                    sink(frame);
-                    publish_frames.output_timing.record_source(
-                        publish_frames.epoch.load(Ordering::Relaxed),
-                        crate::output_timing::Stage::Published,
-                        source,
-                    );
-                });
-                let paced = paced_frames(observed_publish, Arc::clone(&frames));
+                let paced = paced_frames(sink, Arc::clone(&frames));
                 BoxedDecoder(decoder(observe_frames(paced, frames)))
             }
         }));
@@ -1042,6 +1049,9 @@ impl HostCore {
             pipeline_events,
             pipeline_report,
             decoder: decode_thread,
+            mailbox_guard,
+            mailbox_sample: std::cell::Cell::new((Instant::now(), None)),
+            mailbox_logged_at: std::cell::Cell::new(Instant::now()),
             audio,
             frames,
             input,
@@ -1388,6 +1398,23 @@ impl HostCore {
             .frames
             .output_timing
             .snapshot(self.frames.epoch.load(Ordering::Relaxed));
+        let (last, mut mailbox_stats) = self.mailbox_sample.get();
+        let now = Instant::now();
+        if now.saturating_duration_since(last) >= Duration::from_secs(1) {
+            let stats = self.mailbox_guard.stats();
+            mailbox_stats = Some(stats);
+            self.mailbox_sample.set((now, mailbox_stats));
+            if self.controller.active()
+                && now.saturating_duration_since(self.mailbox_logged_at.get())
+                    >= Duration::from_secs(5)
+            {
+                self.mailbox_logged_at.set(now);
+                tracing::info!(target: "VideoMailbox", published = stats.published, consumed = stats.consumed,
+                    overwritten = stats.overwritten, cleared_unread = stats.cleared_unread,
+                    stale_rejected = stats.stale_rejected, stale_render_skipped = stats.stale_render_skipped,
+                    "Mailbox counters (app lifetime)");
+            }
+        }
         let changed = {
             let mut snapshot = self.snapshot.write();
             let before = snapshot.clone();
@@ -1415,6 +1442,7 @@ impl HostCore {
             snapshot.pacer_input_drops = self.frames.pacer_input_drops.load(Ordering::Relaxed);
             snapshot.pacer_evictions = self.frames.pacer_evictions.load(Ordering::Relaxed);
             snapshot.output_timing = output_timing;
+            snapshot.mailbox_stats = mailbox_stats;
             snapshot.decode_ms_avg = report.decode.decode.avg_ms;
             snapshot.decode_ms_max = report.decode.decode.max_ms;
             snapshot.jitter_ms_avg = report.decode.jitter.avg_ms;

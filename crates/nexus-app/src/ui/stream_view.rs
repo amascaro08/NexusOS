@@ -165,6 +165,8 @@ impl GpuHealth {
 /// encoder, ahead of its render pass, on the same queue (see `nexus-gpu/examples/replay.rs`).
 struct VideoCallback {
     frame: Arc<Frame>,
+    observer: Option<nexus_media::FrameObserver>,
+    guard: nexus_media::FrameGuard,
     health: Arc<GpuHealth>,
 }
 
@@ -190,12 +192,25 @@ impl CallbackTrait for VideoCallback {
         encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        if self.guard.reject_stale_render(&self.frame) {
+            return Vec::new();
+        }
+        let started = std::time::Instant::now();
         let Some(renderer) = resources.get_mut::<VideoRenderer>() else {
             self.fail(&"no video renderer in egui's callback resources");
             return Vec::new();
         };
         match renderer.prepare(encoder, &self.frame) {
-            Ok(_) => self.health.record_success(),
+            Ok(_) => {
+                self.health.record_success();
+                if let Some(observer) = &self.observer {
+                    observer(
+                        nexus_media::FrameStage::GpuPrepared,
+                        self.frame.source,
+                        Some(started.elapsed()),
+                    );
+                }
+            }
             Err(e) => self.fail(&e),
         }
         Vec::new()
@@ -423,11 +438,19 @@ impl GpuVideo {
     }
 
     /// The paint callback that encodes `frame` this egui frame.
-    fn callback(&self, rect: Rect, frame: Arc<Frame>) -> egui::epaint::PaintCallback {
+    fn callback(
+        &self,
+        rect: Rect,
+        frame: Arc<Frame>,
+        observer: Option<nexus_media::FrameObserver>,
+        guard: nexus_media::FrameGuard,
+    ) -> egui::epaint::PaintCallback {
         egui_wgpu::Callback::new_paint_callback(
             rect,
             VideoCallback {
                 frame,
+                observer,
+                guard,
                 health: Arc::clone(&self.health),
             },
         )
@@ -1153,8 +1176,13 @@ impl StreamView {
         };
         let video_rect = nexus_gpu::letterbox(area, output.width, output.height);
         if is_new {
-            ui.painter()
-                .add(gpu.callback(video_rect, Arc::clone(frame)));
+            let video = self.video.lock();
+            ui.painter().add(gpu.callback(
+                video_rect,
+                Arc::clone(frame),
+                video.observer(),
+                video.frame_guard(),
+            ));
         }
         gpu.draw(ui.painter(), area, output);
         GpuStep::Drawn(output)
@@ -2414,6 +2442,52 @@ mod tests {
             target_format: format,
             renderer: Arc::new(egui::mutex::RwLock::new(renderer)),
         })
+    }
+
+    #[test]
+    fn queued_old_generation_callback_skips_encoding_without_a_gpu_failure() {
+        let Some(rs) = render_state() else {
+            return;
+        };
+        let (writer, reader) = FrameMailbox::open();
+        let generation = writer.generation_guard();
+        let guard = reader.frame_guard();
+        let mut frame = cpu_frame(2, 2, 16, 128, 128, ColorInfo::default());
+        frame.source = Some(nexus_media::SourceTiming {
+            input_id: 1,
+            generation: 0,
+            rtp_timestamp: 10,
+            first_packet_ms: 0,
+            complete_ms: 1,
+            emitted_ms: 2,
+        });
+        let health = Arc::new(GpuHealth::default());
+        let callback = VideoCallback {
+            frame: Arc::new(frame),
+            observer: None,
+            guard,
+            health: Arc::clone(&health),
+        };
+        generation.fetch_add(1, Ordering::AcqRel);
+        let mut encoder = rs
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut resources = egui_wgpu::CallbackResources::default();
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [64, 64],
+            pixels_per_point: 1.0,
+        };
+        assert!(
+            callback
+                .prepare(&rs.device, &rs.queue, &screen, &mut encoder, &mut resources)
+                .is_empty()
+        );
+        assert_eq!(
+            health.errors(),
+            0,
+            "stale callbacks must not trigger CPU fallback"
+        );
+        assert_eq!(reader.stats().stale_render_skipped, 1);
     }
 
     #[test]
