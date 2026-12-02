@@ -4,6 +4,10 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## Unreleased
 
+- Add a controller-settings troubleshooting tip: if Remote Play ignores handheld input,
+  try turning off a controller connected directly to the Xbox. The owner's later
+  all-input failure cleared with that action; no automatic console-controller changes
+  or speculative input-protocol changes are introduced.
 - Tag paced output with a coherent playback-mode revision as well as stream epoch.
   Reject obsolete output under the existing shared sink lock, preventing a queued
   Smooth frame from replacing newer direct output after disabling Smooth playback.

@@ -310,7 +310,8 @@ checks must pass before merge/tag/publication, experimental features default off
   timestamp scheduling or drift compensation yet. Separate requested/decoded/upscaled
   resolution, explain retained input maxima and improve manual-report feedback/export.
 - [x] v0.1.40: explicit stable AppImage build chooser for manual rollback/reinstall;
-  local input-path diagnostics (Remote Play-only failure still unconfirmed).
+  local input-path diagnostics. The owner's later all-input failure cleared after
+  turning off the Xbox-connected controller; earlier button-specific attribution remains open.
 - [x] v0.1.40: bounded setup milestone history across retries, exported independently
   of rolling logs. Pre-attempt authentication and first video/display timing remain open.
 - [x] v0.1.41: clear obsolete decoded pacer backlog when a
