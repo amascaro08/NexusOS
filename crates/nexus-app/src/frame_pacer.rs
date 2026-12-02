@@ -65,7 +65,11 @@ impl<T> Pacer<T> {
                 self.interval = Duration::from_secs_f64(ema).clamp(MIN_INTERVAL, MAX_INTERVAL);
             }
             _ => {
-                // First frame, or after a pause: rebuild the one-frame cushion.
+                // A replacement after an idle gap makes pre-pause decoded output
+                // obsolete. Do not rebuild the cushion with an old picture in front.
+                // This queue contains decoded frames, never compressed references.
+                self.dropped += self.queue.len() as u64;
+                self.queue.clear();
                 self.next_release = Some(now + self.interval);
             }
         }
@@ -159,6 +163,35 @@ mod tests {
         }
         assert_eq!(p.queued(), MAX_QUEUED);
         assert_eq!(p.dropped(), 3);
+    }
+
+    #[test]
+    fn fresh_output_after_a_long_pause_replaces_queued_pre_pause_pictures() {
+        let t = Instant::now();
+        let mut p = Pacer::default();
+        p.push(t, 1);
+        p.push(t + ms(16), 2);
+        // Simulate a pacer thread that could not poll before a new frame arrives.
+        p.push(t + ms(415), 3);
+        assert_eq!(p.queued(), 1);
+        assert_eq!(p.dropped(), 2);
+        assert_eq!(p.poll(t + ms(415)).0, None);
+        assert_eq!(p.poll(t + ms(435)).0, Some(3));
+        assert!(p.poll(t + ms(500)).0.is_none());
+    }
+
+    #[test]
+    fn idle_recovery_uses_the_existing_threshold_and_releases_old_resources() {
+        for (gap, expected) in [(199, 2), (200, 1)] {
+            let t = Instant::now();
+            let mut p = Pacer::default();
+            let frame = std::sync::Arc::new(1);
+            let weak = std::sync::Arc::downgrade(&frame);
+            p.push(t, frame);
+            p.push(t + ms(gap), std::sync::Arc::new(2));
+            assert_eq!(p.queued(), expected);
+            assert_eq!(weak.upgrade().is_some(), gap < 200);
+        }
     }
 
     #[test]

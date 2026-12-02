@@ -134,3 +134,14 @@ case preserves held-chord suppression when applying identical settings. Source-c
 tests distinguish physical A, focus suppression and A/B remapping. Owner GTA VI/dashboard
 A failure still requires a matching export/device comparison; it is not identified solely
 by this reproduced configuration-transition defect.
+
+## Pacer idle-backlog recovery (0.1.41)
+
+Two deterministic tests fail before the fix and pass after it: a queued pair of pre-pause
+pictures must not be released ahead of fresh decoded output after a 415 ms arrival gap;
+the existing 199/200 ms threshold distinguishes normal backlog from idle reset, with
+weak references confirming old queued resources are released. Existing burst cadence,
+queue limits and ordinary late/idle recovery tests remain. This tests a specific delayed
+pacer scenario, not the cause of an owner incident or an end-to-end hardware improvement.
+Compare Smooth playback on under matched settings, especially following
+loading/stalls; retain v0.1.40 for rollback and save logs around visible pauses.

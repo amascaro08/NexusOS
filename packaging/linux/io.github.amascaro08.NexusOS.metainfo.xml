@@ -28,6 +28,9 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.41" date="2026-12-02">
+      <description><p>Discard obsolete decoded pacing backlog when fresh output arrives after an idle reset.</p></description>
+    </release>
     <release version="0.1.40" date="2026-12-01">
       <description><p>Choose a stable build for rollback, inspect controller forwarding, and retain connection setup history.</p></description>
     </release>

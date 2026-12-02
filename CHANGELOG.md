@@ -2,6 +2,48 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.1.41 — 2026-12-02
+
+- When Smooth playback receives a replacement after its existing 200 ms idle reset,
+  discard pre-pause decoded frames before rebuilding the one-frame cushion. Previously,
+  a delayed pacer could release an old picture ahead of the fresh output. Count these
+  evictions using the existing telemetry; free queued frame resources immediately.
+  Normal cadence, buffering limit, idle threshold and compressed-frame recovery remain.
+- Deterministic reproductions fail before the fix and pass afterwards, including the
+  199/200 ms boundary and queued resource lifetime. Original Ally comparison is pending;
+  this does not establish the cause of the reported 415 ms visible pause or measured gains.
+
+### Test on the ROG Ally
+
+1. Compare v0.1.41 with v0.1.40 using the same game, network, profile, brightness,
+   refresh rate and power settings. Turn Smooth playback on for this comparison;
+   the changed path is bypassed when it is off. Do not change several settings at once.
+2. Play on home Wi-Fi and the hotspot, including game loading and recovery after a
+   visible pause. Note whether the first recovered picture seems old before fresh
+   movement resumes. This fix only affects queued decoded output after the existing
+   200 ms idle reset; ordinary steady playback should behave as before.
+3. Mark any perceived stutter and Save logs soon afterwards. Record whether audio and
+   controls continued and whether Smooth playback was on. Pacer evictions now include
+   obsolete pre-pause decoded frames; they are not compressed-frame or network loss.
+   The reported 415 ms input maximum is a retained window observation, not current latency.
+4. Recheck A in the Xbox dashboard and GTA VI, plus Cloud Gaming as a control. v0.1.41
+   includes the v0.1.40 guide-policy fix and input diagnostics, without another input-path
+   change. If A still fails, Save logs with the guide closed while the failure is active.
+5. Test Updates → Choose another build / roll back to v0.1.40 if needed. Confirm the
+   selected version before Download and install; restart and check the running version.
+   Settings/sign-in are preserved. Keep v0.1.40 available for a matched comparison.
+
+### Risks and rollback
+
+Hardware timing, stutter frequency and battery gains have not been measured. The fix
+may omit more decoded pictures when the pacer resumes after a long interruption;
+this is deliberate latest-output recovery, not compressed reference-frame discarding.
+The idle threshold, normal pacing estimate, queue limit and quality/power defaults
+remain unchanged. If recovery or normal playback regresses, Save logs and choose
+v0.1.40 in Updates, or manually reinstall its
+[AppImage](https://github.com/amascaro08/NexusOS/releases/tag/v0.1.40) if NexusOS cannot start.
+The picker requires internet and a working app; automatic binary rollback remains planned.
+
 ## 0.1.40 — 2026-12-01
 
 - Add Updates → Choose another build / roll back. Review a published stable AppImage
