@@ -1,13 +1,20 @@
 # Development status
 
-_Last reviewed: 2026-12-02 · version 0.1.41 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-02 · version 0.1.42 (hardware baseline: 0.1.24)_
+
+v0.1.42: coherent playback revisions and stream-epoch
+admission prevent old queued Smooth output from replacing newer direct output across
+mode changes. Identical settings preserve scheduling; new contexts clear old cadence
+and backlog. Local validation: 982 Rust tests and nine packaging tests pass, with
+formatting/clippy passing under the existing macOS warnings. Linux CI and original
+Ally transition/reconnect acceptance remain pending. See the v0.1.42 release checklist.
 
 v0.1.41: discard pre-pause decoded pacer backlog when a
 replacement arrives after the existing idle-reset threshold. Reproductions fail before
 and pass after the fix, including resource lifetime and 199/200 ms boundary coverage.
 Local validation: 978 Rust tests pass; formatting/clippy pass with existing macOS
-warnings. Linux CI/package validation are required publication gates; original Ally acceptance
-remains pending. This change is separate from the v0.1.40 comparison binaries and does not establish the cause of the
+warnings. v0.1.41 is published with successful Linux CI and validated AppImage/Flatpak
+packages; original Ally pacing acceptance remains pending. This change is separate from the v0.1.40 comparison binaries and does not establish the cause of the
 owner's visible pause or a measured hardware improvement.
 
 v0.1.40 adds an explicit stable-build chooser for AppImage rollback/reinstall, using
@@ -17,7 +24,11 @@ Play input fails in GTA VI while NexusOS menus and Cloud Gaming (including A) wo
 Later testing found Xbox dashboard sticks/B work but A does not; reconnecting and
 tapping did not restore it. A guide-policy-change suppression defect is reproduced
 and fixed, but its relationship to the owner incident remains unconfirmed. No new
-incident export has been received.
+incident export has been received. On December 2 a later all-input failure persisted
+across the owner's build comparison, then cleared when the controller connected directly
+to the Xbox was turned off (the TV was also being used during testing). This is the
+observed resolution of that later case; the earlier button-specific report and the
+separately reproduced Guide+A defect are not thereby proven to have the same cause.
 
 v0.1.40 retains bounded connection setup milestones for the latest four orchestrator
 attempts, with explicit retry/failure/stop outcomes and stale timing-update guards.

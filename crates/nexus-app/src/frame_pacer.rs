@@ -3,12 +3,12 @@
 
 //! "Smooth playback": hold one decoded frame back and release frames at an even pace.
 //!
-//! Over Wi-Fi frames often arrive in bursts (two at once, then a gap). Shown as they
-//! arrive, that is visible judder even when the average rate is a perfect 60 fps. The
-//! pacer keeps a one-frame cushion and releases frames one source interval apart. It
-//! never builds up delay: more than [`MAX_QUEUED`] waiting frames are dropped (oldest
-//! first), a frame arriving after its slot is shown at once, and after a pause (no frame
-//! for [`IDLE_RESET`]) the cushion is rebuilt from scratch.
+//! Decoded output can arrive in bursts. The optional pacer keeps a one-frame cushion
+//! and spaces its output callbacks using an arrival-based interval estimate. It bounds
+//! waiting decoded frames to [`MAX_QUEUED`], dropping oldest output when necessary.
+//! Late arrivals are released without another cushion when possible; after an arrival
+//! gap of [`IDLE_RESET`] the cushion is rebuilt without pre-pause backlog. These are
+//! client release boundaries, not measurements or guarantees of actual display timing.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -18,6 +18,35 @@ pub const IDLE_RESET: Duration = Duration::from_millis(200);
 const MIN_INTERVAL: Duration = Duration::from_millis(6);
 const MAX_INTERVAL: Duration = Duration::from_millis(40);
 const DEFAULT_INTERVAL: Duration = Duration::from_micros(16_667);
+
+/// One coherent enabled flag and revision, so off/on cannot revive an old queued frame.
+#[derive(Debug, Default)]
+pub struct PlaybackMode(std::sync::atomic::AtomicU64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeToken(u64);
+impl ModeToken {
+    pub fn enabled(self) -> bool {
+        self.0 & 1 != 0
+    }
+}
+impl PlaybackMode {
+    pub fn token(&self) -> ModeToken {
+        ModeToken(self.0.load(std::sync::atomic::Ordering::Acquire))
+    }
+    pub fn set_enabled(&self, enabled: bool) {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        let mut value = self.0.load(Acquire);
+        while (value & 1 != 0) != enabled {
+            match self
+                .0
+                .compare_exchange_weak(value, value.wrapping_add(1), AcqRel, Acquire)
+            {
+                Ok(_) => return,
+                Err(current) => value = current,
+            }
+        }
+    }
+}
 
 /// The pacing schedule, independent of threads and frame types (unit-tested).
 #[derive(Debug)]
@@ -52,6 +81,16 @@ impl<T> Pacer<T> {
 
     pub fn queued(&self) -> usize {
         self.queue.len()
+    }
+
+    /// A different playback/stream context must not inherit queued output or cadence.
+    /// Keep cumulative omission accounting while releasing old frame resources.
+    pub fn reset(&mut self) {
+        self.dropped += self.queue.len() as u64;
+        self.queue.clear();
+        self.interval = DEFAULT_INTERVAL;
+        self.last_arrival = None;
+        self.next_release = None;
     }
 
     /// A frame arrived.
@@ -116,6 +155,42 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn playback_mode_revision_changes_only_for_real_transitions() {
+        let mode = PlaybackMode::default();
+        let off = mode.token();
+        assert!(!off.enabled());
+        mode.set_enabled(false);
+        assert_eq!(mode.token(), off);
+        mode.set_enabled(true);
+        let first = mode.token();
+        assert!(first.enabled());
+        mode.set_enabled(true);
+        assert_eq!(mode.token(), first);
+        mode.set_enabled(false);
+        assert_ne!(mode.token(), off);
+        mode.set_enabled(true);
+        assert_ne!(mode.token(), first);
+    }
+
+    #[test]
+    fn context_reset_discards_backlog_and_rebuilds_a_fresh_schedule() {
+        let t = Instant::now();
+        let mut p = Pacer::default();
+        p.push(t, 1);
+        p.push(t, 2);
+        p.push(t, 3);
+        assert_eq!(p.dropped(), 1);
+        p.reset();
+        assert_eq!(p.dropped(), 3);
+        assert_eq!(p.queued(), 0);
+        assert_eq!(p.interval(), DEFAULT_INTERVAL);
+        assert_eq!(p.poll(t + ms(10)), (None, None));
+        p.push(t + ms(20), 4);
+        assert_eq!(p.poll(t + ms(20)).0, None);
+        assert_eq!(p.poll(t + ms(37)).0, Some(4));
     }
 
     #[test]

@@ -162,6 +162,13 @@ ids, e-mail or IP addresses. Logs: `~/.local/share/nexusos/nexusos.log` (+ `.1`â
 
 ## A works in NexusOS or Cloud Gaming but fails in Remote Play
 
+On December 2 the owner resolved a later all-input failure by turning off the physical
+controller connected directly to the Xbox, which was also being used on the TV during
+testing. Remote Play input then worked again. Try that comparison first when the console
+controller is on; this is an observed resolution in that test, not a rule that every
+physical/remote controller combination conflicts. NexusOS does not change console
+controller assignments or turn off other controllers automatically.
+
 First distinguish a single game from the Xbox dashboard, and a single button from all
 controls. In the December 1 owner report, GTA VI input failed, while Xbox dashboard
 sticks/B worked but A did not. A worked in NexusOS and Cloud Gaming. Reconnecting and

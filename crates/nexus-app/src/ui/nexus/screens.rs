@@ -1260,6 +1260,10 @@ pub fn settings(
             }
         }
         if selected == SettingsSection::Controller {
+            info(
+                ui,
+                "If Remote Play ignores handheld input, try turning off any controller connected directly to the Xbox.",
+            );
             if toggle_row(ui, "Swap A and B in games", s.swap_ab).clicked() {
                 s.swap_ab = !s.swap_ab;
                 changed = true;

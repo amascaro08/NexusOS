@@ -405,7 +405,7 @@ struct FrameMeta {
     /// NexusOS: ambient colour sampling.
     ambient: Arc<AmbientSampler>,
     /// NexusOS: "Smooth playback" is on ([`crate::frame_pacer`]).
-    smooth: AtomicBool,
+    smooth: crate::frame_pacer::PlaybackMode,
     /// Decoded frames omitted when the bounded pacer input was full (app lifetime).
     pacer_input_drops: AtomicU64,
     /// NexusOS: bumped when a stream ends, so paced frames of the old stream are dropped.
@@ -465,12 +465,36 @@ fn observe_frames(mut sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
     })
 }
 
+/// Serialize mode/epoch admission with publication through the shared sink.
+fn publish_for_mode(
+    sink: &Mutex<FrameSink>,
+    frames: &FrameMeta,
+    epoch: u64,
+    mode: crate::frame_pacer::ModeToken,
+    frame: Frame,
+    paced: bool,
+) {
+    // Recheck *inside* the existing shared sink lock. An old paced callback which
+    // waited behind newer direct output must not publish when it finally acquires it.
+    let mut sink = sink.lock();
+    if frames.smooth.token() != mode || frames.epoch.load(Ordering::Relaxed) != epoch {
+        frames.pacer_evictions.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    if paced {
+        frames
+            .output_timing
+            .record_source(epoch, crate::output_timing::Stage::Paced, frame.source);
+    }
+    sink(frame);
+}
+
 /// NexusOS "Smooth playback": with the setting on, frames go through a pacer thread that
 /// keeps a one-frame cushion and releases them evenly; with it off they pass straight
 /// through on the decoder's thread.
 fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
     let sink = Arc::new(Mutex::new(sink));
-    let (tx, rx) = crossbeam_channel::bounded::<(u64, Frame)>(2);
+    let (tx, rx) = crossbeam_channel::bounded::<(u64, crate::frame_pacer::ModeToken, Frame)>(2);
     {
         let sink = Arc::clone(&sink);
         let frames = Arc::clone(&frames);
@@ -479,6 +503,7 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
             .spawn(move || {
                 let mut pacer = crate::frame_pacer::Pacer::default();
                 let mut wake: Option<Instant> = None;
+                let mut context = None;
                 loop {
                     let received = match wake {
                         Some(at) => match rx.recv_deadline(at) {
@@ -492,23 +517,29 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
                         },
                     };
                     let now = Instant::now();
-                    if let Some(item) = received {
-                        let before = pacer.dropped();
-                        pacer.push(now, item);
-                        frames
-                            .pacer_evictions
-                            .fetch_add(pacer.dropped() - before, Ordering::Relaxed);
+                    let current = (frames.epoch.load(Ordering::Relaxed), frames.smooth.token());
+                    let before = pacer.dropped();
+                    if context.is_some_and(|old| old != current || !current.1.enabled()) {
+                        pacer.reset();
+                        context = None;
                     }
+                    if let Some((epoch, mode, frame)) = received {
+                        if (epoch, mode) == current && mode.enabled() {
+                            if context != Some(current) {
+                                pacer.reset();
+                                context = Some(current);
+                            }
+                            pacer.push(now, (epoch, mode, frame));
+                        } else {
+                            frames.pacer_evictions.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    frames
+                        .pacer_evictions
+                        .fetch_add(pacer.dropped() - before, Ordering::Relaxed);
                     let (due, next) = pacer.poll(now);
-                    if let Some((epoch, frame)) = due
-                        && epoch == frames.epoch.load(Ordering::Relaxed)
-                    {
-                        frames.output_timing.record_source(
-                            epoch,
-                            crate::output_timing::Stage::Paced,
-                            frame.source,
-                        );
-                        (sink.lock())(frame);
+                    if let Some((epoch, mode, frame)) = due {
+                        publish_for_mode(&sink, &frames, epoch, mode, frame, true);
                     }
                     wake = next;
                 }
@@ -518,21 +549,21 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
         }
     }
     Box::new(move |frame| {
-        if frames.smooth.load(Ordering::Relaxed) {
-            let epoch = frames.epoch.load(Ordering::Relaxed);
-            match tx.try_send((epoch, frame)) {
+        let mode = frames.smooth.token();
+        let epoch = frames.epoch.load(Ordering::Relaxed);
+        if mode.enabled() {
+            match tx.try_send((epoch, mode, frame)) {
                 Ok(()) => {}
                 Err(crossbeam_channel::TrySendError::Full(_)) => {
-                    // Already-decoded output can be omitted safely; never block the
-                    // decoder or grow a second unbounded queue ahead of the pacer.
+                    // Never block the decoder or grow another unbounded frame queue.
                     frames.pacer_input_drops.fetch_add(1, Ordering::Relaxed);
                 }
-                Err(crossbeam_channel::TrySendError::Disconnected((_, frame))) => {
-                    (sink.lock())(frame);
+                Err(crossbeam_channel::TrySendError::Disconnected((epoch, mode, frame))) => {
+                    publish_for_mode(&sink, &frames, epoch, mode, frame, false);
                 }
             }
         } else {
-            (sink.lock())(frame);
+            publish_for_mode(&sink, &frames, epoch, mode, frame, false);
         }
     })
 }
@@ -997,9 +1028,7 @@ impl HostCore {
         });
         let (writer, reader) = FrameMailbox::open_observed(Some(observer));
         let mailbox_guard = reader.frame_guard();
-        frames
-            .smooth
-            .store(settings.smooth_playback, Ordering::Relaxed);
+        frames.smooth.set_enabled(settings.smooth_playback);
         let on_frame: FrameCallback = {
             let frames = Arc::clone(&frames);
             let snapshot = Arc::clone(&snapshot);
@@ -1239,9 +1268,7 @@ impl HostCore {
         };
         self.controller.set_settings(stream);
         self.controller.apply_settings();
-        self.frames
-            .smooth
-            .store(settings.smooth_playback, Ordering::Relaxed);
+        self.frames.smooth.set_enabled(settings.smooth_playback);
         self.input
             .send(InputMsg::Settings(controller_settings(settings)));
         self.input
@@ -1687,6 +1714,79 @@ mod tests {
     }
 
     #[test]
+    fn queued_old_mode_cannot_overwrite_newer_unpaced_or_reenabled_output() {
+        let frames = Arc::new(FrameMeta::default());
+        frames.smooth.set_enabled(true);
+        let old = frames.smooth.token();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&seen);
+        let sink: Arc<Mutex<FrameSink>> = Arc::new(Mutex::new(Box::new(move |f: Frame| {
+            observed.lock().push(f.width)
+        })));
+        let send = |token, paced, id| {
+            let target = Arc::clone(&sink);
+            let meta = Arc::clone(&frames);
+            let mut decoder = FakeDecoder {
+                sink: Box::new(move |f| publish_for_mode(&target, &meta, 0, token, f, paced)),
+                flushes: Arc::new(AtomicUsize::new(0)),
+            };
+            decoder.decode(&[id, 1], Instant::now()).unwrap();
+        };
+        frames.smooth.set_enabled(false);
+        send(frames.smooth.token(), false, 2);
+        send(old, true, 1);
+        assert_eq!(
+            *seen.lock(),
+            vec![32],
+            "old paced output must not replace newer direct output"
+        );
+        frames.smooth.set_enabled(true);
+        send(old, true, 1);
+        send(frames.smooth.token(), true, 3);
+        assert_eq!(
+            *seen.lock(),
+            vec![32, 48],
+            "off/on must not revive an earlier revision"
+        );
+        assert_eq!(frames.pacer_evictions.load(Ordering::Relaxed), 2);
+        let stats = frames
+            .output_timing
+            .snapshot_at(0, Instant::now() + Duration::from_secs(1));
+        assert_eq!(
+            stats.paced.unmapped_outputs, 1,
+            "only the current paced picture is observed"
+        );
+    }
+
+    #[test]
+    fn queued_output_from_a_previous_stream_epoch_is_not_published_or_observed_as_paced() {
+        let frames = FrameMeta::default();
+        frames.smooth.set_enabled(true);
+        let mode = frames.smooth.token();
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&seen);
+        let sink: Arc<Mutex<FrameSink>> = Arc::new(Mutex::new(Box::new(move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+        })));
+        // Capture real fake-decoder output without a timing-dependent worker race.
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let mut decoder = FakeDecoder {
+            sink: Box::new(move |frame| tx.send(frame).unwrap()),
+            flushes: Arc::new(AtomicUsize::new(0)),
+        };
+        decoder.decode(&[1, 1], Instant::now()).unwrap();
+        let frame = rx.recv().unwrap();
+        frames.reset();
+        publish_for_mode(&sink, &frames, 0, mode, frame, true);
+        assert_eq!(seen.load(Ordering::Relaxed), 0);
+        assert_eq!(frames.pacer_evictions.load(Ordering::Relaxed), 1);
+        let stats = frames
+            .output_timing
+            .snapshot_at(1, Instant::now() + Duration::from_secs(1));
+        assert_eq!(stats.paced.intervals, 0);
+    }
+
+    #[test]
     fn unpaced_output_observations_remain_separate_from_the_optional_pacer() {
         let frames = Arc::new(FrameMeta::default());
         let published = Arc::new(AtomicUsize::new(0));
@@ -1725,7 +1825,7 @@ mod tests {
     #[test]
     fn stalled_pacer_output_keeps_decoder_input_bounded_and_nonblocking() {
         let frames = Arc::new(FrameMeta::default());
-        frames.smooth.store(true, Ordering::Relaxed);
+        frames.smooth.set_enabled(true);
         let (entered, ready) = crossbeam_channel::bounded(1);
         let (release, resume) = crossbeam_channel::bounded(1);
         let mut first = true;

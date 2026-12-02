@@ -310,12 +310,16 @@ checks must pass before merge/tag/publication, experimental features default off
   timestamp scheduling or drift compensation yet. Separate requested/decoded/upscaled
   resolution, explain retained input maxima and improve manual-report feedback/export.
 - [x] v0.1.40: explicit stable AppImage build chooser for manual rollback/reinstall;
-  local input-path diagnostics (Remote Play-only failure still unconfirmed).
+  local input-path diagnostics. The owner's later all-input failure cleared after
+  turning off the Xbox-connected controller; earlier button-specific attribution remains open.
 - [x] v0.1.40: bounded setup milestone history across retries, exported independently
   of rolling logs. Pre-attempt authentication and first video/display timing remain open.
 - [x] v0.1.41: clear obsolete decoded pacer backlog when a
   replacement arrives after the existing idle reset. Deterministic reproduction and
   resource-lifetime tests cover the change; original Ally acceptance remains pending.
+- [x] v0.1.42: coherent pacing revisions and stream-epoch
+  checks at the shared sink; discard obsolete queued output across Smooth off/on and
+  reset the inherited cadence on playback/stream changes. Hardware acceptance pending.
 - [ ] Next: correlate pre-attempt authentication and first media with setup history;
   timestamp pacing experiments require an independent disabled-by-default option.
   Actual GPU submission/compositor feedback and hardware power comparison remain open.
