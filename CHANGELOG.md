@@ -2,7 +2,7 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.1.42 — 2026-12-02
 
 - Add a controller-settings troubleshooting tip: if Remote Play ignores handheld input,
   try turning off a controller connected directly to the Xbox. The owner's later
@@ -17,6 +17,35 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   No new timer/thread, extra hardware polling, queue growth or compressed-frame drop
   is introduced. A deterministic reproduction fails before the admission fix and passes
   afterwards. Hardware transition/reconnect acceptance and measured gains remain pending.
+
+### Test on the ROG Ally
+
+1. Compare with v0.1.41 using the same game, network, resolution, brightness, refresh
+   rate and power settings. During moving video, switch Smooth playback off, then on;
+   also try off/on quickly. Old queued video should not replace newer direct output.
+   A newly enabled pacer rebuilds its existing cushion; this is not a new buffer mode.
+2. With Smooth playback enabled, apply an unrelated setting and return to the stream.
+   An unchanged Smooth setting should preserve the pacing revision/schedule. Reconnect
+   promptly once to check that the new stream does not inherit old queued output/cadence.
+3. Play on home Wi-Fi and hotspot, including loading and pause recovery. Mark visible
+   stutters and Save logs promptly. Note the mode and action preceding a problem.
+   Pacing evictions include obsolete mode/epoch output, not network or codec loss.
+4. Check the Controller settings tip. If Remote Play ignores handheld input while an
+   Xbox-connected controller is on, try turning that controller off, as restored input
+   in the owner's December 2 test. This release does not change Xbox controller assignments.
+5. If behaviour regresses, use Updates → Choose another build / roll back to v0.1.41,
+   Download and install, then restart and confirm the running version and retained sign-in.
+
+### Risks and rollback
+
+Original Ally transition/reconnect timing and battery gains have not been measured.
+The change deliberately discards obsolete decoded output during mode/stream transitions
+and rebuilds cadence for a new context. Steady-state defaults, queue bounds and compressed
+reference-frame handling are unchanged. Admission checks do not cancel work already inside
+the sink, GPU or compositor; decoder-generation checks remain separate. Preserve logs
+and select v0.1.41 in the build picker if necessary, or manually reinstall its
+[AppImage](https://github.com/amascaro08/NexusOS/releases/tag/v0.1.41) if NexusOS cannot start.
+The picker needs internet and a working app; automatic binary rollback remains planned.
 
 ## 0.1.41 — 2026-12-02
 

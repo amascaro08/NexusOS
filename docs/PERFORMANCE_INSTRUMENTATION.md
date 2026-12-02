@@ -234,7 +234,7 @@ telemetry channel, timer, thread or GPU readback is added. Steady-state pacing, 
 interval, queue bound and defaults are unchanged. A specific delayed-pacer reproduction
 is fixed; the owner's visible pause and actual hardware/power gains remain unconfirmed.
 
-## Pacing mode admission (unreleased after v0.1.41)
+## Pacing mode admission (0.1.42)
 
 Each queued decoded frame carries a playback revision and stream epoch. An atomic word
 combines the enabled bit and transition revision so off/on cannot restore an old token;
