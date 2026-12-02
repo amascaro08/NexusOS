@@ -233,3 +233,18 @@ output, distinct from compressed input overflow, packet loss or decoder failure.
 telemetry channel, timer, thread or GPU readback is added. Steady-state pacing, estimated
 interval, queue bound and defaults are unchanged. A specific delayed-pacer reproduction
 is fixed; the owner's visible pause and actual hardware/power gains remain unconfirmed.
+
+## Pacing mode admission (unreleased after v0.1.41)
+
+Each queued decoded frame carries a playback revision and stream epoch. An atomic word
+combines the enabled bit and transition revision so off/on cannot restore an old token;
+reapplying identical settings does not change it. The worker clears obsolete context and
+cadence on its existing wake, without an extra timer or polling. Final admission checks
+run inside the existing sink mutex shared with direct output. This prevents an old queued
+picture waiting behind newer direct output from publishing after it. Already entered sink/
+GPU/compositor work is not cancelled. Decoder-generation admission remains the separate
+mailbox guard; stream epoch is not a decoder generation. Obsolete mode/epoch omissions
+contribute to the existing pacing eviction counter, never network/codec loss. Mode/epoch-rejected
+pictures are omitted from pacer-stage observations; downstream mailbox-generation
+admission remains separate. Queue bounds remain two input frames
+plus the existing two-frame pacer; no pixel access, new thread or timer is introduced.

@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Tag paced output with a coherent playback-mode revision as well as stream epoch.
+  Reject obsolete output under the existing shared sink lock, preventing a queued
+  Smooth frame from replacing newer direct output after disabling Smooth playback.
+  Rapid off/on changes cannot revive a previous mode's frames. Unchanged settings
+  preserve the revision and schedule; playback/stream changes rebuild a fresh cadence.
+- Count these obsolete decoded-frame omissions in existing pacing eviction telemetry.
+  No new timer/thread, extra hardware polling, queue growth or compressed-frame drop
+  is introduced. A deterministic reproduction fails before the admission fix and passes
+  afterwards. Hardware transition/reconnect acceptance and measured gains remain pending.
+
 ## 0.1.41 — 2026-12-02
 
 - When Smooth playback receives a replacement after its existing 200 ms idle reset,

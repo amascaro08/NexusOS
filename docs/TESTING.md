@@ -145,3 +145,16 @@ queue limits and ordinary late/idle recovery tests remain. This tests a specific
 pacer scenario, not the cause of an owner incident or an end-to-end hardware improvement.
 Compare Smooth playback on under matched settings, especially following
 loading/stalls; retain v0.1.40 for rollback and save logs around visible pauses.
+
+## Pacing mode transitions (unreleased after v0.1.41)
+
+A deterministic delivery-order reproduction fails before the sink admission guard and
+passes afterwards: newer unpaced output cannot be overwritten by an older paced picture,
+including rapid off/on changes. Tests also reject prior stream epochs, avoid recording
+rejected frames as paced output, preserve revision/schedule on identical settings, and
+reset queue/cadence with cumulative omission accounting. Existing bounded-worker and
+unpaced-observation tests remain. These are client admission boundaries, not cancellation
+of GPU/compositor work already submitted or proof of an owner incident's cause.
+Physical tests once released: toggle Smooth off/on during moving video, apply unrelated
+settings, reconnect quickly and compare with v0.1.41; save logs around regressions. No
+real Xbox account, sleeps or timing-dependent race is required for the new simulations.

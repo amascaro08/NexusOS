@@ -2,6 +2,13 @@
 
 _Last reviewed: 2026-12-02 · version 0.1.41 (hardware baseline: 0.1.24)_
 
+Prepared after v0.1.41 (unreleased): coherent playback revisions and stream-epoch
+admission prevent old queued Smooth output from replacing newer direct output across
+mode changes. Identical settings preserve scheduling; new contexts clear old cadence
+and backlog. Local validation: 982 Rust tests and nine packaging tests pass, with
+formatting/clippy passing under the existing macOS warnings. Linux CI and original
+Ally transition/reconnect acceptance remain pending. This is not in v0.1.41 binaries.
+
 v0.1.41: discard pre-pause decoded pacer backlog when a
 replacement arrives after the existing idle-reset threshold. Reproductions fail before
 and pass after the fix, including resource lifetime and 199/200 ms boundary coverage.

@@ -316,6 +316,9 @@ checks must pass before merge/tag/publication, experimental features default off
 - [x] v0.1.41: clear obsolete decoded pacer backlog when a
   replacement arrives after the existing idle reset. Deterministic reproduction and
   resource-lifetime tests cover the change; original Ally acceptance remains pending.
+- [x] Prepared after v0.1.41 (unreleased): coherent pacing revisions and stream-epoch
+  checks at the shared sink; discard obsolete queued output across Smooth off/on and
+  reset the inherited cadence on playback/stream changes. Hardware acceptance pending.
 - [ ] Next: correlate pre-attempt authentication and first media with setup history;
   timestamp pacing experiments require an independent disabled-by-default option.
   Actual GPU submission/compositor feedback and hardware power comparison remain open.
