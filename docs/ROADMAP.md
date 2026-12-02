@@ -313,7 +313,7 @@ checks must pass before merge/tag/publication, experimental features default off
   local input-path diagnostics (Remote Play-only failure still unconfirmed).
 - [x] v0.1.40: bounded setup milestone history across retries, exported independently
   of rolling logs. Pre-attempt authentication and first video/display timing remain open.
-- [x] Prepared after v0.1.40 (unreleased): clear obsolete decoded pacer backlog when a
+- [x] v0.1.41: clear obsolete decoded pacer backlog when a
   replacement arrives after the existing idle reset. Deterministic reproduction and
   resource-lifetime tests cover the change; original Ally acceptance remains pending.
 - [ ] Next: correlate pre-attempt authentication and first media with setup history;

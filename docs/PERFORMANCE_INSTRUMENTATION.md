@@ -223,3 +223,13 @@ Aggregate A counts separately observe physical detection, merged A after shortcu
 filtering, and A queued after game-button remapping. Keyboard/paddle A can contribute
 after filtering; swapping A/B changes the queued A count. These are cumulative counts,
 not captured button values or a gameplay input trace, and never prove remote receipt.
+
+## Pacer idle backlog (0.1.41)
+
+When fresh decoded output arrives after the existing 200 ms arrival-gap reset, the pacer
+clears its pre-pause decoded queue before rebuilding the existing cushion. These omissions
+contribute to the existing pacer eviction count. They are intentional obsolete decoded
+output, distinct from compressed input overflow, packet loss or decoder failure. No new
+telemetry channel, timer, thread or GPU readback is added. Steady-state pacing, estimated
+interval, queue bound and defaults are unchanged. A specific delayed-pacer reproduction
+is fixed; the owner's visible pause and actual hardware/power gains remain unconfirmed.
