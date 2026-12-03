@@ -1470,17 +1470,16 @@ pub fn settings(
                             nexus_platform::status::PlatformCommand::RestoreRefresh,
                         ));
                     }
-                    if refresh.display.is_some() || s.match_stream_refresh {
-                        if toggle_row(
+                    if (refresh.display.is_some() || s.match_stream_refresh)
+                        && toggle_row(
                             ui,
                             "Match stream refresh (preview on connection)",
                             s.match_stream_refresh,
                         )
                         .clicked()
-                        {
-                            s.match_stream_refresh = !s.match_stream_refresh;
-                            changed = true;
-                        }
+                    {
+                        s.match_stream_refresh = !s.match_stream_refresh;
+                        changed = true;
                     }
                     info(
                         ui,
