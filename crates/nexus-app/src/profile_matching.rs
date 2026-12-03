@@ -145,6 +145,7 @@ pub struct Pending {
     pub review: Review,
     pub return_focus: Option<egui::Id>,
     pub focus_cancel: bool,
+    pub show_saved: bool,
     pub error: Option<&'static str>,
 }
 

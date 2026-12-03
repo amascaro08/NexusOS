@@ -17,6 +17,10 @@ each on AC or battery. No network/account/console identifiers are stored in bind
    When the remembered values differ, a native controller-friendly prompt offers
    Cancel, Use current settings and connect, or Apply saved setup and connect.
 
+The prompt initially shows saved requests. Show current requests / Show saved requests
+switches the readout through a controller-accessible button; details do not require
+navigating a label-only scrolling section.
+
 Cancel/B returns to the original screen and selection without waking/connecting.
 Use current preserves tuning and overrides the remembered preference for this launch.
 Apply saved persists the selected requests and Previous setup, then uses the normal

@@ -11,7 +11,9 @@ native connections. [Setup and limits](docs/PROFILE_MATCHING.md).
   contain only fixed slot/context values, with no network/account identifiers.
 - Ask before applying a different remembered setup to a fresh dashboard launch,
   including Wake and connect. Cancel/B preserves the original view/selection without
-  waking or connecting; Use current is a per-launch override. Prompts default off.
+  waking or connecting; Use current is a per-launch override. A controller-accessible
+  selector switches saved/current readouts without a label-only scrolling trap.
+  Prompts default off.
 - Apply saved commits Previous setup and selected requests before launching once.
   Recheck power, settings, authentication, pending recovery and storage. Discard
   unconfirmed launch intents on authentication loss or suspend. Unknown

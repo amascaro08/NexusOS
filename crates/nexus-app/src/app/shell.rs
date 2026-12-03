@@ -860,6 +860,7 @@ impl App {
             review,
             return_focus: ctx.memory(|m| m.focused()),
             focus_cancel: true,
+            show_saved: true,
             error: None,
         });
         true
@@ -943,10 +944,11 @@ impl App {
             if !fresh { ui.label("Settings changed. Use current settings or cancel and open a fresh connection review."); }
             if restart { ui.label("Decoder/presentation changes require restart. Apply this setup manually in Session profiles before connecting."); }
             if let Some(error) = pending.error { ui.label(error); }
-            egui::ScrollArea::vertical().max_height((ctx.content_rect().height()-330.0).max(100.0)).show(ui, |ui| {
-                ui.strong("Current requests"); for line in &pending.review.current_summary { ui.label(line); }
-                ui.strong("Saved requests"); if let Some(lines) = &pending.review.saved_summary { for line in lines { ui.label(line); } }
-            });
+            let toggle = if pending.show_saved { "Show current requests" } else { "Show saved requests" };
+            if profile_button(ui, toggle).clicked() { pending.show_saved = !pending.show_saved; }
+            ui.strong(if pending.show_saved { "Saved requests" } else { "Current requests" });
+            let lines = if pending.show_saved { pending.review.saved_summary.as_ref().unwrap_or(&pending.review.current_summary) } else { &pending.review.current_summary };
+            for line in lines { ui.label(line); }
         });
         if response.should_close() || choice == Some(0) {
             let pending = self.nexus.profile_launch.take().unwrap();
@@ -2283,6 +2285,15 @@ mod zoom_tests {
                 });
             h.run_steps(3);
             assert!(h.get_by_label("Cancel connection").is_focused());
+            h.get_by_label("Saved requests");
+            h.get_by_label("Show current requests").focus();
+            h.run_steps(2);
+            h.get_by_label("Show current requests").click_accesskit();
+            h.run_steps(2);
+            h.get_by_label("Current requests");
+            h.get_by_label("Show saved requests").click_accesskit();
+            h.run_steps(2);
+            h.get_by_label("Saved requests");
             h.get_by_label("Cancel connection").click_accesskit();
             h.run_steps(2);
             drop(h);
