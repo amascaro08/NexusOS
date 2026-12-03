@@ -83,17 +83,20 @@ limit. The latest summary is not historical per-event output evidence. No new id
 Older cached reports remain readable. Existing confidence/attribution rules are
 unchanged: a cadence gap alone does not prove Wi-Fi, GPU or display failure.
 
-## Remaining stage coverage
+## Stage coverage and limits
 
 - RTP timing/assembly/ordered release and paired decoder input queue/call timing exist.
 - Native FFmpeg complete-AU and VideoToolbox paths preserve verified input association.
   Arbitrary byte-stream parsing or a backend that omits metadata remains unknown.
 - Mailbox acquisition, exact unread overwrites and CPU GPU-preparation work are observed.
-  Separate texture-import/upload timings and actual render submission cadence remain
-  future work; existing render-completion age is an upper-bound estimate.
+  CPU preparation spans import/upload work as a combined boundary. The presentation
+  observer adds actual root-window queue submission/request cadence, including UI;
+  it cannot identify unique displayed video. Render-completion age is an upper-bound
+  estimate, not scanout timing.
 - Actual presentation/displayed FPS and compositor feedback are **unavailable**.
-- Adaptive pacing/jitter/bitrate changes depend on trustworthy observations and
-  deterministic impairment comparisons; this increment does not change those policies.
+- Optional v0.2.0 pacing/jitter/bitrate policies have deterministic impairment and
+  timing comparisons; defaults preserve existing behaviour. See the completion
+  inventory for measured network inputs and policy bounds.
 
 ## Hardware comparison
 

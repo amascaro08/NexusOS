@@ -130,6 +130,8 @@ Native complete-AU FFmpeg and VideoToolbox output now preserve verified input co
 through fallback, the existing pacer and mailbox. Missing/evicted metadata stays unknown.
 Mailbox acquisition/residence, unread overwrites and CPU GPU-preparation time are
 now observed. Known old-generation output is rejected at mailbox/render admission
-boundaries. Actual GPU submission, compositor presentation and display scanout remain
-unavailable; this does not introduce timestamp-based pacing.
+boundaries. v0.2.0 observes actual root-window GPU queue submissions and present
+requests through the existing surface owner; these include UI work and are not
+uniquely presented video. Compositor presentation and display scanout remain
+unavailable. RTP timestamp pacing is independently optional.
 See [performance instrumentation](PERFORMANCE_INSTRUMENTATION.md).
