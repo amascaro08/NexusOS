@@ -1279,7 +1279,15 @@ pub fn settings(
                 .strong(),
         );
     });
-    page(ui, &format!("settings-{selected:?}"), |ui| {
+    let page_id = if selected == SettingsSection::Profiles {
+        dash.profile_review
+            .as_ref()
+            .map(|review| format!("settings-Profiles-review-{:?}", review.slot))
+            .unwrap_or_else(|| "settings-Profiles".into())
+    } else {
+        format!("settings-{selected:?}")
+    };
+    page(ui, &page_id, |ui| {
         ui.set_max_width(900.0);
         info(ui, selected.description());
         if selected == SettingsSection::Network {

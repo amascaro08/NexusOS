@@ -21,7 +21,8 @@ Nexus Intelligence advice. See [SESSION_PROFILES.md](docs/SESSION_PROFILES.md).
 - Preserve adviser recommendations and undo when only saved-profile metadata changes;
   do not refresh streaming configuration for Save/Delete.
 - Make B return from a profile review to its selected row and keep initial review
-  focus on the safe Back action. Test D-pad access to actions below the visible area.
+  focus on the safe Back action. Keep list/review scroll positions separate and
+  test D-pad access to actions below the visible area.
 
 ### Test on the ROG Ally
 

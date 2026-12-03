@@ -10,7 +10,8 @@ BSSIDs, IP addresses, console/account identifiers, tokens or game names in profi
 
 1. Finish testing a setup and disconnect the stream.
 2. Open a slot with Review. The page shows the current requests to be saved and any
-   saved requests that Apply would select. B / All profiles returns to the same slot.
+   saved requests that Apply would select. List and per-slot review scroll positions
+   are separate. B / All profiles returns to the same slot.
 3. Save the reviewed current setup, or explicitly replace that slot's saved setup.
 4. To reuse it, open the review again and Apply reviewed saved setup. Later manual
    changes invalidate an old review; return to the list and reopen it.
