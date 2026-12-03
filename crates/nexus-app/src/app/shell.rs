@@ -213,6 +213,14 @@ impl App {
         {
             self.nexus.observation_review = None;
         }
+        if self.nexus.intelligence.has_observation()
+            && self
+                .controllers
+                .session
+                .with(|s| s.state != crate::state::AuthState::Authenticated)
+        {
+            self.nexus.intelligence.invalidate_observation();
+        }
         let settings = self.controllers.settings.read().clone();
         self.nexus.sounds.enabled = settings.ui_sounds;
         self.nexus.sounds.tick();
@@ -438,6 +446,7 @@ impl App {
             match event {
                 nexus_platform::sleep::SleepEvent::Suspending => {
                     self.nexus.observations.discard_pending();
+                    self.nexus.intelligence.invalidate_observation();
                     self.nexus.observation_review = None;
                     if let Some(pending) = self.nexus.profile_launch.take() {
                         self.nexus
@@ -897,6 +906,33 @@ impl App {
         }
     }
 
+    fn commit_adviser_change(&mut self, ctx: &egui::Context, restore: bool) {
+        let now = ctx.input(|i| i.time);
+        let result = (|| -> Result<(), &'static str> {
+            if self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some() {
+                return Err("Finish the current review before changing advice settings.");
+            }
+            let current = self.controllers.settings.read().clone();
+            let mut staged = self.nexus.intelligence.clone();
+            let next = if restore {
+                staged.restore(&current, self.profile_busy())?
+            } else {
+                staged.accept(&current, self.profile_busy())?
+            };
+            // Persist and recheck concurrent edits before publishing either tuning
+            // or adviser state. A failed write must not consume advice/undo.
+            self.profile_transaction(&current, next, true)?;
+            self.nexus.intelligence = staged;
+            Ok(())
+        })();
+        let message = result.err().unwrap_or(if restore {
+            "Previous tuning restored. Persistent Previous setup remains available."
+        } else {
+            "Advice selected for the next connection. Previous setup saved for rollback after restart."
+        });
+        self.nexus.dashboard.show_toast(message, now);
+    }
+
     fn profile_busy(&self) -> bool {
         self.controllers.stream.with(|s| s.active)
             || self.nexus.dashboard.pending_connect.is_some()
@@ -922,9 +958,15 @@ impl App {
             .save_if_changed(&next)
             .map_err(|_| "Could not save. Current settings were kept.")?;
         let actual = self.controllers.settings.read().clone();
-        if actual != *current {
+        let changed = actual != *current;
+        let became_busy = tuning && self.profile_busy();
+        if changed || became_busy {
             return Err(if self.settings_store.save_if_changed(&actual).is_ok() {
-                "Settings changed while saving. Review again."
+                if changed {
+                    "Settings changed while saving. Review again."
+                } else {
+                    "A connection started while saving. Current tuning was kept."
+                }
             } else {
                 "Disk recovery failed. Current settings were kept in memory."
             });
@@ -1246,26 +1288,8 @@ impl App {
                 self.nexus.observations.discard_pending();
             }
             DashAction::DismissIntelligence => self.nexus.intelligence.dismiss(),
-            DashAction::RestoreIntelligence => {
-                let settings = self.controllers.settings.read().clone();
-                let active = self.controllers.stream.read().active
-                    || self.nexus.dashboard.pending_connect.is_some()
-                    || self.nexus.resume.is_some();
-                match self.nexus.intelligence.restore(&settings, active) {
-                    Ok(next) => self.apply_settings(next),
-                    Err(message) => self.nexus.dashboard.show_toast(message, now),
-                }
-            }
-            DashAction::ApplyIntelligence => {
-                let settings = self.controllers.settings.read().clone();
-                let active = self.controllers.stream.read().active
-                    || self.nexus.dashboard.pending_connect.is_some()
-                    || self.nexus.resume.is_some();
-                match self.nexus.intelligence.accept(&settings, active) {
-                    Ok(next) => self.apply_settings(next),
-                    Err(message) => self.nexus.dashboard.show_toast(message, now),
-                }
-            }
+            DashAction::RestoreIntelligence => self.commit_adviser_change(ctx, true),
+            DashAction::ApplyIntelligence => self.commit_adviser_change(ctx, false),
             DashAction::OpenAdvancedSettings => self.settings_open = true,
             DashAction::Platform(command) => {
                 if let Some(p) = &self.nexus.platform {
@@ -1273,6 +1297,7 @@ impl App {
                 }
             }
             DashAction::SignOut => {
+                self.nexus.intelligence.invalidate_observation();
                 self.nexus.profile_launch = None;
                 self.clear_pending_connection();
                 self.controllers.stream.send(StreamCommand::StopStreaming);
@@ -1837,6 +1862,7 @@ impl App {
             // Even a failed new launch must not offer the previous unsaved segment
             // as though it came from this connection attempt.
             self.nexus.observations.discard_pending();
+            self.nexus.intelligence.invalidate_observation();
         }
         if let Some(reporter) = &self.nexus.reporter {
             reporter.set_activity(settings.auto_submit_stutters, active);
@@ -2514,6 +2540,162 @@ mod zoom_tests {
             app.nexus.observations.latest.is_none(),
             "a failed/connecting new launch cannot relabel the previous unsaved result"
         );
+    }
+
+    fn prepare_adviser(app: &mut App) -> AppSettings {
+        let mut cfg = app.controllers.settings.read().clone();
+        cfg.intelligence_enabled = true;
+        *app.controllers.settings.write() = cfg.clone();
+        let mut stream = crate::state::StreamSnapshot {
+            active: true,
+            pipeline_stats_ready: true,
+            lifecycle: nexus_proto::streaming_types::StreamLifecycleState::Connected,
+            ..Default::default()
+        };
+        for second in 0..=30 {
+            stream.video_frame_serial += 60;
+            stream.decoded_available_serial += 60;
+            stream.video_stats.nacks += 1;
+            app.nexus
+                .intelligence
+                .observe(f64::from(second), &stream, &cfg, None);
+        }
+        app.nexus.intelligence.idle();
+        assert!(app.nexus.intelligence.recommendation.is_some());
+        cfg
+    }
+    #[test]
+    fn adviser_atomic_apply_and_undo_preserve_restart_backup_and_failed_write_actions() {
+        use crate::session_profiles::{Slot, Values};
+        let (fixture, mut app, _) = matching_fixture();
+        let ctx = egui::Context::default();
+        let cfg = prepare_adviser(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let blocker = dir.path().join("file");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        app.settings_store = crate::settings::SettingsStore::at(blocker.join("settings.json"));
+        app.commit_adviser_change(&ctx, false);
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        assert!(app.nexus.intelligence.recommendation.is_some());
+        assert!(!app.nexus.intelligence.can_undo(&cfg));
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        app.settings_store = crate::settings::SettingsStore::at(path.clone());
+        app.commit_adviser_change(&ctx, false);
+        let applied = fixture.controllers.settings.read().clone();
+        assert!(applied.adaptive_network);
+        assert_eq!(
+            applied.session_profiles.get(Slot::Previous),
+            Some(Values::capture(&cfg).unwrap())
+        );
+        assert_eq!(crate::settings::load_from(&path), applied);
+        assert!(app.nexus.intelligence.can_undo(&applied));
+        let _ = fixture.stream_commands.try_iter().collect::<Vec<_>>();
+        app.settings_store = crate::settings::SettingsStore::at(blocker.join("settings.json"));
+        app.commit_adviser_change(&ctx, true);
+        assert_eq!(*fixture.controllers.settings.read(), applied);
+        assert!(app.nexus.intelligence.can_undo(&applied));
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        app.settings_store = crate::settings::SettingsStore::at(path.clone());
+        app.commit_adviser_change(&ctx, true);
+        let restored = fixture.controllers.settings.read().clone();
+        assert_eq!(
+            Values::capture(&restored).unwrap(),
+            Values::capture(&cfg).unwrap()
+        );
+        assert_eq!(restored.session_profiles, applied.session_profiles);
+        assert_eq!(crate::settings::load_from(&path), restored);
+        assert!(!app.nexus.intelligence.can_undo(&restored));
+    }
+    #[test]
+    fn adviser_rejects_active_wake_recovery_and_manual_overrides_without_consuming_advice() {
+        for scenario in 0..4 {
+            let (fixture, mut app, _) = matching_fixture();
+            let ctx = egui::Context::default();
+            let cfg = prepare_adviser(&mut app);
+            match scenario {
+                0 => fixture.stream.write().active = true,
+                1 => {
+                    let (handle, _, _) = ConsoleHandle::new(crate::consoles::ConsoleSnapshot {
+                        waking: Some("fixture".into()),
+                        ..Default::default()
+                    });
+                    app.nexus.consoles = handle;
+                }
+                2 => app.nexus.resume = Some((StreamCommand::StopStreaming, None)),
+                _ => fixture.controllers.settings.write().deadzone = 0.3,
+            }
+            let before = fixture.controllers.settings.read().clone();
+            app.commit_adviser_change(&ctx, false);
+            assert_eq!(*fixture.controllers.settings.read(), before);
+            assert!(app.nexus.intelligence.recommendation.is_some());
+            assert!(!app.nexus.intelligence.can_undo(&before));
+            assert!(fixture.stream_commands.try_iter().next().is_none());
+            assert!(
+                cfg.session_profiles
+                    .get(crate::session_profiles::Slot::Previous)
+                    .is_none()
+            );
+        }
+    }
+    #[test]
+    fn adviser_new_connection_and_auth_loss_discard_old_advice_without_changing_tuning() {
+        let (fixture, mut app, _) = matching_fixture();
+        let ctx = egui::Context::default();
+        let cfg = prepare_adviser(&mut app);
+        fixture.set_auth_state(crate::state::AuthState::Unauthenticated);
+        app.nexus_tick(&ctx);
+        assert!(app.nexus.intelligence.recommendation.is_none());
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        fixture.set_auth_state(crate::state::AuthState::Authenticated);
+        prepare_adviser(&mut app);
+        fixture.stream.write().active = true;
+        app.nexus_tick(&ctx);
+        assert!(app.nexus.intelligence.recommendation.is_none());
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+    }
+    #[test]
+    fn adviser_connection_start_during_persistence_keeps_runtime_and_disk_baseline() {
+        let (fixture, mut app, _) = matching_fixture();
+        let ctx = egui::Context::default();
+        let cfg = prepare_adviser(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let stream = fixture.stream.clone();
+        app.settings_store = crate::settings::SettingsStore::at(path.clone());
+        app.settings_store.save_probe = Some(std::sync::Arc::new(move || {
+            stream.write().active = true;
+        }));
+        app.commit_adviser_change(&ctx, false);
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        assert_eq!(crate::settings::load_from(&path), cfg);
+        assert!(app.nexus.intelligence.recommendation.is_some());
+        assert!(!app.nexus.intelligence.can_undo(&cfg));
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+    }
+    #[test]
+    fn adviser_concurrent_manual_edit_restores_disk_without_publishing_staged_advice() {
+        let (fixture, mut app, _) = matching_fixture();
+        let ctx = egui::Context::default();
+        prepare_adviser(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let handle = fixture.controllers.settings.clone();
+        app.settings_store = crate::settings::SettingsStore::at(path.clone());
+        app.settings_store.save_probe = Some(std::sync::Arc::new(move || {
+            handle
+                .try_write()
+                .expect("no settings lock spans persistence")
+                .deadzone = 0.29;
+        }));
+        app.commit_adviser_change(&ctx, false);
+        let actual = fixture.controllers.settings.read().clone();
+        assert!(!actual.adaptive_network);
+        assert_eq!(actual.deadzone, 0.29);
+        assert_eq!(crate::settings::load_from(&path), actual);
+        assert!(app.nexus.intelligence.recommendation.is_some());
+        assert!(!app.nexus.intelligence.can_undo(&actual));
+        assert!(fixture.stream_commands.try_iter().next().is_none());
     }
 
     #[test]

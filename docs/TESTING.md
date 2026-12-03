@@ -1,5 +1,16 @@
 # Testing
 
+## Guarded adviser acceptance (v0.3.4)
+
+Follow NEXUS_INTELLIGENCE.md and the current release checklist. Deterministic tests
+exercise 750 ms samples versus real-time minimums, observation/cooldown separation,
+interrupted cooldowns, later stalls/decoder pressure, invalid clocks, source/auth
+changes, persistent Previous setup, unsupported requests, unrelated settings and
+metadata. Apply/Undo tests cover failed writes, concurrent edits, active streaming,
+pending wake/recovery and preservation of the available action after storage failure.
+Controller Apply/Undo navigation remains covered; owner restart/rollback acceptance
+and measured hardware performance remain pending.
+
 ## Local observation history (v0.3.3)
 
 Follow OBSERVATION_HISTORY.md and the release checklist. Deterministic tests cover

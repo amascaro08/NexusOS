@@ -1371,7 +1371,7 @@ pub fn settings(
         if selected == SettingsSection::Intelligence {
             info(
                 ui,
-                "Local advice from 30 fresh stream observations. No uploads, network probes or automatic changes. This does not benchmark the display or learn network profiles.",
+                "Local advice after at least 30 fresh stream observations and 30 seconds. No uploads, network probes or automatic changes. This does not benchmark the display or learn network profiles.",
             );
             if toggle_row(
                 ui,
@@ -1385,7 +1385,7 @@ pub fn settings(
             }
             info(
                 ui,
-                "Disabling advice clears observations and undo history. Accepted settings remain selected.",
+                "Disabling advice clears observations and session undo. Accepted settings and any saved Previous setup are kept.",
             );
             if s.intelligence_enabled {
                 for preference in crate::intelligence::Preference::ALL {
@@ -1422,6 +1422,10 @@ pub fn settings(
                     {
                         actions.push(DashAction::ApplyIntelligence);
                     }
+                    info(
+                        ui,
+                        "Applying saves your current stream/render requests to Session profiles → Previous setup, replacing its older backup. Nothing changes if saving fails.",
+                    );
                     if cx.stream.active {
                         info(
                             ui,

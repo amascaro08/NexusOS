@@ -177,3 +177,13 @@ tuning, creates a worker/probe, stores identifiers or adds fields to public repo
 Persistence precedes in-memory mutation; unsupported/corrupt files require explicit
 reset. Review modals isolate controller navigation and preserve cancellation focus.
 See [OBSERVATION_HISTORY.md](OBSERVATION_HISTORY.md) for measurement boundaries.
+
+## Adviser persistence and evidence guards (v0.3.4)
+
+Explicit Apply/Undo stage an adviser clone and route selected settings through the
+existing save/recheck/publish transaction. Only successful persistence publishes either
+tuning or staged adviser state. Accepted advice validates typed setup requests and
+saves Previous setup in that same settings document. No schema/dependency is added.
+The existing diagnostics gate enforces sample counts plus elapsed monotonic time;
+bounded counters, discontinuity/retraction and restartable cooldown guards prevent
+fast samples, stale sessions or later decoder pressure from authorising old advice.

@@ -252,6 +252,18 @@ impl Profiles {
         } = value;
     }
 }
+/// Preserve a validated tuning baseline before an explicitly accepted adviser change.
+/// The shared Previous slot is overwritten only for a different supported setup.
+pub fn with_previous(
+    current: &AppSettings,
+    mut next: AppSettings,
+) -> Result<AppSettings, &'static str> {
+    let before = Values::capture(current)?;
+    if Values::capture(&next)? != before {
+        next.session_profiles.set(Slot::Previous, Some(before));
+    }
+    Ok(next)
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Review {
     pub slot: Slot,
