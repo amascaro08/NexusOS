@@ -27,6 +27,7 @@ pub mod rtp_clock;
 pub mod services;
 pub mod session;
 pub mod session_escape;
+pub mod session_profiles;
 pub mod settings;
 pub mod sounds;
 pub mod state;

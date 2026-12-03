@@ -1960,6 +1960,191 @@ mod tests {
     }
 
     #[test]
+    fn session_profiles_controller_review_back_save_apply_and_restore() {
+        use crate::session_profiles::{Slot, Values};
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        use nexus_proto::input::models::GamepadButtons as B;
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Profiles);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        h.run_steps(3);
+        h.get_by_label("Review Cloud Gaming").focus();
+        h.run_steps(2);
+        h.get_by_label("Review Cloud Gaming").click_accesskit();
+        h.run_steps(3);
+        assert!(h.get_by_label("All profiles").is_focused());
+        assert!(h.query_by_label("Review Home Wi-Fi").is_none());
+        let press = |h: &mut Harness<'_, App>, button: B| {
+            for buttons in [B::NONE, button, B::NONE] {
+                let ctx = h.ctx.clone();
+                let mut raw = std::mem::take(h.input_mut());
+                h.state_mut()
+                    .controller_input(&ctx, &mut raw, &pad_sample(buttons));
+                *h.input_mut() = raw;
+                h.run_steps(2);
+            }
+        };
+        press(&mut h, B::B);
+        assert!(h.get_by_label("Review Cloud Gaming").is_focused());
+        h.get_by_label("Review Home Wi-Fi").click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Save reviewed current setup").focus();
+        h.run_steps(2);
+        assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+        drain(&fixture.stream_commands);
+        h.get_by_label("Save reviewed current setup")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(
+            fixture
+                .controllers
+                .settings
+                .read()
+                .session_profiles
+                .get(Slot::Home)
+                .is_some()
+        );
+        assert!(
+            !drain(&fixture.stream_commands)
+                .iter()
+                .any(|command| matches!(command, StreamCommand::ApplySettings(_))),
+            "metadata save does not refresh the streaming configuration"
+        );
+        fixture.controllers.settings.write().bitrate_ceiling_kbps = 5000;
+        h.run_steps(2);
+        let manual = fixture.controllers.settings.read().clone();
+        h.get_by_label("Review Home Wi-Fi").click_accesskit();
+        h.run_steps(3);
+        for _ in 0..4 {
+            if h.get_by_label("Apply reviewed saved setup").is_focused() {
+                break;
+            }
+            press(&mut h, B::DPAD_DOWN);
+        }
+        assert!(
+            h.get_by_label("Apply reviewed saved setup").is_focused(),
+            "D-pad reaches the lower Apply action"
+        );
+        h.get_by_label("Apply reviewed saved setup")
+            .click_accesskit();
+        h.run_steps(3);
+        assert_eq!(fixture.controllers.settings.read().bitrate_ceiling_kbps, 0);
+        assert_eq!(
+            fixture
+                .controllers
+                .settings
+                .read()
+                .session_profiles
+                .get(Slot::Previous),
+            Some(Values::capture(&manual).unwrap())
+        );
+        h.get_by_label("Review Previous setup").click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Apply reviewed saved setup").focus();
+        h.run_steps(2);
+        h.get_by_label("Apply reviewed saved setup")
+            .click_accesskit();
+        h.run_steps(3);
+        assert_eq!(
+            fixture.controllers.settings.read().bitrate_ceiling_kbps,
+            5000
+        );
+        assert_eq!(
+            h.state().settings_store().settings(),
+            &*fixture.controllers.settings.read()
+        );
+    }
+
+    #[test]
+    fn session_profiles_failed_storage_keeps_current_settings() {
+        use crate::session_profiles::{Review, Slot};
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        let parent = temp_path("profiles-not-directory");
+        fs::write(&parent, b"not a directory").unwrap();
+        let fixture = Detached::new(AppSettings::default());
+        fixture.set_auth_state(AuthState::Authenticated);
+        let mut app = App::detached(
+            fixture.controllers.clone(),
+            SettingsStore::at(parent.join("settings.json")),
+        );
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Profiles);
+        app.nexus.dashboard.open_profile_review(
+            &egui::Context::default(),
+            Review::new(Slot::Home, &AppSettings::default()).unwrap(),
+        );
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Save reviewed current setup").focus();
+        h.run_steps(2);
+        h.get_by_label("Save reviewed current setup")
+            .click_accesskit();
+        h.run_steps(3);
+        assert_eq!(*fixture.controllers.settings.read(), AppSettings::default());
+        drop(h);
+        fs::remove_file(parent).unwrap();
+    }
+
+    #[test]
+    fn session_profiles_io_preserves_concurrent_settings_without_holding_the_lock() {
+        use crate::session_profiles::{Review, Slot};
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        let dir = temp_path("profiles-concurrent");
+        let path = dir.join("settings.json");
+        let fixture = Detached::new(AppSettings::default());
+        fixture.set_auth_state(AuthState::Authenticated);
+        let mut store = SettingsStore::at(path.clone());
+        let settings = fixture.controllers.settings.clone();
+        store.save_probe = Some(std::sync::Arc::new(move || {
+            settings
+                .try_write()
+                .expect("no settings lock spans I/O")
+                .hud_enabled = true;
+        }));
+        let mut app = App::detached(fixture.controllers.clone(), store);
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Profiles);
+        app.nexus.dashboard.open_profile_review(
+            &egui::Context::default(),
+            Review::new(Slot::Home, &AppSettings::default()).unwrap(),
+        );
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Save reviewed current setup").focus();
+        h.run_steps(2);
+        h.get_by_label("Save reviewed current setup")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(fixture.controllers.settings.read().hud_enabled);
+        assert!(
+            fixture
+                .controllers
+                .settings
+                .read()
+                .session_profiles
+                .get(Slot::Home)
+                .is_none()
+        );
+        assert_eq!(
+            crate::settings::load_from(&path),
+            *fixture.controllers.settings.read()
+        );
+        drop(h);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn controller_settings_changes_are_saved() {
         let dir = temp_path("hud");
         let path = dir.join("settings.json");
@@ -2241,6 +2426,35 @@ mod tests {
                 .save(out.join(format!("settings-{section:?}.png")))
                 .unwrap();
         }
+        let baseline = AppSettings::default();
+        let mut reviewed =
+            crate::session_profiles::Review::new(crate::session_profiles::Slot::Home, &baseline)
+                .unwrap()
+                .commit(&baseline, false, crate::session_profiles::Operation::Save)
+                .unwrap();
+        reviewed.bitrate_ceiling_kbps = 5000;
+        *app.controllers.settings.write() = reviewed.clone();
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section =
+            Some(crate::ui::nexus::screens::SettingsSection::Profiles);
+        app.nexus.dashboard.open_profile_review(
+            &egui::Context::default(),
+            crate::session_profiles::Review::new(crate::session_profiles::Slot::Home, &reviewed)
+                .unwrap(),
+        );
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .wgpu()
+            .build_ui(|ui| app.show_in(ui));
+        h.run_steps(6);
+        h.render()
+            .unwrap()
+            .save(out.join("session-profile-review.png"))
+            .unwrap();
     }
 
     /// Frame cost of the dashboard with a large catalogue (prints ms/frame).

@@ -1027,6 +1027,112 @@ fn console_card(
     }
 }
 
+fn profile_settings(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    actions: &mut Vec<DashAction>,
+) {
+    use crate::session_profiles::{Operation, Review, Slot};
+    info(
+        ui,
+        "Manual local setups. No network names are stored or detected. Saving records your choices, not a verified performance result. Profiles apply to the next connection you choose.",
+    );
+    info(
+        ui,
+        "Account, controls, audio, power limits and reporting preferences are kept separately.",
+    );
+    if let Some(review) = &dash.profile_review {
+        ui.heading(review.slot.label());
+        info(ui, review.slot.purpose());
+        info(
+            ui,
+            if review.slot == Slot::Previous {
+                "Current setup · compare with the saved requests below:"
+            } else {
+                "Current setup · Save/Replace records these requests:"
+            },
+        );
+        for line in &review.current_summary {
+            info(ui, line);
+        }
+        if let Some(lines) = &review.saved_summary {
+            info(ui, "Saved setup · Apply selects these requests:");
+            for line in lines {
+                info(ui, line);
+            }
+        } else {
+            info(ui, "No setup is saved in this slot.");
+        }
+        info(
+            ui,
+            "The service decides actual quality. Presentation is a request with capability fallback. Restart after changing decoder, zero-copy, presentation or queue latency.",
+        );
+        if !review.is_current(cx.settings) {
+            info(
+                ui,
+                "Settings changed. Return to All profiles and review again.",
+            );
+            return;
+        }
+        if cx.stream.active {
+            info(
+                ui,
+                "Disconnect before saving, applying or deleting a profile.",
+            );
+            return;
+        }
+        if review.slot != Slot::Previous {
+            let label = if review.saved.is_some() {
+                "Replace saved profile with reviewed current setup"
+            } else {
+                "Save reviewed current setup"
+            };
+            if row_button(ui, label, Icon::Refresh).clicked() {
+                actions.push(DashAction::SessionProfile {
+                    review: Box::new(review.clone()),
+                    operation: Operation::Save,
+                });
+            }
+        }
+        if review.saved.is_some() {
+            if row_button(ui, "Apply reviewed saved setup", Icon::Play).clicked() {
+                actions.push(DashAction::SessionProfile {
+                    review: Box::new(review.clone()),
+                    operation: Operation::Apply,
+                });
+            }
+            if row_button(ui, "Delete this saved profile", Icon::Refresh).clicked() {
+                actions.push(DashAction::SessionProfile {
+                    review: Box::new(review.clone()),
+                    operation: Operation::Delete,
+                });
+            }
+        }
+    } else {
+        for slot in Slot::ALL {
+            let response = row_button(ui, &format!("Review {}", slot.label()), Icon::Gamepad);
+            if response.clicked() {
+                match Review::new(slot, cx.settings) {
+                    Ok(review) => {
+                        dash.open_profile_review(ui.ctx(), review);
+                        dash.profile_return_focus = Some(response.id);
+                    }
+                    Err(message) => dash.show_toast(message, ui.ctx().input(|i| i.time)),
+                }
+            }
+            info(
+                ui,
+                if cx.settings.session_profiles.get(slot).is_some() {
+                    "Saved locally"
+                } else {
+                    "No saved setup"
+                },
+            );
+        }
+    }
+}
+
 // ----------------------------------------------------------------------------- settings
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1034,6 +1140,7 @@ pub enum SettingsSection {
     Network,
     Streaming,
     Intelligence,
+    Profiles,
     Display,
     Controller,
     System,
@@ -1043,10 +1150,11 @@ pub enum SettingsSection {
     Diagnostics,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Network,
         Self::Streaming,
         Self::Intelligence,
+        Self::Profiles,
         Self::Display,
         Self::Controller,
         Self::System,
@@ -1060,6 +1168,7 @@ impl SettingsSection {
             Self::Network => "Network",
             Self::Streaming => "Streaming",
             Self::Intelligence => "Nexus Intelligence",
+            Self::Profiles => "Session profiles",
             Self::Display => "Display",
             Self::Controller => "Controller",
             Self::System => "Power & appearance",
@@ -1074,6 +1183,7 @@ impl SettingsSection {
             Self::Network => "Wi-Fi connections and saved networks",
             Self::Streaming => "Picture quality, decoding and playback",
             Self::Intelligence => "Optional local streaming advice",
+            Self::Profiles => "Save, review and restore streaming setups",
             Self::Display => "Supported refresh modes and automatic restoration",
             Self::Controller => "Buttons, paddles and guide shortcuts",
             Self::System => "Streaming power limits, sounds and fullscreen",
@@ -1088,6 +1198,7 @@ impl SettingsSection {
             Self::Network => Icon::Globe,
             Self::Streaming => Icon::Monitor,
             Self::Intelligence => Icon::Sparkle,
+            Self::Profiles => Icon::Gamepad,
             Self::Display => Icon::Monitor,
             Self::Controller => Icon::Gamepad,
             Self::System => Icon::Sparkle,
@@ -1147,7 +1258,18 @@ pub fn settings(
     let selected = selected.unwrap();
     ui.horizontal(|ui| {
         ui.add_space(style::PAD);
-        if style::button(ui, "All settings", Some(Icon::Settings), false, 40.0).clicked() {
+        let back_label = if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
+            "All profiles"
+        } else {
+            "All settings"
+        };
+        let back = style::button(ui, back_label, Some(Icon::Settings), false, 40.0);
+        if dash.profile_enter_focus {
+            crate::ui::focus_nav::focus_target(ui.ctx(), back.id);
+            dash.profile_enter_focus = false;
+            dash.pending_focus = false;
+        }
+        if back.clicked() {
             dash.on_nav(ui.ctx(), super::DashNav::Back);
         }
         ui.label(
@@ -1177,6 +1299,9 @@ pub fn settings(
                 ui,
                 "Choose a network, join a new one with the on-screen keyboard, or forget saved ones.",
             );
+        }
+        if selected == SettingsSection::Profiles {
+            profile_settings(ui, dash, cx, actions);
         }
         if selected == SettingsSection::Intelligence {
             info(

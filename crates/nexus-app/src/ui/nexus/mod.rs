@@ -87,7 +87,10 @@ pub struct DashCtx<'a> {
 pub enum DashAction {
     Play(LibraryCard),
     ToggleFavorite(String),
-    ConnectConsole { server_id: String, name: String },
+    ConnectConsole {
+        server_id: String,
+        name: String,
+    },
     WakeAndConnect(String),
     CancelPendingConnection,
     RefreshConsoles,
@@ -98,6 +101,10 @@ pub enum DashAction {
     DismissIntelligence,
     ApplyIntelligence,
     RestoreIntelligence,
+    SessionProfile {
+        review: Box<crate::session_profiles::Review>,
+        operation: crate::session_profiles::Operation,
+    },
     Platform(PlatformCommand),
     SignOut,
     ExportDiagnostics,
@@ -149,6 +156,9 @@ pub struct Dashboard {
     /// Category filter on the Cloud Gaming screen.
     pub category: Option<String>,
     pub settings_section: Option<screens::SettingsSection>,
+    pub profile_review: Option<crate::session_profiles::Review>,
+    profile_return_focus: Option<Id>,
+    profile_enter_focus: bool,
     /// Library sort/filter.
     pub library_filter: screens::LibraryFilterKind,
     /// A console the user asked to wake and then connect to.
@@ -177,6 +187,9 @@ impl Dashboard {
             pending_focus: true,
             category: None,
             settings_section: None,
+            profile_review: None,
+            profile_return_focus: None,
+            profile_enter_focus: false,
             library_filter: screens::LibraryFilterKind::All,
             pending_connect: None,
             toast: None,
@@ -192,6 +205,9 @@ impl Dashboard {
             self.focus_memory.insert(self.tab, id);
         }
         self.tab = tab;
+        self.profile_review = None;
+        self.profile_return_focus = None;
+        self.profile_enter_focus = false;
         self.details = None;
         self.details_return_focus = None;
         self.details_search = None;
@@ -259,6 +275,10 @@ impl Dashboard {
                 self.search = Some(s);
             }
             DashNav::Back => {
+                if self.tab == Tab::Settings && self.profile_review.is_some() {
+                    self.close_profile_review(ctx);
+                    return;
+                }
                 let was_details = self.details.take().is_some();
                 if was_details {
                     if let Some(mut search) = self.details_search.take() {
@@ -297,6 +317,35 @@ impl Dashboard {
             self.focus_memory.insert(Tab::Settings, id);
         }
         self.settings_section = Some(section);
+        self.profile_review = None;
+        self.profile_return_focus = None;
+        self.profile_enter_focus = false;
+        self.pending_focus = true;
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+    }
+
+    pub fn open_profile_review(
+        &mut self,
+        ctx: &egui::Context,
+        review: crate::session_profiles::Review,
+    ) {
+        self.profile_return_focus = ctx.memory(|m| m.focused());
+        self.profile_review = Some(review);
+        self.profile_enter_focus = true;
+        self.pending_focus = true;
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+    }
+    pub fn close_profile_review(&mut self, ctx: &egui::Context) {
+        self.profile_review = None;
+        self.profile_enter_focus = false;
         self.pending_focus = true;
         ctx.memory_mut(|m| {
             if let Some(id) = m.focused() {
@@ -333,7 +382,12 @@ impl Dashboard {
         );
         child.set_clip_rect(content);
 
-        let rendered_view = (self.tab, self.settings_section, self.details.clone());
+        let rendered_view = (
+            self.tab,
+            self.settings_section,
+            self.details.clone(),
+            self.profile_review.as_ref().map(|r| r.slot),
+        );
         // The Wi-Fi overlay covers the screen; drawing the page under it would let the
         // D-pad move focus onto controls that can't be seen.
         if self.overlay_open() {
@@ -357,8 +411,13 @@ impl Dashboard {
 
         // Clicks can switch views in the middle of layout. Restore focus on the
         // next layout, when the new view's targets actually exist.
-        let changed_during_layout =
-            rendered_view != (self.tab, self.settings_section, self.details.clone());
+        let changed_during_layout = rendered_view
+            != (
+                self.tab,
+                self.settings_section,
+                self.details.clone(),
+                self.profile_review.as_ref().map(|r| r.slot),
+            );
         if changed_during_layout {
             self.pending_focus = true;
             ui.ctx().memory_mut(|m| {
@@ -370,7 +429,13 @@ impl Dashboard {
         }
         // Restore or establish focus after a screen change.
         if self.pending_focus && self.wifi.is_none() && !changed_during_layout {
-            let remembered = if self.details.is_none()
+            let remembered = if self.tab == Tab::Settings
+                && self.settings_section == Some(screens::SettingsSection::Profiles)
+                && self.profile_review.is_none()
+                && self.profile_return_focus.is_some()
+            {
+                self.profile_return_focus.take()
+            } else if self.details.is_none()
                 && !(self.tab == Tab::Settings && self.settings_section.is_some())
             {
                 self.focus_memory.get(&self.tab).copied()

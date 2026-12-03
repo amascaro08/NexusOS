@@ -53,10 +53,17 @@ The rule order is local pipeline pressure, network recovery, pacing, then option
 upscaling work. Counters saturate at the assessment window; no unbounded history,
 per-frame processing, synthetic speed test or display calibration is introduced.
 
+## Manual session profiles (v0.3.1)
+
+The separate Settings → Session profiles page saves reviewed stream/render setups
+and a persistent Previous setup backup. It works independently of the adviser and
+stores no network identifiers. See [SESSION_PROFILES.md](SESSION_PROFILES.md).
+These are manual presets, not learned outcomes or automatic network associations.
+
 ## Remaining Phase Two work
 
 Automatic adjustments require additional observation/cooldown/rollback acceptance
-and independent opt-in. Local device/source/power/network profiles, comparison
+and independent opt-in. Automatic device/source/power/network profile matching, comparison
 history, minimum useful sample counts and reset/manual controls remain subsequent
 increments. They must minimise retained identifiers and never leak into public
 reports. Guided calibration comparing supported decoding/presentation paths remains

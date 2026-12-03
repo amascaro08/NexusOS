@@ -1,5 +1,13 @@
 # Testing
 
+## Manual session profiles (v0.3.1)
+
+Follow SESSION_PROFILES.md and the release checklist. Compare different home/hotspot
+requests, restart and restore Previous setup, check stale-review protection, B/list
+focus and D-pad scrolling to lower actions. Confirm deletion preserves current
+settings and that authentication/controls/reporting/power preferences remain intact.
+Automated failure/race tests use temporary settings paths with no real credentials.
+
 ## Nexus Intelligence adviser (v0.3.0)
 
 Follow [NEXUS_INTELLIGENCE.md](NEXUS_INTELLIGENCE.md) and the current release checklist.

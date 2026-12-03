@@ -2,6 +2,61 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.1 — 2026-12-03
+
+Continue Phase Two with **manual local session profiles**, independent of optional
+Nexus Intelligence advice. See [SESSION_PROFILES.md](docs/SESSION_PROFILES.md).
+
+- Add fixed Home Wi-Fi, Mobile hotspot, Cloud Gaming and Battery setup slots with
+  reviewed Save/Replace/Apply/Delete actions. Store stream/render requests locally;
+  no network names, account identifiers or automatic associations are recorded.
+- Save Previous setup atomically with a different profile selection, allowing a
+  reviewed rollback after restarting NexusOS. Matching requests do not erase that
+  backup; profile deletion does not change current streaming requests.
+- Preserve unrelated controls, authentication, reporting consent and power limits.
+  Refuse operations during streaming/pending recovery and reject stale reviews.
+  Handle failed writes and concurrent edits before publishing profile changes.
+- Keep profile values fixed-size and typed, ignore invalid slots without resetting
+  other settings, and cache review summaries. No worker, probe or upload is added.
+- Preserve adviser recommendations and undo when only saved-profile metadata changes;
+  do not refresh streaming configuration for Save/Delete.
+- Make B return from a profile review to its selected row and keep initial review
+  focus on the safe Back action. Test D-pad access to actions below the visible area.
+
+### Test on the ROG Ally
+
+1. Confirm normal Remote Play on home Wi-Fi and hotspot with your existing settings.
+   Disconnect, open Settings → Session profiles → Review Home Wi-Fi, and save it.
+2. Select a distinct, conservative hotspot setup using Streaming controls, then save
+   Mobile hotspot. Review/apply Home Wi-Fi after disconnecting and verify only the
+   listed stream/render requests change. Server resolution limits still apply.
+3. Restart NexusOS and review/apply Previous setup. Check the pre-apply settings are
+   restored. Restart again for decoder/zero-copy/presentation/queue changes as prompted.
+4. Test B / All profiles returning to the same row, D-pad scrolling down to Apply and
+   Delete, replacement after review and deleting a slot without changing current
+   settings. Check stale reviews cannot overwrite a new manual edit.
+5. Verify sign-in, controller mappings, reporting consent, audio and system power
+   settings are preserved. Battery setup is a saved configuration, not a measured
+   efficiency result. Compare timing and battery under matched conditions; no Ally
+   performance or battery gain is claimed.
+
+### Risks and rollback
+
+Profiles are manual selections for the next connection; automatic network matching,
+learned outcomes, automatic tuning and comparative calibration remain planned. A
+saved setup is not automatically validated as successful. Existing experiments and
+hardware/service restrictions still apply; only enable them intentionally.
+
+Previous setup is one level of persistent stream/render history, overwritten by the
+next different profile application. Save extra configurations in the named slots.
+Power limits, account data and unrelated settings are excluded. If a configuration
+regresses, review/apply Previous setup and restart where required.
+
+Use Settings → Updates → Choose another build / roll back for v0.3.0. Back up
+settings.json first if you want to retain the new slots: older builds may discard
+unknown fields when saving. Authentication is separate. Keep a previous AppImage
+for manual recovery using the installation guide.
+
 ## 0.3.0 — 2026-12-03
 
 First Phase Two increment: optional **Nexus Intelligence advice**. This is local,

@@ -832,6 +832,56 @@ impl App {
                 .library
                 .send(LibraryCommand::Refresh { force: true }),
             DashAction::ApplySettings(settings) => self.apply_settings(settings),
+            DashAction::SessionProfile { review, operation } => {
+                let current = self.controllers.settings.read().clone();
+                let busy = self.controllers.stream.read().active
+                    || self.nexus.dashboard.pending_connect.is_some()
+                    || self.nexus.resume.is_some();
+                match review.commit(&current, busy, operation) {
+                    Err(message) => self.nexus.dashboard.show_toast(message, now),
+                    Ok(next) => {
+                        if next == current {
+                            self.nexus.dashboard.close_profile_review(ctx);
+                            self.nexus.dashboard.show_toast(
+                                "The reviewed setup already matches. Nothing changed.",
+                                now,
+                            );
+                            return;
+                        }
+                        // Commit backup and selected requests together before publishing them.
+                        // No settings lock spans I/O, and all operations require idle playback.
+                        match self.settings_store.save_if_changed(&next) {
+                            Err(_) => self.nexus.dashboard.show_toast(
+                                "Could not save the profile. Current settings were kept.",
+                                now,
+                            ),
+                            Ok(_) => {
+                                let actual = self.controllers.settings.read().clone();
+                                if actual != current {
+                                    let restored =
+                                        self.settings_store.save_if_changed(&actual).is_ok();
+                                    self.nexus.dashboard.show_toast(if restored { "Settings changed while saving. Review the profile again." } else { "Settings changed; disk recovery failed. Current settings were kept in memory." }, now);
+                                } else {
+                                    let restart = review.saved.is_some_and(|saved| {
+                                        saved.restart_required(review.current)
+                                    }) && operation
+                                        == crate::session_profiles::Operation::Apply;
+                                    if operation == crate::session_profiles::Operation::Apply {
+                                        self.apply_settings(next);
+                                    } else {
+                                        self.nexus
+                                            .intelligence
+                                            .session_profiles_changed(next.session_profiles);
+                                        *self.controllers.settings.write() = next;
+                                    }
+                                    self.nexus.dashboard.close_profile_review(ctx);
+                                    self.nexus.dashboard.show_toast(if restart { "Setup selected. Restart NexusOS for decoder/presentation changes." } else { "Session profile updated locally." }, now);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             DashAction::ResetIntelligence => self.nexus.intelligence.reset(),
             DashAction::DismissIntelligence => self.nexus.intelligence.dismiss(),
             DashAction::RestoreIntelligence => {

@@ -126,6 +126,20 @@ pub struct Adviser {
     undo: Option<(AppSettings, AppSettings)>,
 }
 impl Adviser {
+    /// Saving/deleting profile metadata is not a tuning override. Preserve the
+    /// current observation/undo while retaining the user's latest saved profiles.
+    pub fn session_profiles_changed(&mut self, profiles: crate::session_profiles::Profiles) {
+        if let Some(baseline) = &mut self.baseline {
+            baseline.session_profiles = profiles;
+        }
+        if let Some(recommendation) = &mut self.recommendation {
+            recommendation.baseline.session_profiles = profiles;
+        }
+        if let Some((before, applied)) = &mut self.undo {
+            before.session_profiles = profiles;
+            applied.session_profiles = profiles;
+        }
+    }
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -516,5 +530,30 @@ mod tests {
         step(&mut a, &mut s, &cfg, false);
         assert!(a.recommendation.is_none());
         assert_eq!(a.observed, 0);
+    }
+    #[test]
+    fn saving_session_profiles_keeps_advice_valid_and_undo_preserves_new_profiles() {
+        use crate::session_profiles::{Operation, Review, Slot};
+        let cfg = settings();
+        let mut s = stream();
+        let mut a = Adviser::default();
+        for _ in 0..31 {
+            step(&mut a, &mut s, &cfg, true);
+        }
+        let saved = Review::new(Slot::Home, &cfg)
+            .unwrap()
+            .commit(&cfg, false, Operation::Save)
+            .unwrap();
+        a.session_profiles_changed(saved.session_profiles);
+        let applied = a.accept(&saved, false).unwrap();
+        assert!(applied.adaptive_network);
+        let extra = Review::new(Slot::Hotspot, &applied)
+            .unwrap()
+            .commit(&applied, false, Operation::Save)
+            .unwrap();
+        a.session_profiles_changed(extra.session_profiles);
+        let undone = a.restore(&extra, false).unwrap();
+        assert!(!undone.adaptive_network);
+        assert_eq!(undone.session_profiles, extra.session_profiles);
     }
 }

@@ -82,7 +82,9 @@ Reports are reviewed only when requested; no scheduled review is configured.
 First increment: v0.3.0 provides an opt-in local adviser with three preferences,
 30-fresh-observation evidence, conservative explanations, explicit idle acceptance,
 manual-override protection and session-only undo. See [NEXUS_INTELLIGENCE.md](NEXUS_INTELLIGENCE.md).
-This is not automatic tuning, learned network profiles or hardware calibration.
+v0.3.1 adds reviewed manual session profiles and persistent Previous setup rollback,
+with typed local storage and no network identifiers: [SESSION_PROFILES.md](SESSION_PROFILES.md).
+Automatic tuning, learned network matching and comparative calibration remain planned.
 
 
 - [ ] Local deterministic optimiser with Responsiveness/Balanced/Smoothness, explicit

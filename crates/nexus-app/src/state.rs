@@ -484,6 +484,7 @@ pub struct AppSettings {
     /// Explicit opt-in to public, structured GitHub diagnostics after a stream ends.
     pub auto_submit_stutters: bool,
     pub stutter_threshold_ms: u32,
+    pub session_profiles: crate::session_profiles::Profiles,
     pub intelligence_enabled: bool,
     pub intelligence_preference: crate::intelligence::Preference,
 }
@@ -534,6 +535,7 @@ impl Default for AppSettings {
             wifi_tuning: true,
             auto_submit_stutters: false,
             stutter_threshold_ms: 50,
+            session_profiles: Default::default(),
             intelligence_enabled: false,
             intelligence_preference: Default::default(),
             auto_reconnect: true,

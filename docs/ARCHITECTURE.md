@@ -144,3 +144,15 @@ session-only undo entry bound memory. It adds no timer/thread/network probe or p
 report fields. The dashboard sends explicit acceptance/undo actions; the shell rejects
 active/pending sessions and stale settings before using the existing settings store.
 Automatic tuning, learned profiles and comparative calibration remain subsequent work.
+
+## Manual session profiles (v0.3.1)
+
+`session_profiles.rs` defines five fixed slots with typed Copy values, no free-form
+identifiers and forgiving per-slot load validation. Values cover only supported
+stream/render requests. Reviews capture a baseline and cached summaries; mutations
+are rejected if playback/recovery is busy or settings changed. The existing atomic
+settings store commits a previous-setup snapshot with the selected requests before
+publishing them. Write failures retain current settings; concurrent edits trigger
+restoration of the current document and explicit error reporting. No lock spans I/O.
+The dashboard owns review/return-focus state; B and category changes retire old
+focus targets. There is no automatic selection or extra background workload.
