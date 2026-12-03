@@ -807,10 +807,14 @@ impl App {
         clear: bool,
     ) {
         use crate::observation_history::{Review, ReviewKind};
-        if self.profile_busy()
-            || self.nexus.profile_launch.is_some()
-            || self.nexus.observation_review.is_some()
-        {
+        if self.profile_busy() {
+            self.nexus.dashboard.show_toast(
+                "Finish the current connection or recovery before reviewing history.",
+                ctx.input(|i| i.time),
+            );
+            return;
+        }
+        if self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some() {
             return;
         }
         let (kind, entry) = if clear {
