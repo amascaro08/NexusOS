@@ -198,6 +198,8 @@ struct NexusGroup {
     pacing_preference: Option<String>,
     auto_submit_stutters: Option<bool>,
     stutter_threshold_ms: Option<u32>,
+    intelligence_enabled: Option<bool>,
+    intelligence_preference: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -266,6 +268,8 @@ impl SettingsFile {
                 pacing_preference: Some(s.pacing_preference.clone()),
                 auto_submit_stutters: Some(s.auto_submit_stutters),
                 stutter_threshold_ms: Some(s.stutter_threshold_ms),
+                intelligence_enabled: Some(s.intelligence_enabled),
+                intelligence_preference: Some(s.intelligence_preference.id().into()),
             },
         }
     }
@@ -352,6 +356,13 @@ impl SettingsFile {
                 Some(p @ ("ultra" | "balanced" | "smooth" | "adaptive")) => p.into(),
                 _ => "balanced".into(),
             },
+            intelligence_enabled: self.nexus.intelligence_enabled.unwrap_or(false),
+            intelligence_preference: crate::intelligence::Preference::from_id(
+                self.nexus
+                    .intelligence_preference
+                    .as_deref()
+                    .unwrap_or("balanced"),
+            ),
             auto_submit_stutters: self.nexus.auto_submit_stutters.unwrap_or(false),
             stutter_threshold_ms: self
                 .nexus
@@ -632,6 +643,17 @@ mod tests {
     }
 
     #[test]
+    fn unknown_intelligence_preference_keeps_other_settings_and_uses_balanced() {
+        let settings = from_json(r#"{"nexus":{"intelligenceEnabled":true,"intelligencePreference":"future"},"stream":{"frameRate":30}}"#).unwrap();
+        assert!(settings.intelligence_enabled);
+        assert_eq!(
+            settings.intelligence_preference,
+            crate::intelligence::Preference::Balanced
+        );
+        assert_eq!(settings.preferred_frame_rate, 30);
+    }
+
+    #[test]
     fn every_field_round_trips() {
         let settings = AppSettings {
             hud_enabled: true,
@@ -679,6 +701,8 @@ mod tests {
             pacing_preference: "smooth".into(),
             auto_submit_stutters: true,
             stutter_threshold_ms: 100,
+            intelligence_enabled: true,
+            intelligence_preference: crate::intelligence::Preference::Smoothness,
         };
         let parsed = from_json(&to_json(&settings)).expect("valid json");
         assert_eq!(parsed, settings);

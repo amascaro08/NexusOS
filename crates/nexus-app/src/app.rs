@@ -1913,6 +1913,53 @@ mod tests {
     }
 
     #[test]
+    fn intelligence_advice_is_controller_accessible_accepts_and_undoes_after_disconnect() {
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        let cfg = AppSettings {
+            intelligence_enabled: true,
+            ..Default::default()
+        };
+        *fixture.controllers.settings.write() = cfg.clone();
+        let mut stream = StreamSnapshot {
+            lifecycle: StreamLifecycleState::Connected,
+            active: true,
+            pipeline_stats_ready: true,
+            ..Default::default()
+        };
+        for second in 0..31 {
+            stream.video_frame_serial += 60;
+            stream.decoded_available_serial += 60;
+            stream.video_stats.nacks += 1;
+            app.nexus
+                .intelligence
+                .observe(second as f64, &stream, &cfg, None);
+        }
+        assert!(app.nexus.intelligence.recommendation.is_some());
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Intelligence);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Apply recommendation for next connection")
+            .focus();
+        h.run_steps(2);
+        assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+        h.get_by_label("Apply recommendation for next connection")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(fixture.controllers.settings.read().adaptive_network);
+        h.get_by_label("Undo last adviser change").focus();
+        h.run_steps(2);
+        h.get_by_label("Undo last adviser change").click_accesskit();
+        h.run_steps(3);
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        drop(h);
+        assert_eq!(app.settings_store().settings(), &cfg);
+    }
+
+    #[test]
     fn controller_settings_changes_are_saved() {
         let dir = temp_path("hud");
         let path = dir.join("settings.json");
@@ -2156,6 +2203,27 @@ mod tests {
             }
         }
         for section in crate::ui::nexus::screens::SettingsSection::ALL {
+            if section == crate::ui::nexus::screens::SettingsSection::Intelligence {
+                let cfg = AppSettings {
+                    intelligence_enabled: true,
+                    ..Default::default()
+                };
+                *app.controllers.settings.write() = cfg.clone();
+                let mut observed = StreamSnapshot {
+                    lifecycle: StreamLifecycleState::Connected,
+                    active: true,
+                    pipeline_stats_ready: true,
+                    ..Default::default()
+                };
+                for second in 0..31 {
+                    observed.video_frame_serial += 60;
+                    observed.decoded_available_serial += 60;
+                    observed.video_stats.nacks += 1;
+                    app.nexus
+                        .intelligence
+                        .observe(second as f64, &observed, &cfg, None);
+                }
+            }
             app.nexus.guide_open = false;
             app.nexus
                 .dashboard

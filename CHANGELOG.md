@@ -2,6 +2,58 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.0 — 2026-12-03
+
+First Phase Two increment: optional **Nexus Intelligence advice**. This is local,
+deterministic observation, not a chatbot, learned network profile or automatic tuner.
+
+- Add a controller-friendly Nexus Intelligence settings category, off by default,
+  with Responsiveness, Balanced and Smoothness preferences.
+- Reuse the existing diagnostic cadence for 30 fresh video observations. Duplicate
+  samples, stale video, source/counter resets and long interruptions cannot accumulate
+  a misleading assessment; no extra thread, probes or uploads are introduced.
+- Explain conservative recommendations for sustained packet recovery, uneven media
+  arrival or low-battery upscaling work. RTT alone does not trigger a change, and
+  decoder queue/errors suppress network/pacing advice. No change is a valid result.
+- Require explicit acceptance after disconnecting. Preserve bitrate ceilings and
+  unrelated controls; stale advice cannot overwrite later manual settings. Add undo
+  for the last accepted change during the current app run, with manual-edit guards.
+- Persist only enable/preference controls and explicitly accepted settings. Counters,
+  recommendations and undo stay in memory. Automatic tuning, learned local profiles
+  and real comparative calibration remain later Phase Two work. See
+  [Nexus Intelligence](docs/NEXUS_INTELLIGENCE.md).
+
+### Test on the ROG Ally
+
+1. With advice disabled, confirm unchanged Remote Play on home Wi-Fi and hotspot,
+   controller input, guide navigation, reconnect and suspend/resume.
+2. Enable Settings → Nexus Intelligence and choose a preference. Play for at least
+   30 uninterrupted seconds after video appears. Check progress and review the result
+   after disconnecting. A no-change recommendation is valid; do not manufacture loss.
+3. If advice is offered, confirm settings stayed unchanged during play. Apply after
+   disconnecting, reconnect to the same game/network and compare. Disconnect again
+   and test Undo before making manual edits. Mark visible pauses and export diagnostics.
+4. Change an individual setting before accepting old advice: Apply should be hidden
+   or rejected. Manual changes after accepting must prevent Undo overwriting them.
+   Dismiss/reset/disable, restart and check preference persistence. Disabling clears
+   observations/undo but retains accepted settings; restore those explicitly if needed.
+5. When unplugged with low battery, check any upscaling advice against matched
+   brightness, refresh, volume and workload. No measured battery or smoothness gain
+   is claimed. Network/decoder tests remain in the v0.2.0 checklist.
+
+### Risks and rollback
+
+The initial rules are conservative heuristics, not a root-cause diagnosis or physical
+calibration. Advice is off by default and never automatically changes live settings.
+An accepted adaptive-recovery/pacing recommendation enables an existing experimental
+setting for the next connection; compare it independently and undo if results worsen.
+Undo is session-only and is cleared by reset, disable or application exit. Later
+manual edits are protected. Keep a note of your comparison settings.
+
+Disable advice to stop observing. To restore an accepted change after restart, use
+individual Streaming controls. Settings → Updates → Choose another build / roll back
+can reinstall v0.2.0; authentication is retained. Keep its AppImage for manual recovery.
+
 ## 0.2.0 — 2026-12-03
 
 Consolidated Phase One software milestone (brief sections 5–14), preserving the

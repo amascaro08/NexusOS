@@ -79,6 +79,12 @@ Reports are reviewed only when requested; no scheduled review is configured.
 
 ### Phase two — Nexus Intelligence
 
+First increment: v0.3.0 provides an opt-in local adviser with three preferences,
+30-fresh-observation evidence, conservative explanations, explicit idle acceptance,
+manual-override protection and session-only undo. See [NEXUS_INTELLIGENCE.md](NEXUS_INTELLIGENCE.md).
+This is not automatic tuning, learned network profiles or hardware calibration.
+
+
 - [ ] Local deterministic optimiser with Responsiveness/Balanced/Smoothness, explicit
   overrides and explanations. Require observation windows, cooldown, hysteresis and
   rollback before automatic changes; avoid disruptive changes during play.

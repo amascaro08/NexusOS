@@ -135,3 +135,12 @@ requests through the existing surface owner; these include UI work and are not
 uniquely presented video. Compositor presentation and display scanout remain
 unavailable. RTP timestamp pacing is independently optional.
 See [performance instrumentation](PERFORMANCE_INSTRUMENTATION.md).
+
+## Local streaming advice (v0.3.0)
+
+`intelligence.rs` consumes existing one-Hz video/counter snapshots and optional battery
+state from the shell diagnostics gate. Fixed counters, one recommendation and one
+session-only undo entry bound memory. It adds no timer/thread/network probe or public
+report fields. The dashboard sends explicit acceptance/undo actions; the shell rejects
+active/pending sessions and stale settings before using the existing settings store.
+Automatic tuning, learned profiles and comparative calibration remain subsequent work.

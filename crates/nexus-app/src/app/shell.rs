@@ -42,6 +42,7 @@ pub struct NexusShell {
     seen_diag: u64,
     seen_stutter: u64,
     pub stutter: crate::stutter::Monitor,
+    pub intelligence: crate::intelligence::Adviser,
     last_stutter_report: Option<crate::stutter::StutterReport>,
     pub(super) reporter: Option<crate::reporting::Reporter>,
     report_setup: bool,
@@ -105,6 +106,7 @@ impl NexusShell {
             seen_diag: 0,
             seen_stutter: 0,
             stutter: Default::default(),
+            intelligence: Default::default(),
             last_stutter_report: None,
             reporter: None,
             report_setup: false,
@@ -742,6 +744,7 @@ impl App {
                 boot_session_busy: self.nexus.boot_job.is_some(),
                 wifi: &wifi,
                 reporting_status: &reporting_status,
+                intelligence: &self.nexus.intelligence,
             };
             self.nexus.dashboard.show(ui, &cx)
         });
@@ -829,6 +832,28 @@ impl App {
                 .library
                 .send(LibraryCommand::Refresh { force: true }),
             DashAction::ApplySettings(settings) => self.apply_settings(settings),
+            DashAction::ResetIntelligence => self.nexus.intelligence.reset(),
+            DashAction::DismissIntelligence => self.nexus.intelligence.dismiss(),
+            DashAction::RestoreIntelligence => {
+                let settings = self.controllers.settings.read().clone();
+                let active = self.controllers.stream.read().active
+                    || self.nexus.dashboard.pending_connect.is_some()
+                    || self.nexus.resume.is_some();
+                match self.nexus.intelligence.restore(&settings, active) {
+                    Ok(next) => self.apply_settings(next),
+                    Err(message) => self.nexus.dashboard.show_toast(message, now),
+                }
+            }
+            DashAction::ApplyIntelligence => {
+                let settings = self.controllers.settings.read().clone();
+                let active = self.controllers.stream.read().active
+                    || self.nexus.dashboard.pending_connect.is_some()
+                    || self.nexus.resume.is_some();
+                match self.nexus.intelligence.accept(&settings, active) {
+                    Ok(next) => self.apply_settings(next),
+                    Err(message) => self.nexus.dashboard.show_toast(message, now),
+                }
+            }
             DashAction::OpenAdvancedSettings => self.settings_open = true,
             DashAction::Platform(command) => {
                 if let Some(p) = &self.nexus.platform {
@@ -1412,8 +1437,22 @@ impl App {
                 &self.controllers.stream.read(),
                 platform.as_ref(),
             );
+            let battery = platform
+                .as_ref()
+                .and_then(|p| p.battery.as_ref())
+                .and_then(|b| Some((b.percent, b.ac_online?)));
+            self.nexus.intelligence.observe(
+                now,
+                &self.controllers.stream.read(),
+                settings,
+                battery,
+            );
         } else if !active {
+            self.nexus.intelligence.idle();
             self.finish_stutter_report();
+        }
+        if !settings.intelligence_enabled {
+            self.nexus.intelligence.reset();
         }
         self.reporting_windows(ctx);
     }

@@ -1,5 +1,14 @@
 # Testing
 
+## Nexus Intelligence adviser (v0.3.0)
+
+Follow [NEXUS_INTELLIGENCE.md](NEXUS_INTELLIGENCE.md) and the current release checklist.
+Exercise default-off streaming, preference persistence, at least 30 fresh observations,
+no-change results, explicit idle acceptance/undo and stale manual-setting protection.
+No recommendation establishes displayed FPS, a network cause or battery improvement.
+Automatic tuning, learned profiles and comparative calibration are not implemented
+by this first increment.
+
 ## v0.2.0 Phase One acceptance
 
 Use the current CHANGELOG checklist and PHASE_ONE_COMPLETION.md inventory. Compare
