@@ -29,6 +29,9 @@ battery setups, with a persistent Previous setup for restoring stream/render req
 Optional [source/power profile prompts](docs/PROFILE_MATCHING.md) offer remembered
 setups before fresh connections, with explicit acceptance and a current-settings override.
 
+[Local observation history](docs/OBSERVATION_HISTORY.md) lets you explicitly save
+bounded telemetry summaries and setup requests after disconnecting, without uploads.
+
 ## What it does
 
 * **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large

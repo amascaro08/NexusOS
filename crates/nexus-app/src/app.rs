@@ -338,6 +338,10 @@ impl App {
             Arc::clone(&controllers.settings),
         )
         .with_gpu(gpu);
+        let mut nexus = shell::NexusShell::detached();
+        nexus.observations = crate::observation_history::Notebook::open(
+            store.path().map(|p| p.with_file_name("observations.json")),
+        );
         Self {
             controllers,
             services: None,
@@ -361,7 +365,7 @@ impl App {
             last_route: None,
             user_data: UserDataStore::in_memory(UserData::default()),
             playing: None,
-            nexus: shell::NexusShell::detached(),
+            nexus,
         }
     }
 
@@ -1913,6 +1917,99 @@ mod tests {
     }
 
     #[test]
+    fn observation_history_controller_review_save_delete_and_back() {
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        use nexus_proto::input::models::GamepadButtons as B;
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        let cfg = AppSettings {
+            intelligence_enabled: true,
+            ..Default::default()
+        };
+        *fixture.controllers.settings.write() = cfg.clone();
+        let mut s = StreamSnapshot {
+            active: true,
+            is_home: true,
+            pipeline_stats_ready: true,
+            lifecycle: StreamLifecycleState::Connected,
+            ..Default::default()
+        };
+        for second in 0..=30 {
+            s.video_frame_serial += 60;
+            s.decoded_available_serial += 60;
+            app.nexus
+                .observations
+                .observe(f64::from(second), &s, &cfg, Some(false));
+        }
+        app.nexus.observations.idle();
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Intelligence);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        h.run_steps(3);
+        h.get_by_label("Review latest observation").focus();
+        h.run_steps(2);
+        h.get_by_label("Review latest observation")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(h.get_by_label("Back to observation history").is_focused());
+        assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+        h.get_by_label("Show setup requests").click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Show observed telemetry").click_accesskit();
+        h.run_steps(2);
+        for buttons in [B::NONE, B::B, B::NONE] {
+            let ctx = h.ctx.clone();
+            let mut raw = std::mem::take(h.input_mut());
+            h.state_mut()
+                .controller_input(&ctx, &mut raw, &pad_sample(buttons));
+            *h.input_mut() = raw;
+            h.run_steps(2);
+        }
+        assert!(h.get_by_label("Review latest observation").is_focused());
+        h.get_by_label("Review latest observation")
+            .click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Save reviewed observation locally")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(h.query_by_label("Review latest observation").is_none());
+        let saved = "Review saved observation 1 · Remote Play · battery · 30 s";
+        h.get_by_label(saved).focus();
+        h.run_steps(2);
+        h.get_by_label(saved).click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Back to observation history")
+            .click_accesskit();
+        h.run_steps(2);
+        h.run_steps(4);
+        assert!(h.get_by_label(saved).is_focused());
+        h.get_by_label("Review delete all saved observations")
+            .click_accesskit();
+        h.run_steps(2);
+        assert!(h.get_by_label("Back to observation history").is_focused());
+        h.get_by_label("Back to observation history")
+            .click_accesskit();
+        h.run_steps(2);
+        h.get_by_label(saved).click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Delete reviewed observation")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(h.query_by_label(saved).is_none());
+        drop(h);
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        assert!(fixture.stream_commands.try_iter().all(|c| !matches!(
+            c,
+            StreamCommand::StartHomeStream { .. } | StreamCommand::StartCloudStream { .. }
+        )));
+    }
+
+    #[test]
     fn intelligence_advice_is_controller_accessible_accepts_and_undoes_after_disconnect() {
         use crate::ui::nexus::{Tab, screens::SettingsSection};
         let (fixture, mut app) = detached(AuthState::Authenticated);
@@ -2507,6 +2604,56 @@ mod tests {
                 .save(out.join(format!("settings-{section:?}.png")))
                 .unwrap();
         }
+        // Explicitly simulated telemetry, not physical hardware measurements.
+        let cfg = AppSettings {
+            intelligence_enabled: true,
+            ..Default::default()
+        };
+        let mut observed = StreamSnapshot {
+            active: true,
+            is_home: true,
+            pipeline_stats_ready: true,
+            decoded_size: Some((1280, 720)),
+            lifecycle: StreamLifecycleState::Connected,
+            ..Default::default()
+        };
+        for second in 0..=35 {
+            if !(15..20).contains(&second) {
+                observed.video_frame_serial += 60;
+                observed.decoded_available_serial += 60;
+            }
+            observed.video_stats.nacks += 1;
+            observed.decode_stats.window_assembly_gap_ms = if second == 15 { 415 } else { 17 };
+            app.nexus
+                .observations
+                .observe(f64::from(second), &observed, &cfg, Some(false));
+        }
+        app.nexus.observations.idle();
+        app.open_observation_review(&egui::Context::default(), None, false);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .wgpu()
+            .build_ui(|ui| {
+                app.observation_history_window(ui.ctx());
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(6);
+        h.render()
+            .unwrap()
+            .save(out.join("observation-history-review.png"))
+            .unwrap();
+        h.get_by_label("Show setup requests").click_accesskit();
+        h.run_steps(3);
+        h.render()
+            .unwrap()
+            .save(out.join("observation-history-requests.png"))
+            .unwrap();
+        h.get_by_label("Back to observation history")
+            .click_accesskit();
+        h.run_steps(3);
+        drop(h);
         let baseline = AppSettings::default();
         let mut reviewed =
             crate::session_profiles::Review::new(crate::session_profiles::Slot::Home, &baseline)

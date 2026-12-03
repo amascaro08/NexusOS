@@ -80,6 +80,7 @@ pub struct DashCtx<'a> {
     /// Wi-Fi networks (Settings › Wi-Fi).
     pub wifi: &'a crate::wifi::WifiSnapshot,
     pub intelligence: &'a crate::intelligence::Adviser,
+    pub observations: &'a crate::observation_history::Notebook,
     pub reporting_status: &'a str,
 }
 
@@ -102,6 +103,8 @@ pub enum DashAction {
         review: Box<crate::session_profiles::Review>,
         context: crate::profile_matching::Context,
     },
+    ReviewObservation(Option<usize>),
+    ReviewClearObservations,
     ResetIntelligence,
     DismissIntelligence,
     ApplyIntelligence,

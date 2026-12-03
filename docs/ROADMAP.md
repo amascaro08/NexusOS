@@ -87,6 +87,9 @@ with typed local storage and no network identifiers: [SESSION_PROFILES.md](SESSI
 v0.3.2 adds opt-in source/power preferences with guarded pre-launch confirmation:
 [PROFILE_MATCHING.md](PROFILE_MATCHING.md). Automatic tuning, learned network matching
 and comparative calibration remain planned.
+v0.3.3 adds explicitly saved local observation history with bounded telemetry and setup
+requests: [OBSERVATION_HISTORY.md](OBSERVATION_HISTORY.md). No automatic ranking or tuning
+uses this notebook.
 
 
 - [ ] Local deterministic optimiser with Responsiveness/Balanced/Smoothness, explicit

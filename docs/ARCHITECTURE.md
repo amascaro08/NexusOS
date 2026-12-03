@@ -167,3 +167,13 @@ transaction, then dispatches the original action once with prompt bypass. Explic
 current-settings override uses that same original route. Reconnect/sleep recovery
 commands bypass this dashboard-only feature. Power comes from the existing snapshot;
 unknown readings never imply AC or battery. No network identity matching is added.
+
+## Local observation history (v0.3.3)
+
+`observation_history` keeps fixed-size per-segment counters on the existing diagnostics
+gate while advice is enabled. An explicit idle review can save at most eight typed
+records to a separate, size-limited, versioned `observations.json`. It never changes
+tuning, creates a worker/probe, stores identifiers or adds fields to public reports.
+Persistence precedes in-memory mutation; unsupported/corrupt files require explicit
+reset. Review modals isolate controller navigation and preserve cancellation focus.
+See [OBSERVATION_HISTORY.md](OBSERVATION_HISTORY.md) for measurement boundaries.

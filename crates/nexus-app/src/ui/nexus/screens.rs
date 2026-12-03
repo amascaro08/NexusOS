@@ -1442,6 +1442,58 @@ pub fn settings(
                     actions.push(DashAction::ResetIntelligence);
                 }
             }
+            ui.heading("Local observation history");
+            info(
+                ui,
+                "Keep up to eight session observations on this device. Review before saving; nothing is uploaded or used for automatic tuning.",
+            );
+            if !cx.observations.persistent() {
+                info(
+                    ui,
+                    "History is in memory only because this session has no settings file. It will not survive restart.",
+                );
+            }
+            if cx.observations.load_failed {
+                info(
+                    ui,
+                    "Saved history could not be read. The existing file was kept. Delete all explicitly to reset it.",
+                );
+            }
+            if cx.stream.active {
+                info(
+                    ui,
+                    "Disconnect to review or save history. Nothing is written during streaming.",
+                );
+            } else {
+                if cx.observations.latest.is_some()
+                    && row_button(ui, "Review latest observation", Icon::Sparkle).clicked()
+                {
+                    actions.push(DashAction::ReviewObservation(None));
+                }
+                if cx.observations.latest.is_none() {
+                    info(
+                        ui,
+                        "With advice enabled, allow at least 30 fresh windows and 30 seconds in one uninterrupted observation segment, then disconnect. Gaps, counter resets, source or setup changes start a new segment.",
+                    );
+                }
+                for (index, entry) in cx.observations.entries().rev() {
+                    if row_button(
+                        ui,
+                        &format!("Review saved observation {} · {}", index + 1, entry.label()),
+                        Icon::Sparkle,
+                    )
+                    .clicked()
+                    {
+                        actions.push(DashAction::ReviewObservation(Some(index)));
+                    }
+                }
+                if (cx.observations.entries().next().is_some() || cx.observations.load_failed)
+                    && row_button(ui, "Review delete all saved observations", Icon::Refresh)
+                        .clicked()
+                {
+                    actions.push(DashAction::ReviewClearObservations);
+                }
+            }
         }
         if selected == SettingsSection::Streaming {
             info(

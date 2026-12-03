@@ -67,6 +67,14 @@ fresh connection using known power/source context. They are optional and require
 confirmation, with a current-settings override. This does not implement learning,
 automatic trial tuning or comparative hardware calibration.
 
+## Local observation history (v0.3.3)
+
+[Observation history](OBSERVATION_HISTORY.md) reuses the existing diagnostics gate while
+advice is enabled. After disconnecting, review and explicitly save up to eight records
+of bounded telemetry and typed setup requests. Saved entries survive restart; advice
+and undo remain session-only. Saved history is separate from settings, contains no
+network/account identifiers, and is not uploaded or used for automatic decisions.
+
 ## Remaining Phase Two work
 
 Automatic adjustments require additional observation/cooldown/rollback acceptance

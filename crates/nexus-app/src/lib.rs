@@ -18,6 +18,7 @@ pub mod gamescope_focus;
 pub mod intelligence;
 pub mod library;
 pub mod network_check;
+pub mod observation_history;
 pub mod output_timing;
 pub mod presentation;
 pub mod profile_matching;

@@ -1,5 +1,14 @@
 # Testing
 
+## Local observation history (v0.3.3)
+
+Follow OBSERVATION_HISTORY.md and the release checklist. Deterministic tests cover
+real-duration/fresh-window gates, stale windows, resets, power context, bounded
+collection/storage, private atomic persistence, malformed/oversized input, failed
+writes, stale/duplicate saves and delete guards. Controller tests cover safe review
+focus, request/telemetry switching, B return, explicit save and reviewed deletion.
+Real Ally telemetry and input acceptance remain required.
+
 ## Source/power profile prompts (v0.3.2)
 
 Follow PROFILE_MATCHING.md and the current release checklist. Test default-off flow,
