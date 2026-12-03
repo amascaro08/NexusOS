@@ -2604,6 +2604,18 @@ mod tests {
                 .unwrap()
                 .save(out.join(format!("settings-{section:?}.png")))
                 .unwrap();
+            if section == crate::ui::nexus::screens::SettingsSection::Intelligence {
+                h.get_by_label("Apply recommendation for next connection")
+                    .focus();
+                h.run_steps(2);
+                let id = h.ctx.memory(|m| m.focused()).expect("Apply has focus");
+                crate::ui::focus_nav::focus_target(&h.ctx, id);
+                h.run_steps(6);
+                h.render()
+                    .unwrap()
+                    .save(out.join("settings-Intelligence-apply.png"))
+                    .unwrap();
+            }
         }
         // Explicitly simulated telemetry, not physical hardware measurements.
         let cfg = AppSettings {

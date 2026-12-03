@@ -1411,6 +1411,10 @@ pub fn settings(
                             "Settings changed. Reset observations before requesting new advice.",
                         );
                     }
+                    info(
+                        ui,
+                        "Applying saves your current stream/render requests to Session profiles → Previous setup, replacing its older backup. Nothing changes if saving fails.",
+                    );
                     if !cx.stream.active
                         && recommendation.is_current(&s)
                         && row_button(
@@ -1422,10 +1426,6 @@ pub fn settings(
                     {
                         actions.push(DashAction::ApplyIntelligence);
                     }
-                    info(
-                        ui,
-                        "Applying saves your current stream/render requests to Session profiles → Previous setup, replacing its older backup. Nothing changes if saving fails.",
-                    );
                     if cx.stream.active {
                         info(
                             ui,
