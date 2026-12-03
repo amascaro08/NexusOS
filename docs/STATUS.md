@@ -1,6 +1,12 @@
 # Development status
 
-_Last reviewed: 2026-12-03 · version 0.2.0_
+_Last reviewed: 2026-12-03 · version 0.3.0_
+
+v0.3.0 begins Phase Two with optional local Nexus Intelligence advice. It observes
+existing telemetry, requires explicit acceptance after disconnecting and supports
+session-only undo without overwriting manual changes. Automatic tuning, learned
+profiles and comparative calibration remain planned. See
+[NEXUS_INTELLIGENCE.md](NEXUS_INTELLIGENCE.md).
 
 v0.2.0 is the consolidated Phase One software milestone: native measured network
 inputs, independently gated pacing/recovery/bitrate policies, truthful presentation

@@ -1033,6 +1033,7 @@ fn console_card(
 pub enum SettingsSection {
     Network,
     Streaming,
+    Intelligence,
     Display,
     Controller,
     System,
@@ -1042,9 +1043,10 @@ pub enum SettingsSection {
     Diagnostics,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Network,
         Self::Streaming,
+        Self::Intelligence,
         Self::Display,
         Self::Controller,
         Self::System,
@@ -1057,6 +1059,7 @@ impl SettingsSection {
         match self {
             Self::Network => "Network",
             Self::Streaming => "Streaming",
+            Self::Intelligence => "Nexus Intelligence",
             Self::Display => "Display",
             Self::Controller => "Controller",
             Self::System => "Power & appearance",
@@ -1070,6 +1073,7 @@ impl SettingsSection {
         match self {
             Self::Network => "Wi-Fi connections and saved networks",
             Self::Streaming => "Picture quality, decoding and playback",
+            Self::Intelligence => "Optional local streaming advice",
             Self::Display => "Supported refresh modes and automatic restoration",
             Self::Controller => "Buttons, paddles and guide shortcuts",
             Self::System => "Streaming power limits, sounds and fullscreen",
@@ -1083,6 +1087,7 @@ impl SettingsSection {
         match self {
             Self::Network => Icon::Globe,
             Self::Streaming => Icon::Monitor,
+            Self::Intelligence => Icon::Sparkle,
             Self::Display => Icon::Monitor,
             Self::Controller => Icon::Gamepad,
             Self::System => Icon::Sparkle,
@@ -1172,6 +1177,81 @@ pub fn settings(
                 ui,
                 "Choose a network, join a new one with the on-screen keyboard, or forget saved ones.",
             );
+        }
+        if selected == SettingsSection::Intelligence {
+            info(
+                ui,
+                "Local advice from 30 fresh stream observations. No uploads, network probes or automatic changes. This does not benchmark the display or learn network profiles.",
+            );
+            if toggle_row(
+                ui,
+                "Enable Nexus Intelligence advice",
+                s.intelligence_enabled,
+            )
+            .clicked()
+            {
+                s.intelligence_enabled = !s.intelligence_enabled;
+                changed = true;
+            }
+            info(
+                ui,
+                "Disabling advice clears observations and undo history. Accepted settings remain selected.",
+            );
+            if s.intelligence_enabled {
+                for preference in crate::intelligence::Preference::ALL {
+                    if option_row(ui, preference.label(), "Preference for future recommendations; individual settings stay under your control.", s.intelligence_preference == preference).clicked() && s.intelligence_preference != preference {
+                        s.intelligence_preference = preference;
+                        changed = true;
+                    }
+                }
+                info(
+                    ui,
+                    if cx.intelligence.status.is_empty() {
+                        "Connect a stream to begin observing. Review advice here after disconnecting."
+                    } else {
+                        &cx.intelligence.status
+                    },
+                );
+                if let Some(recommendation) = &cx.intelligence.recommendation {
+                    info(ui, recommendation.title());
+                    info(ui, recommendation.explanation());
+                    if !recommendation.is_current(&s) {
+                        info(
+                            ui,
+                            "Settings changed. Reset observations before requesting new advice.",
+                        );
+                    }
+                    if !cx.stream.active
+                        && recommendation.is_current(&s)
+                        && row_button(
+                            ui,
+                            "Apply recommendation for next connection",
+                            Icon::Refresh,
+                        )
+                        .clicked()
+                    {
+                        actions.push(DashAction::ApplyIntelligence);
+                    }
+                    if cx.stream.active {
+                        info(
+                            ui,
+                            "Disconnect before applying. No live settings will change.",
+                        );
+                    }
+                    if row_button(ui, "Dismiss recommendation", Icon::Refresh).clicked() {
+                        actions.push(DashAction::DismissIntelligence);
+                    }
+                }
+                if !cx.stream.active
+                    && cx.intelligence.can_undo(&s)
+                    && row_button(ui, "Undo last adviser change", Icon::Refresh).clicked()
+                {
+                    actions.push(DashAction::RestoreIntelligence);
+                }
+                if row_button(ui, "Reset observations and undo history", Icon::Refresh).clicked() {
+                    actions.push(DashAction::ResetIntelligence);
+                }
+            }
         }
         if selected == SettingsSection::Streaming {
             info(

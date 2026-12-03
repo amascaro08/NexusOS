@@ -79,6 +79,7 @@ pub struct DashCtx<'a> {
     pub boot_session_busy: bool,
     /// Wi-Fi networks (Settings › Wi-Fi).
     pub wifi: &'a crate::wifi::WifiSnapshot,
+    pub intelligence: &'a crate::intelligence::Adviser,
     pub reporting_status: &'a str,
 }
 
@@ -93,6 +94,10 @@ pub enum DashAction {
     RefreshLibrary,
     ApplySettings(AppSettings),
     OpenAdvancedSettings,
+    ResetIntelligence,
+    DismissIntelligence,
+    ApplyIntelligence,
+    RestoreIntelligence,
     Platform(PlatformCommand),
     SignOut,
     ExportDiagnostics,

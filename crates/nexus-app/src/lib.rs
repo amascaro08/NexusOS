@@ -15,6 +15,7 @@ pub mod boot_session;
 pub mod consoles;
 pub mod frame_pacer;
 pub mod gamescope_focus;
+pub mod intelligence;
 pub mod library;
 pub mod network_check;
 pub mod output_timing;

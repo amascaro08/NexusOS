@@ -19,6 +19,10 @@ v0.2.0 consolidates streaming diagnostics and optional tuning. See the
 [release test/rollback instructions](CHANGELOG.md). Hardware performance gains
 remain to be measured on the original Ally; the stable native path stays available.
 
+Optional [Nexus Intelligence advice](docs/NEXUS_INTELLIGENCE.md) helps review
+supported tuning choices using local streaming observations. It never changes live
+settings automatically; learned profiles and full calibration remain planned.
+
 ## What it does
 
 * **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large
