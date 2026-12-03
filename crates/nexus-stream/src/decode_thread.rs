@@ -858,7 +858,9 @@ mod tests {
         let mut h = harness(0);
         h.thread.submit(&[3], Instant::now());
         wait_until(|| h.log.lock().len() == 1);
-        assert!(h.reader.has_new());
+        // Decoder entry is logged before its output reaches the mailbox. Wait for
+        // publication itself so reset is tested after a real unread frame exists.
+        wait_until(|| h.reader.has_new());
         h.thread.reset();
         wait_until(|| h.flushes.load(Ordering::Relaxed) == 1);
         // The clear follows the flush; `latest` peeks without consuming the wake-up.

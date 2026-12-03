@@ -43,6 +43,8 @@ pub struct NexusShell {
     seen_stutter: u64,
     pub stutter: crate::stutter::Monitor,
     pub intelligence: crate::intelligence::Adviser,
+    pub observations: crate::observation_history::Notebook,
+    observation_review: Option<crate::observation_history::Review>,
     last_stutter_report: Option<crate::stutter::StutterReport>,
     pub(super) reporter: Option<crate::reporting::Reporter>,
     report_setup: bool,
@@ -108,6 +110,8 @@ impl NexusShell {
             seen_stutter: 0,
             stutter: Default::default(),
             intelligence: Default::default(),
+            observations: Default::default(),
+            observation_review: None,
             last_stutter_report: None,
             reporter: None,
             report_setup: false,
@@ -199,6 +203,15 @@ impl App {
                 || self.controllers.stream.with(|s| s.active))
         {
             self.nexus.profile_launch = None;
+        }
+        if self.nexus.observation_review.is_some()
+            && (self
+                .controllers
+                .session
+                .with(|s| s.state != crate::state::AuthState::Authenticated)
+                || self.controllers.stream.with(|s| s.active))
+        {
+            self.nexus.observation_review = None;
         }
         let settings = self.controllers.settings.read().clone();
         self.nexus.sounds.enabled = settings.ui_sounds;
@@ -424,6 +437,8 @@ impl App {
         while let Some(event) = self.nexus.sleep.as_ref().and_then(|w| w.poll()) {
             match event {
                 nexus_platform::sleep::SleepEvent::Suspending => {
+                    self.nexus.observations.discard_pending();
+                    self.nexus.observation_review = None;
                     if let Some(pending) = self.nexus.profile_launch.take() {
                         self.nexus
                             .dashboard
@@ -702,6 +717,9 @@ impl App {
     /// The dashboard (route `Library`) for one frame.
     pub(super) fn show_dashboard(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if self.nexus.observation_review.is_some() {
+            self.observation_history_window(&ctx);
+        }
         if self.nexus.profile_launch.is_some() {
             self.profile_launch_window(&ctx, self.profile_power());
         }
@@ -766,6 +784,7 @@ impl App {
                 wifi: &wifi,
                 reporting_status: &reporting_status,
                 intelligence: &self.nexus.intelligence,
+                observations: &self.nexus.observations,
             };
             self.nexus.dashboard.show(ui, &cx)
         });
@@ -778,6 +797,99 @@ impl App {
         }
         if self.nexus.guide_open {
             self.show_guide(ui);
+        }
+    }
+
+    pub(super) fn open_observation_review(
+        &mut self,
+        ctx: &egui::Context,
+        index: Option<usize>,
+        clear: bool,
+    ) {
+        use crate::observation_history::{Review, ReviewKind};
+        if self.profile_busy()
+            || self.nexus.profile_launch.is_some()
+            || self.nexus.observation_review.is_some()
+        {
+            return;
+        }
+        let (kind, entry) = if clear {
+            (ReviewKind::Clear, None)
+        } else if let Some(index) = index {
+            let Some(entry) = self.nexus.observations.entry(index) else {
+                return;
+            };
+            (ReviewKind::Saved(index, entry), Some(entry))
+        } else {
+            let Some(entry) = self.nexus.observations.latest else {
+                return;
+            };
+            (ReviewKind::Latest(entry), Some(entry))
+        };
+        self.nexus.observation_review = Some(Review {
+            kind,
+            return_focus: ctx.memory(|m| m.focused()),
+            focus_back: true,
+            requests: false,
+            error: None,
+            metrics: entry.map(|e| e.summary()).unwrap_or_default(),
+            setup: entry.map(|e| e.requests.summary()).unwrap_or_default(),
+        });
+    }
+    pub(super) fn observation_history_window(&mut self, ctx: &egui::Context) {
+        use crate::observation_history::ReviewKind;
+        let busy = self.profile_busy();
+        let Some(review) = &mut self.nexus.observation_review else {
+            return;
+        };
+        let mut apply = false;
+        let response = egui::Modal::new(egui::Id::unique("observation-history-review")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 80.0).clamp(240.0, 820.0));
+            ui.heading(if matches!(review.kind, ReviewKind::Clear) { "Delete all saved observations?" } else { "Review local observation" });
+            let back = profile_button(ui, "Back to observation history");
+            if review.focus_back { crate::ui::focus_nav::focus_target(ctx, back.id); review.focus_back = false; }
+            let back_clicked = back.clicked();
+            let label = match review.kind { ReviewKind::Latest(_) => "Save reviewed observation locally", ReviewKind::Saved(_, _) => "Delete reviewed observation", ReviewKind::Clear => "Delete all saved observations" };
+            if !busy { apply = profile_button(ui, label).clicked() && !back_clicked; }
+            else { ui.label("Finish the current connection or recovery before changing history."); }
+            if let Some(error) = review.error { ui.label(error); }
+            match review.kind {
+                ReviewKind::Clear => { ui.label("This only clears the local observation file. Current tuning, saved profiles, authentication and diagnostic reports stay unchanged."); }
+                ReviewKind::Latest(entry) | ReviewKind::Saved(_, entry) => {
+                    ui.label(entry.label());
+                    ui.label("An observed segment, not a controlled benchmark. Compare the same game and conditions; requests are not negotiated quality. No automatic tuning uses this history.");
+                    if profile_button(ui, if review.requests { "Show observed telemetry" } else { "Show setup requests" }).clicked() { review.requests = !review.requests; }
+                    ui.strong(if review.requests { "Requested setup" } else { "Observed telemetry" });
+                    for line in if review.requests { &review.setup } else { &review.metrics } { ui.label(line); }
+                }
+            }
+            back_clicked
+        });
+        if response.should_close() || response.inner {
+            let review = self.nexus.observation_review.take().unwrap();
+            self.nexus
+                .dashboard
+                .restore_external_focus(ctx, review.return_focus);
+        } else if apply {
+            let kind = self.nexus.observation_review.as_ref().unwrap().kind;
+            let result = match kind {
+                ReviewKind::Latest(entry) => self.nexus.observations.save(entry, busy),
+                ReviewKind::Saved(index, entry) => {
+                    self.nexus.observations.delete(index, entry, busy)
+                }
+                ReviewKind::Clear => self.nexus.observations.clear(busy),
+            };
+            match result {
+                Ok(()) => {
+                    self.nexus.observation_review = None;
+                    // Save/Delete can remove the old row. Restore a valid settings target.
+                    self.nexus.dashboard.restore_external_focus(ctx, None);
+                    self.nexus
+                        .dashboard
+                        .show_toast("Local observation history updated.", ctx.input(|i| i.time));
+                }
+                Err(error) => self.nexus.observation_review.as_mut().unwrap().error = Some(error),
+            }
         }
     }
 
@@ -968,7 +1080,10 @@ impl App {
             &action,
             DashAction::Play(_) | DashAction::ConnectConsole { .. } | DashAction::WakeAndConnect(_)
         );
-        if !bypass_profile && is_launch && self.nexus.profile_launch.is_some() {
+        if !bypass_profile
+            && is_launch
+            && (self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some())
+        {
             return;
         }
         if !bypass_profile
@@ -1120,7 +1235,12 @@ impl App {
                     Err(message) => self.nexus.dashboard.show_toast(message, now),
                 }
             }
-            DashAction::ResetIntelligence => self.nexus.intelligence.reset(),
+            DashAction::ReviewObservation(index) => self.open_observation_review(ctx, index, false),
+            DashAction::ReviewClearObservations => self.open_observation_review(ctx, None, true),
+            DashAction::ResetIntelligence => {
+                self.nexus.intelligence.reset();
+                self.nexus.observations.discard_pending();
+            }
             DashAction::DismissIntelligence => self.nexus.intelligence.dismiss(),
             DashAction::RestoreIntelligence => {
                 let settings = self.controllers.settings.read().clone();
@@ -1465,7 +1585,7 @@ impl App {
         action: NavAction,
     ) -> Option<egui::Key> {
         let streaming = self.controllers.stream.with(|s| s.active);
-        if self.nexus.profile_launch.is_some() {
+        if self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some() {
             return None;
         }
         match action {
@@ -1709,6 +1829,11 @@ impl App {
     fn stutter_tick(&mut self, ctx: &egui::Context, settings: &AppSettings) {
         let now = ctx.input(|i| i.time);
         let (active, home) = self.controllers.stream.with(|s| (s.active, s.is_home));
+        if active && !self.nexus.was_streaming {
+            // Even a failed new launch must not offer the previous unsaved segment
+            // as though it came from this connection attempt.
+            self.nexus.observations.discard_pending();
+        }
         if let Some(reporter) = &self.nexus.reporter {
             reporter.set_activity(settings.auto_submit_stutters, active);
         }
@@ -1733,6 +1858,12 @@ impl App {
                 .as_ref()
                 .and_then(|p| p.battery.as_ref())
                 .and_then(|b| Some((b.percent, b.ac_online?)));
+            self.nexus.observations.observe(
+                now,
+                &self.controllers.stream.read(),
+                settings,
+                battery.map(|(_, ac)| ac),
+            );
             self.nexus.intelligence.observe(
                 now,
                 &self.controllers.stream.read(),
@@ -1740,10 +1871,12 @@ impl App {
                 battery,
             );
         } else if !active {
+            self.nexus.observations.idle();
             self.nexus.intelligence.idle();
             self.finish_stutter_report();
         }
         if !settings.intelligence_enabled {
+            self.nexus.observations.discard_pending();
             self.nexus.intelligence.reset();
         }
         self.reporting_windows(ctx);
@@ -2338,6 +2471,47 @@ mod zoom_tests {
             &*fixture.controllers.settings.read()
         );
     }
+    #[test]
+    fn observation_history_modal_isolates_launch_and_guide_and_cancels_on_auth_loss() {
+        let (fixture, mut app, commands) = matching_fixture();
+        let ctx = egui::Context::default();
+        let mut cfg = fixture.controllers.settings.read().clone();
+        cfg.intelligence_enabled = true;
+        *fixture.controllers.settings.write() = cfg.clone();
+        let mut stream = crate::state::StreamSnapshot {
+            active: true,
+            is_home: true,
+            pipeline_stats_ready: true,
+            lifecycle: nexus_proto::streaming_types::StreamLifecycleState::Connected,
+            ..Default::default()
+        };
+        for second in 0..=30 {
+            stream.video_frame_serial += 60;
+            stream.decoded_available_serial += 60;
+            app.nexus
+                .observations
+                .observe(f64::from(second), &stream, &cfg, Some(true));
+        }
+        app.nexus.observations.idle();
+        app.dash_action(&ctx, DashAction::ReviewObservation(None));
+        assert!(app.nexus.observation_review.is_some());
+        app.nexus_nav(&ctx, NavAction::Guide);
+        assert!(!app.nexus.guide_open);
+        app.dash_action(&ctx, matching_intent().action());
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        assert!(commands.try_iter().next().is_none());
+        fixture.set_auth_state(crate::state::AuthState::Unauthenticated);
+        app.nexus_tick(&ctx);
+        assert!(app.nexus.observation_review.is_none());
+        assert!(app.nexus.observations.latest.is_some());
+        fixture.stream.write().active = true;
+        app.nexus_tick(&ctx);
+        assert!(
+            app.nexus.observations.latest.is_none(),
+            "a failed/connecting new launch cannot relabel the previous unsaved result"
+        );
+    }
+
     #[test]
     fn profile_matching_current_override_keeps_tuning_and_wake_behavior() {
         let (fixture, mut app, commands) = matching_fixture();

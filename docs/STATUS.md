@@ -1,6 +1,12 @@
 # Development status
 
-_Last reviewed: 2026-12-04 · version 0.3.2_
+_Last reviewed: 2026-12-04 · version 0.3.3_
+
+v0.3.3 adds explicitly saved local observation history. Bounded counters use the
+existing diagnostics gate while advice is enabled; idle review saves up to eight
+typed records to a separate private file. No uploads, automatic ranking or tuning
+uses this history. See [OBSERVATION_HISTORY.md](OBSERVATION_HISTORY.md). Original Ally
+telemetry and controller acceptance remain pending; no hardware gains are claimed.
 
 v0.3.2 adds optional remembered source/power profile prompts before fresh dashboard
 launches. Manual acceptance, current-settings override and cancellation protect user

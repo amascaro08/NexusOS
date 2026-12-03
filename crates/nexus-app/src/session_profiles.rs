@@ -123,7 +123,7 @@ impl Values {
         values.validate()?;
         Ok(values)
     }
-    fn validate(self) -> Result<(), &'static str> {
+    pub(crate) fn validate(self) -> Result<(), &'static str> {
         if ![30, 60].contains(&self.frame_rate)
             || self.bitrate_ceiling_kbps > 30_000
             || ![1080, 1440, 2160].contains(&self.upscale_height)

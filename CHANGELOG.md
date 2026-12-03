@@ -2,6 +2,62 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.3 — 2026-12-04
+
+Continue Phase Two with an explicitly saved **local observation history**.
+[Setup, measurement boundaries and storage](docs/OBSERVATION_HISTORY.md).
+
+- Reuse the existing diagnostics gate while Nexus Intelligence advice is enabled.
+  Accumulate fixed-size telemetry in memory, requiring at least 30 fresh sampled
+  windows and 30 seconds before offering a completed segment after disconnecting.
+- Review observed decoded size/rates, mailbox-publication rate, recovery/decoder
+  counters and sampled AU-release gaps separately from typed setup requests.
+  Retain stale windows; label mixed/unavailable power and decoded-size changes.
+  These are not displayed FPS, visible-stutter counts, measured watts or quality scores.
+- Explicitly Save up to eight records in a separate local file. Bound each segment
+  to ten minutes and input to 64 KiB. Validate schema/requests; keep unreadable files
+  untouched until explicitly reset. Private atomic writes preserve existing records
+  and the unsaved candidate on failure. No disk writes during streaming/recovery.
+- Add controller-accessible telemetry/request review, safe initial Back focus,
+  B return, single deletion and a separate Delete all confirmation. Saving/deleting
+  history leaves current settings, profiles, authentication and reports unchanged.
+- Add no worker, probe, timer, dependency or public-report field. No game/account/
+  console/network identifiers are saved. Disabling/resetting advice clears unsaved
+  collection while explicitly saved records remain available.
+- Make a decoder-reset test wait for mailbox publication rather than decoder entry,
+  removing an observed test race without changing the playback implementation.
+
+### Test on the ROG Ally
+
+1. With advice off, confirm normal local/hotspot Remote Play, Cloud Gaming, controls
+   and reconnect/suspend recovery. No new history should be collected or saved.
+2. Enable advice, play for at least 35 seconds, disconnect, then open Settings →
+   Nexus Intelligence → Review latest observation. Compare telemetry and setup
+   requests with the selector; B should return to the same row without saving.
+3. Reopen, Save reviewed observation locally, restart NexusOS and verify it remains.
+   Save another setup under matched game/network/power/refresh conditions. Check
+   received decoded size separately from requested resolution and FSR output.
+4. Test stale-video observations and setup/source/reconnect boundaries. A segment
+   needs 30 fresh windows and 30 seconds; missing/short evidence should not fabricate
+   a completed observation. Power changes should be labelled mixed/unavailable.
+5. Test single Delete, cancel Delete all, then confirm Delete all. Check controller
+   focus and verify profiles, tuning and sign-in remain. Keep full marked stutter
+   diagnostics for faults; this notebook is not a replacement for incident reports.
+
+### Risks and rollback
+
+This is sampled segment history, not controlled calibration or automatic learning.
+Only the final qualifying continuous segment is offered; gaps, counter resets or
+source/setup changes discard the earlier unsaved segment. At most its first ten
+minutes are sampled. Long-session events outside that segment are not represented.
+No actual display cadence, end-to-end latency or battery savings are measured here.
+
+Save is explicit, history stays on-device and older records are evicted after eight
+saves. Disable advice to stop collection; Review delete all removes saved records.
+The separate observations.json file is not read by v0.3.2 and does not affect its
+settings. Roll back through Settings → Updates → Choose another build → v0.3.2.
+Automatic tuning, learned network profiles and comparative calibration remain planned.
+
 ## 0.3.2 — 2026-12-04
 
 Continue Phase Two with optional **source/power profile prompts** before fresh
