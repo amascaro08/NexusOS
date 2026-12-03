@@ -21,7 +21,8 @@ choices!(Presentation { Automatic => "immediate", Fifo => "fifo", Mailbox => "ma
 choices!(Upscaler { Fsr => "fsr", MetalFx => "metalfx", Vsr => "vsr" });
 choices!(Quality { Battery => "battery", Balanced => "balanced", Maximum => "quality", Custom => "custom" });
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Slot {
     Home,
     Hotspot,

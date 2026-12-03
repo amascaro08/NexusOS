@@ -128,16 +128,24 @@ pub struct Adviser {
 impl Adviser {
     /// Saving/deleting profile metadata is not a tuning override. Preserve the
     /// current observation/undo while retaining the user's latest saved profiles.
-    pub fn session_profiles_changed(&mut self, profiles: crate::session_profiles::Profiles) {
+    pub fn profile_metadata_changed(&mut self, settings: &AppSettings) {
         if let Some(baseline) = &mut self.baseline {
-            baseline.session_profiles = profiles;
+            baseline.session_profiles = settings.session_profiles;
+            baseline.profile_prompts = settings.profile_prompts;
+            baseline.profile_bindings = settings.profile_bindings;
         }
         if let Some(recommendation) = &mut self.recommendation {
-            recommendation.baseline.session_profiles = profiles;
+            recommendation.baseline.session_profiles = settings.session_profiles;
+            recommendation.baseline.profile_prompts = settings.profile_prompts;
+            recommendation.baseline.profile_bindings = settings.profile_bindings;
         }
         if let Some((before, applied)) = &mut self.undo {
-            before.session_profiles = profiles;
-            applied.session_profiles = profiles;
+            before.session_profiles = settings.session_profiles;
+            before.profile_prompts = settings.profile_prompts;
+            before.profile_bindings = settings.profile_bindings;
+            applied.session_profiles = settings.session_profiles;
+            applied.profile_prompts = settings.profile_prompts;
+            applied.profile_bindings = settings.profile_bindings;
         }
     }
     pub fn reset(&mut self) {
@@ -544,16 +552,24 @@ mod tests {
             .unwrap()
             .commit(&cfg, false, Operation::Save)
             .unwrap();
-        a.session_profiles_changed(saved.session_profiles);
+        a.profile_metadata_changed(&saved);
         let applied = a.accept(&saved, false).unwrap();
         assert!(applied.adaptive_network);
         let extra = Review::new(Slot::Hotspot, &applied)
             .unwrap()
             .commit(&applied, false, Operation::Save)
             .unwrap();
-        a.session_profiles_changed(extra.session_profiles);
+        let mut extra = extra;
+        extra.profile_prompts = true;
+        extra
+            .profile_bindings
+            .toggle(crate::profile_matching::Context::RemoteAc, Slot::Home)
+            .unwrap();
+        a.profile_metadata_changed(&extra);
         let undone = a.restore(&extra, false).unwrap();
         assert!(!undone.adaptive_network);
         assert_eq!(undone.session_profiles, extra.session_profiles);
+        assert!(undone.profile_prompts);
+        assert_eq!(undone.profile_bindings, extra.profile_bindings);
     }
 }

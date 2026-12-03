@@ -2,6 +2,63 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.2 — 2026-12-04
+
+Continue Phase Two with optional **source/power profile prompts** before fresh
+native connections. [Setup and limits](docs/PROFILE_MATCHING.md).
+
+- Remember a saved setup for Remote Play or Cloud Gaming on AC/battery. Bindings
+  contain only fixed slot/context values, with no network/account identifiers.
+- Ask before applying a different remembered setup to a fresh dashboard launch,
+  including Wake and connect. Cancel/B preserves the original view/selection without
+  waking or connecting; Use current is a per-launch override. A controller-accessible
+  selector switches saved/current readouts without a label-only scrolling trap.
+  Prompts default off.
+- Apply saved commits Previous setup and selected requests before launching once.
+  Recheck power, settings, authentication, pending recovery and storage. Discard
+  unconfirmed launch intents on authentication loss or suspend. Unknown
+  power, no binding, an empty profile or matching values keep the original flow.
+- Keep restart-required decoder/presentation changes out of Apply-and-connect and
+  preserve existing reconnect/suspend recovery settings. No automatic restart,
+  new network probes, background workers or public report fields are added.
+- Preserve adviser observations/undo when only matching metadata changes. Defer
+  background focus restoration until the modal has released the page.
+
+### Test on the ROG Ally
+
+1. With prompts off, confirm normal home/hotspot Remote Play, Cloud Gaming, Wake
+   and connect, guide controls and recovery. Existing settings should behave as before.
+2. Save a profile with a different bitrate ceiling, keeping decoder/zero-copy/
+   presentation unchanged. In its review choose Remember for the appropriate source
+   and AC/battery context, then enable Ask about remembered profiles before connecting.
+3. Launch from the dashboard. Test Cancel and B returning to the same view/selection
+   with no wake/connect, then Use current preserving your tuning. Test Apply saved
+   committing the intended requests and Previous setup before connecting once.
+4. Test Cloud Gaming and console wake separately. A matching setup should connect
+   directly. Unplug/plug while a prompt is open, wait for the existing power reading
+   to update, and verify the old context cannot be applied. Unknown power keeps the
+   current connection flow; Session profiles explains the available reading.
+5. Try a profile requiring a presentation/decoder restart: Apply-and-connect should
+   be unavailable with manual-restart guidance. Confirm reconnect and suspend/resume
+   do not introduce prompts mid-session. Mark/export any visible stutter. No measured
+   original Ally battery, startup-time or smoothness gain is claimed.
+
+### Risks and rollback
+
+Contexts represent source and the latest available power reading, not Wi-Fi identity
+or learned quality. Readings can lag a cable change by the existing sampling cadence.
+Keep a separate context only when it matches your intent, and use current settings
+when it does not. All profile applications remain explicit. Service, decoder and
+presentation capability limits still apply.
+
+Disable prompts or clear a remembered context to use manual selection; current
+settings and saved setups remain. Review/apply Previous setup to undo a profile
+selection, restarting where required. Build rollback remains in Settings → Updates
+→ Choose another build (v0.3.1). Back up settings.json before downgrading because
+older builds can discard unknown preference fields when saving. Authentication is
+stored separately. Automatic tuning, learned network profiles and comparative
+hardware calibration remain planned.
+
 ## 0.3.1 — 2026-12-03
 
 Continue Phase Two with **manual local session profiles**, independent of optional

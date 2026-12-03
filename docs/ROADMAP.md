@@ -84,7 +84,9 @@ First increment: v0.3.0 provides an opt-in local adviser with three preferences,
 manual-override protection and session-only undo. See [NEXUS_INTELLIGENCE.md](NEXUS_INTELLIGENCE.md).
 v0.3.1 adds reviewed manual session profiles and persistent Previous setup rollback,
 with typed local storage and no network identifiers: [SESSION_PROFILES.md](SESSION_PROFILES.md).
-Automatic tuning, learned network matching and comparative calibration remain planned.
+v0.3.2 adds opt-in source/power preferences with guarded pre-launch confirmation:
+[PROFILE_MATCHING.md](PROFILE_MATCHING.md). Automatic tuning, learned network matching
+and comparative calibration remain planned.
 
 
 - [ ] Local deterministic optimiser with Responsiveness/Balanced/Smoothness, explicit

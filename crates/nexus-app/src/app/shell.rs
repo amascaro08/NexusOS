@@ -49,6 +49,7 @@ pub struct NexusShell {
     report_token: String,
     report_upper: bool,
     report_preview: Option<String>,
+    profile_launch: Option<crate::profile_matching::Pending>,
     pub log_path: Option<PathBuf>,
     was_streaming: bool,
     /// The stream was connected at the last tick (to raise thread priority once connected).
@@ -113,6 +114,7 @@ impl NexusShell {
             report_token: String::new(),
             report_upper: false,
             report_preview: None,
+            profile_launch: None,
             log_path: None,
             was_streaming: false,
             was_connected: false,
@@ -187,6 +189,17 @@ impl App {
 
     /// Per-frame housekeeping: zoom, sounds, RGB, power profile, wake-and-connect.
     pub(super) fn nexus_tick(&mut self, ctx: &egui::Context) {
+        // Cancel even when authentication routes away from the dashboard, where
+        // the modal itself is no longer rendered.
+        if self.nexus.profile_launch.is_some()
+            && (self
+                .controllers
+                .session
+                .with(|s| s.state != crate::state::AuthState::Authenticated)
+                || self.controllers.stream.with(|s| s.active))
+        {
+            self.nexus.profile_launch = None;
+        }
         let settings = self.controllers.settings.read().clone();
         self.nexus.sounds.enabled = settings.ui_sounds;
         self.nexus.sounds.tick();
@@ -411,6 +424,11 @@ impl App {
         while let Some(event) = self.nexus.sleep.as_ref().and_then(|w| w.poll()) {
             match event {
                 nexus_platform::sleep::SleepEvent::Suspending => {
+                    if let Some(pending) = self.nexus.profile_launch.take() {
+                        self.nexus
+                            .dashboard
+                            .restore_external_focus(ctx, pending.return_focus);
+                    }
                     if settings.sleep_reconnect && streaming {
                         let last = self.controllers.stream.with(|s| s.last_start.clone());
                         tracing::info!(target: LOG, "ending the stream before sleep");
@@ -684,6 +702,9 @@ impl App {
     /// The dashboard (route `Library`) for one frame.
     pub(super) fn show_dashboard(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if self.nexus.profile_launch.is_some() {
+            self.profile_launch_window(&ctx, self.profile_power());
+        }
         if self.nexus.guide_open {
             ctx.memory_mut(|m| {
                 m.set_modal_layer(egui::LayerId::new(
@@ -760,7 +781,217 @@ impl App {
         }
     }
 
+    fn profile_busy(&self) -> bool {
+        self.controllers.stream.with(|s| s.active)
+            || self.nexus.dashboard.pending_connect.is_some()
+            || self.nexus.resume.is_some()
+            || self.nexus.consoles.with(|s| s.waking.is_some())
+    }
+    fn profile_power(&self) -> Option<bool> {
+        self.nexus
+            .platform
+            .as_ref()
+            .and_then(|p| p.with(|s| s.battery.as_ref().and_then(|b| b.ac_online)))
+    }
+    fn profile_transaction(
+        &mut self,
+        current: &AppSettings,
+        next: AppSettings,
+        tuning: bool,
+    ) -> Result<bool, &'static str> {
+        if next == *current {
+            return Ok(false);
+        }
+        self.settings_store
+            .save_if_changed(&next)
+            .map_err(|_| "Could not save. Current settings were kept.")?;
+        let actual = self.controllers.settings.read().clone();
+        if actual != *current {
+            return Err(if self.settings_store.save_if_changed(&actual).is_ok() {
+                "Settings changed while saving. Review again."
+            } else {
+                "Disk recovery failed. Current settings were kept in memory."
+            });
+        }
+        if tuning {
+            self.apply_settings(next);
+        } else {
+            self.nexus.intelligence.profile_metadata_changed(&next);
+            *self.controllers.settings.write() = next;
+        }
+        Ok(true)
+    }
+    fn commit_profile_review(
+        &mut self,
+        review: &crate::session_profiles::Review,
+        operation: crate::session_profiles::Operation,
+    ) -> Result<bool, &'static str> {
+        let current = self.controllers.settings.read().clone();
+        let next = review.commit(&current, self.profile_busy(), operation)?;
+        let restart = operation == crate::session_profiles::Operation::Apply
+            && review
+                .saved
+                .is_some_and(|s| s.restart_required(review.current));
+        self.profile_transaction(
+            &current,
+            next,
+            operation == crate::session_profiles::Operation::Apply,
+        )?;
+        Ok(restart)
+    }
+    pub(super) fn prepare_profile_launch(
+        &mut self,
+        ctx: &egui::Context,
+        intent: crate::profile_matching::Intent,
+        power: Option<bool>,
+    ) -> bool {
+        if self.profile_busy() || self.nexus.profile_launch.is_some() {
+            return false;
+        }
+        let settings = self.controllers.settings.read().clone();
+        let Some((context, review)) =
+            crate::profile_matching::suggestion(&settings, intent.source(), power)
+        else {
+            return false;
+        };
+        self.nexus.profile_launch = Some(crate::profile_matching::Pending {
+            intent,
+            context,
+            review,
+            return_focus: ctx.memory(|m| m.focused()),
+            focus_cancel: true,
+            show_saved: true,
+            error: None,
+        });
+        true
+    }
+    fn finish_profile_launch(&mut self, ctx: &egui::Context, apply: bool, power: Option<bool>) {
+        if self
+            .controllers
+            .session
+            .with(|s| s.state != crate::state::AuthState::Authenticated)
+        {
+            self.nexus.profile_launch = None;
+            return;
+        }
+        let Some(pending) = &self.nexus.profile_launch else {
+            return;
+        };
+        if self.profile_busy() {
+            self.nexus.profile_launch.as_mut().unwrap().error =
+                Some("Another connection or recovery is already pending.");
+            return;
+        }
+        if apply {
+            if crate::profile_matching::Context::from_power(pending.intent.source(), power)
+                != Some(pending.context)
+            {
+                self.nexus.profile_launch.as_mut().unwrap().error = Some(
+                    "Power state changed or is unavailable. Use current settings or cancel and try again.",
+                );
+                return;
+            }
+            if pending
+                .review
+                .saved
+                .is_some_and(|s| s.restart_required(pending.review.current))
+            {
+                self.nexus.profile_launch.as_mut().unwrap().error = Some(
+                    "This setup needs a restart. Apply it manually from Session profiles first.",
+                );
+                return;
+            }
+            let review = pending.review.clone();
+            if let Err(message) =
+                self.commit_profile_review(&review, crate::session_profiles::Operation::Apply)
+            {
+                self.nexus.profile_launch.as_mut().unwrap().error = Some(message);
+                return;
+            }
+        }
+        let pending = self.nexus.profile_launch.take().unwrap();
+        self.dash_action_inner(ctx, pending.intent.action(), true);
+    }
+    pub(super) fn profile_launch_window(&mut self, ctx: &egui::Context, power: Option<bool>) {
+        if self.nexus.profile_launch.is_some()
+            && (self
+                .controllers
+                .session
+                .with(|s| s.state != crate::state::AuthState::Authenticated)
+                || self.controllers.stream.with(|s| s.active))
+        {
+            self.nexus.profile_launch = None;
+        }
+        let Some(pending) = &mut self.nexus.profile_launch else {
+            return;
+        };
+        let mut choice = None;
+        let response = egui::Modal::new(egui::Id::unique("profile-before-launch")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 80.0).clamp(240.0, 820.0));
+            ui.heading("Choose a setup before connecting");
+            ui.label(format!("{} → {}", pending.context.label(), pending.review.slot.label()));
+            ui.label("This is your remembered source/power preference, not Wi-Fi detection or a measured best setup.");
+            let cancel = profile_button(ui, "Cancel connection");
+            if pending.focus_cancel { crate::ui::focus_nav::focus_target(ctx, cancel.id); pending.focus_cancel = false; }
+            if cancel.clicked() { choice = Some(0); }
+            if profile_button(ui, "Use current settings and connect").clicked() && choice != Some(0) { choice = Some(1); }
+            let current = self.controllers.settings.read();
+            let fresh = pending.review.is_current(&current);
+            let restart = pending.review.saved.is_some_and(|s| s.restart_required(pending.review.current));
+            let context_current = crate::profile_matching::Context::from_power(pending.intent.source(), power) == Some(pending.context);
+            if !context_current { ui.label("Power state changed or is unavailable. Use current settings or cancel and try again."); }
+            if fresh && context_current && !restart && profile_button(ui, "Apply saved setup and connect").clicked() && choice != Some(0) { choice = Some(2); }
+            if !fresh { ui.label("Settings changed. Use current settings or cancel and open a fresh connection review."); }
+            if restart { ui.label("Decoder/presentation changes require restart. Apply this setup manually in Session profiles before connecting."); }
+            if let Some(error) = pending.error { ui.label(error); }
+            let toggle = if pending.show_saved { "Show current requests" } else { "Show saved requests" };
+            if profile_button(ui, toggle).clicked() { pending.show_saved = !pending.show_saved; }
+            ui.strong(if pending.show_saved { "Saved requests" } else { "Current requests" });
+            let lines = if pending.show_saved { pending.review.saved_summary.as_ref().unwrap_or(&pending.review.current_summary) } else { &pending.review.current_summary };
+            for line in lines { ui.label(line); }
+        });
+        if response.should_close() || choice == Some(0) {
+            let pending = self.nexus.profile_launch.take().unwrap();
+            self.nexus
+                .dashboard
+                .restore_external_focus(ctx, pending.return_focus);
+        } else if let Some(choice) = choice {
+            self.finish_profile_launch(ctx, choice == 2, power);
+        }
+    }
+
     fn dash_action(&mut self, ctx: &egui::Context, action: DashAction) {
+        self.dash_action_inner(ctx, action, false);
+    }
+    fn dash_action_inner(&mut self, ctx: &egui::Context, action: DashAction, bypass_profile: bool) {
+        let is_launch = matches!(
+            &action,
+            DashAction::Play(_) | DashAction::ConnectConsole { .. } | DashAction::WakeAndConnect(_)
+        );
+        if !bypass_profile && is_launch && self.nexus.profile_launch.is_some() {
+            return;
+        }
+        if !bypass_profile
+            && is_launch
+            && self.controllers.settings.read().profile_prompts
+            && !self.profile_busy()
+        {
+            use crate::profile_matching::Intent;
+            let intent = match &action {
+                DashAction::Play(card) => Some(Intent::Cloud(Box::new(card.clone()))),
+                DashAction::ConnectConsole { server_id, name } => Some(Intent::Console {
+                    server_id: server_id.clone(),
+                    name: name.clone(),
+                }),
+                DashAction::WakeAndConnect(id) => Some(Intent::Wake(id.clone())),
+                _ => None,
+            };
+            if let Some(intent) = intent
+                && self.prepare_profile_launch(ctx, intent, self.profile_power())
+            {
+                return;
+            }
+        }
         let now = ctx.input(|i| i.time);
         match action {
             DashAction::Play(card) => {
@@ -832,54 +1063,61 @@ impl App {
                 .library
                 .send(LibraryCommand::Refresh { force: true }),
             DashAction::ApplySettings(settings) => self.apply_settings(settings),
-            DashAction::SessionProfile { review, operation } => {
+            DashAction::SetProfilePrompts(enabled) => {
                 let current = self.controllers.settings.read().clone();
-                let busy = self.controllers.stream.read().active
-                    || self.nexus.dashboard.pending_connect.is_some()
-                    || self.nexus.resume.is_some();
-                match review.commit(&current, busy, operation) {
-                    Err(message) => self.nexus.dashboard.show_toast(message, now),
-                    Ok(next) => {
-                        if next == current {
-                            self.nexus.dashboard.close_profile_review(ctx);
-                            self.nexus.dashboard.show_toast(
-                                "The reviewed setup already matches. Nothing changed.",
-                                now,
-                            );
-                            return;
-                        }
-                        // Commit backup and selected requests together before publishing them.
-                        // No settings lock spans I/O, and all operations require idle playback.
-                        match self.settings_store.save_if_changed(&next) {
-                            Err(_) => self.nexus.dashboard.show_toast(
-                                "Could not save the profile. Current settings were kept.",
-                                now,
-                            ),
-                            Ok(_) => {
-                                let actual = self.controllers.settings.read().clone();
-                                if actual != current {
-                                    let restored =
-                                        self.settings_store.save_if_changed(&actual).is_ok();
-                                    self.nexus.dashboard.show_toast(if restored { "Settings changed while saving. Review the profile again." } else { "Settings changed; disk recovery failed. Current settings were kept in memory." }, now);
-                                } else {
-                                    let restart = review.saved.is_some_and(|saved| {
-                                        saved.restart_required(review.current)
-                                    }) && operation
-                                        == crate::session_profiles::Operation::Apply;
-                                    if operation == crate::session_profiles::Operation::Apply {
-                                        self.apply_settings(next);
-                                    } else {
-                                        self.nexus
-                                            .intelligence
-                                            .session_profiles_changed(next.session_profiles);
-                                        *self.controllers.settings.write() = next;
-                                    }
-                                    self.nexus.dashboard.close_profile_review(ctx);
-                                    self.nexus.dashboard.show_toast(if restart { "Setup selected. Restart NexusOS for decoder/presentation changes." } else { "Session profile updated locally." }, now);
-                                }
-                            }
-                        }
+                let mut next = current.clone();
+                next.profile_prompts = enabled;
+                let result = if self.profile_busy() || self.nexus.profile_launch.is_some() {
+                    Err("Finish the current or pending connection first.")
+                } else {
+                    self.profile_transaction(&current, next, false)
+                };
+                if let Err(message) = result {
+                    self.nexus.dashboard.show_toast(message, now);
+                }
+            }
+            DashAction::BindProfile { review, context } => {
+                let current = self.controllers.settings.read().clone();
+                let mut next = current.clone();
+                let result = if self.profile_busy() || self.nexus.profile_launch.is_some() {
+                    Err("Finish the current or pending connection first.")
+                } else if !review.is_current(&current) || review.saved.is_none() {
+                    Err("Settings changed or the profile is empty. Open a fresh review.")
+                } else {
+                    next.profile_bindings
+                        .toggle(context, review.slot)
+                        .and_then(|_| self.profile_transaction(&current, next, false))
+                };
+                match result {
+                    Ok(_) => {
+                        self.nexus.dashboard.close_profile_review(ctx);
+                        self.nexus.dashboard.show_toast(
+                            "Source/power preference updated. Wi-Fi network is not inferred.",
+                            now,
+                        );
                     }
+                    Err(message) => self.nexus.dashboard.show_toast(message, now),
+                }
+            }
+            DashAction::SessionProfile { review, operation } => {
+                let result = if self.nexus.profile_launch.is_some() {
+                    Err("Finish the connection profile review first.")
+                } else {
+                    self.commit_profile_review(&review, operation)
+                };
+                match result {
+                    Ok(restart) => {
+                        self.nexus.dashboard.close_profile_review(ctx);
+                        self.nexus.dashboard.show_toast(
+                            if restart {
+                                "Setup selected. Restart NexusOS for decoder/presentation changes."
+                            } else {
+                                "Session profile updated locally."
+                            },
+                            now,
+                        );
+                    }
+                    Err(message) => self.nexus.dashboard.show_toast(message, now),
                 }
             }
             DashAction::ResetIntelligence => self.nexus.intelligence.reset(),
@@ -911,6 +1149,7 @@ impl App {
                 }
             }
             DashAction::SignOut => {
+                self.nexus.profile_launch = None;
                 self.clear_pending_connection();
                 self.controllers.stream.send(StreamCommand::StopStreaming);
                 self.nexus.consoles.send(ConsoleCommand::Forget);
@@ -1226,6 +1465,9 @@ impl App {
         action: NavAction,
     ) -> Option<egui::Key> {
         let streaming = self.controllers.stream.with(|s| s.active);
+        if self.nexus.profile_launch.is_some() {
+            return None;
+        }
         match action {
             NavAction::Guide => {
                 if self.nexus.minimised && !self.nexus.guide_open {
@@ -1696,6 +1938,12 @@ pub(super) fn ui_zoom(w: f32, h: f32, native: f32) -> f32 {
     wanted / native.max(0.1)
 }
 
+fn profile_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let response = ui.add_sized([ui.available_width(), 42.0], egui::Button::new(label));
+    crate::ui::focus_nav::register(ui, &response);
+    response
+}
+
 #[cfg(test)]
 mod zoom_tests {
     use super::*;
@@ -1975,5 +2223,235 @@ mod zoom_tests {
         drop(h);
         assert!(pasted, "Paste must reach the focused password field");
         assert!(!app.nexus.report_setup && app.nexus.report_token.is_empty());
+    }
+    fn matching_fixture() -> (
+        crate::app::Detached,
+        super::App,
+        crossbeam_channel::Receiver<ConsoleCommand>,
+    ) {
+        use crate::profile_matching::Context;
+        use crate::session_profiles::{Operation, Review, Slot};
+        let (fixture, mut app, _, commands) = connection_fixture();
+        let base = crate::state::AppSettings::default();
+        let home = Review::new(Slot::Home, &base)
+            .unwrap()
+            .commit(&base, false, Operation::Save)
+            .unwrap();
+        let mut cfg = Review::new(Slot::Cloud, &home)
+            .unwrap()
+            .commit(&home, false, Operation::Save)
+            .unwrap();
+        cfg.bitrate_ceiling_kbps = 5000;
+        cfg.profile_prompts = true;
+        cfg.profile_bindings
+            .toggle(Context::RemoteAc, Slot::Home)
+            .unwrap();
+        cfg.profile_bindings
+            .toggle(Context::CloudAc, Slot::Cloud)
+            .unwrap();
+        *fixture.controllers.settings.write() = cfg.clone();
+        app.settings_store = crate::settings::SettingsStore::in_memory(cfg);
+        (fixture, app, commands)
+    }
+    fn matching_intent() -> crate::profile_matching::Intent {
+        crate::profile_matching::Intent::Console {
+            server_id: "A".into(),
+            name: "Living Room".into(),
+        }
+    }
+
+    #[test]
+    fn profile_matching_cancel_has_no_connection_or_wake_side_effects() {
+        use crate::profile_matching::Intent;
+        use egui_kittest::kittest::Queryable;
+        for intent in [
+            matching_intent(),
+            Intent::Wake("A".into()),
+            Intent::Cloud(Box::new(nexus_proto::models::LibraryCard {
+                title_id: "T1".into(),
+                name: "Game".into(),
+                ..Default::default()
+            })),
+        ] {
+            let (fixture, mut app, commands) = matching_fixture();
+            let ctx = egui::Context::default();
+            assert!(app.prepare_profile_launch(&ctx, intent, Some(true)));
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1280.0, 720.0))
+                .with_context_setup(crate::theme::apply)
+                .build_ui(|ui| {
+                    app.profile_launch_window(ui.ctx(), Some(true));
+                    crate::ui::focus_nav::end_frame(ui.ctx());
+                });
+            h.run_steps(3);
+            assert!(h.get_by_label("Cancel connection").is_focused());
+            h.get_by_label("Saved requests");
+            h.get_by_label("Show current requests").focus();
+            h.run_steps(2);
+            h.get_by_label("Show current requests").click_accesskit();
+            h.run_steps(2);
+            h.get_by_label("Current requests");
+            h.get_by_label("Show saved requests").click_accesskit();
+            h.run_steps(2);
+            h.get_by_label("Saved requests");
+            h.get_by_label("Cancel connection").click_accesskit();
+            h.run_steps(2);
+            drop(h);
+            assert!(app.nexus.profile_launch.is_none());
+            assert!(fixture.stream_commands.try_iter().next().is_none());
+            assert!(commands.try_iter().next().is_none());
+        }
+    }
+    #[test]
+    fn profile_matching_apply_rechecks_power_saves_previous_and_starts_once() {
+        use crate::session_profiles::{Slot, Values};
+        let (fixture, mut app, _) = matching_fixture();
+        let ctx = egui::Context::default();
+        let before = fixture.controllers.settings.read().clone();
+        assert!(app.prepare_profile_launch(&ctx, matching_intent(), Some(true)));
+        app.finish_profile_launch(&ctx, true, Some(false));
+        assert_eq!(*fixture.controllers.settings.read(), before);
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        assert!(app.nexus.profile_launch.as_ref().unwrap().error.is_some());
+        app.finish_profile_launch(&ctx, true, Some(true));
+        assert_eq!(fixture.controllers.settings.read().bitrate_ceiling_kbps, 0);
+        assert_eq!(
+            fixture
+                .controllers
+                .settings
+                .read()
+                .session_profiles
+                .get(Slot::Previous),
+            Some(Values::capture(&before).unwrap())
+        );
+        let sent: Vec<_> = fixture.stream_commands.try_iter().collect();
+        assert_eq!(
+            sent.iter()
+                .filter(|c| matches!(c, StreamCommand::StartHomeStream { .. }))
+                .count(),
+            1
+        );
+        app.finish_profile_launch(&ctx, true, Some(true));
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        assert_eq!(
+            app.settings_store.settings(),
+            &*fixture.controllers.settings.read()
+        );
+    }
+    #[test]
+    fn profile_matching_current_override_keeps_tuning_and_wake_behavior() {
+        let (fixture, mut app, commands) = matching_fixture();
+        let ctx = egui::Context::default();
+        let before = fixture.controllers.settings.read().clone();
+        assert!(app.prepare_profile_launch(
+            &ctx,
+            crate::profile_matching::Intent::Wake("A".into()),
+            Some(true)
+        ));
+        app.finish_profile_launch(&ctx, false, None);
+        assert_eq!(*fixture.controllers.settings.read(), before);
+        assert!(matches!(commands.try_recv().unwrap(),ConsoleCommand::Wake(id) if id=="A"));
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        assert_eq!(app.nexus.dashboard.pending_connect.as_deref(), Some("A"));
+    }
+    #[test]
+    fn profile_matching_stale_restart_storage_busy_and_auth_failures_do_not_launch() {
+        use crate::session_profiles::{Operation, Review, Slot};
+        for scenario in 0..5 {
+            let (fixture, mut app, commands) = matching_fixture();
+            let ctx = egui::Context::default();
+            if scenario == 1 {
+                let mut saved = fixture.controllers.settings.read().clone();
+                saved.present_mode = "fifo".into();
+                saved.bitrate_ceiling_kbps = 0;
+                let mut cfg = Review::new(Slot::Home, &saved)
+                    .unwrap()
+                    .commit(&saved, false, Operation::Save)
+                    .unwrap();
+                cfg.present_mode = "immediate".into();
+                cfg.bitrate_ceiling_kbps = 5000;
+                *fixture.controllers.settings.write() = cfg;
+            }
+            let directory = tempfile::tempdir().unwrap();
+            if scenario == 2 {
+                let file = directory.path().join("file");
+                std::fs::write(&file, b"not a directory").unwrap();
+                app.settings_store = crate::settings::SettingsStore::at(file.join("settings.json"));
+            }
+            assert!(app.prepare_profile_launch(&ctx, matching_intent(), Some(true)));
+            if scenario == 0 {
+                fixture.controllers.settings.write().deadzone = 0.27;
+            }
+            if scenario == 3 {
+                fixture.stream.write().active = true;
+            }
+            if scenario == 4 {
+                fixture.set_auth_state(crate::state::AuthState::Unauthenticated);
+            }
+            let before = fixture.controllers.settings.read().clone();
+            app.finish_profile_launch(&ctx, true, Some(true));
+            assert_eq!(*fixture.controllers.settings.read(), before);
+            assert!(fixture.stream_commands.try_iter().next().is_none());
+            assert!(commands.try_iter().next().is_none());
+        }
+    }
+    #[test]
+    fn profile_matching_repeated_launch_action_cannot_bypass_pending_choice() {
+        let (fixture, mut app, commands) = matching_fixture();
+        let ctx = egui::Context::default();
+        assert!(app.prepare_profile_launch(&ctx, matching_intent(), Some(true)));
+        app.dash_action(&ctx, DashAction::WakeAndConnect("A".into()));
+        assert!(commands.try_iter().next().is_none());
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        assert!(app.nexus.profile_launch.is_some());
+    }
+    #[test]
+    fn profile_matching_bindings_are_metadata_only_and_idle_guarded() {
+        use crate::profile_matching::Context;
+        use crate::session_profiles::{Review, Slot};
+        let (fixture, mut app, _) = matching_fixture();
+        let ctx = egui::Context::default();
+        let before = fixture.controllers.settings.read().clone();
+        let review = Review::new(Slot::Cloud, &before).unwrap();
+        app.dash_action(
+            &ctx,
+            DashAction::BindProfile {
+                review: Box::new(review),
+                context: Context::CloudBattery,
+            },
+        );
+        assert_eq!(
+            fixture
+                .controllers
+                .settings
+                .read()
+                .profile_bindings
+                .get(Context::CloudBattery),
+            Some(Slot::Cloud)
+        );
+        assert_eq!(
+            fixture.controllers.settings.read().bitrate_ceiling_kbps,
+            before.bitrate_ceiling_kbps
+        );
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+        fixture.stream.write().active = true;
+        app.dash_action(&ctx, DashAction::SetProfilePrompts(false));
+        assert!(fixture.controllers.settings.read().profile_prompts);
+    }
+    #[test]
+    fn profile_matching_auth_route_change_cancels_intent_before_sign_in_returns() {
+        let (fixture, mut app, _) = matching_fixture();
+        let ctx = egui::Context::default();
+        assert!(app.prepare_profile_launch(&ctx, matching_intent(), Some(true)));
+        fixture.set_auth_state(crate::state::AuthState::Unauthenticated);
+        app.nexus_tick(&ctx);
+        assert!(app.nexus.profile_launch.is_none());
+        fixture.set_auth_state(crate::state::AuthState::Authenticated);
+        app.nexus_tick(&ctx);
+        assert!(app.nexus.profile_launch.is_none());
+        assert!(!fixture.stream_commands.try_iter().any(|c| matches!(
+            c,
+            StreamCommand::StartHomeStream { .. } | StreamCommand::StartCloudStream { .. }
+        )));
     }
 }

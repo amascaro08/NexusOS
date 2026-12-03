@@ -6,6 +6,10 @@ network or a measured performance result. Profiles are selected manually before
 connecting and apply to the next stream you choose. NexusOS does not store SSIDs,
 BSSIDs, IP addresses, console/account identifiers, tokens or game names in profiles.
 
+Optional [source/power prompts](PROFILE_MATCHING.md) can offer a remembered setup
+before a fresh launch (v0.3.2). They still require explicit acceptance and do not
+identify a Wi-Fi network. Manual selection remains the default.
+
 ## Save, review and apply
 
 1. Finish testing a setup and disconnect the stream.

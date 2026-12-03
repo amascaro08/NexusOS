@@ -1,5 +1,13 @@
 # Testing
 
+## Source/power profile prompts (v0.3.2)
+
+Follow PROFILE_MATCHING.md and the current release checklist. Test default-off flow,
+source/power binding, current override, one-shot saved application, Cancel/B route
+and focus restoration, power/settings/auth changes, empty/matching profiles and
+restart-required settings. Reconnect/resume should remain prompt-free. Tests use
+explicit simulated power readings rather than presenting fixture data as real hardware.
+
 ## Manual session profiles (v0.3.1)
 
 Follow SESSION_PROFILES.md and the release checklist. Compare different home/hotspot

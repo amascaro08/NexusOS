@@ -1,6 +1,11 @@
 # Development status
 
-_Last reviewed: 2026-12-03 · version 0.3.1_
+_Last reviewed: 2026-12-04 · version 0.3.2_
+
+v0.3.2 adds optional remembered source/power profile prompts before fresh dashboard
+launches. Manual acceptance, current-settings override and cancellation protect user
+choices; reconnect and sleep recovery retain the original flow. Known power evidence
+is required and Wi-Fi is not inferred. See [PROFILE_MATCHING.md](PROFILE_MATCHING.md).
 
 v0.3.1 adds manual local session profiles and persistent Previous setup rollback.
 Requests are reviewed and applied only while idle; unrelated settings and manual

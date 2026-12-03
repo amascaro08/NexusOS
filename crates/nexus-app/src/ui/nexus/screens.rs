@@ -1042,6 +1042,43 @@ fn profile_settings(
         ui,
         "Account, controls, audio, power limits and reporting preferences are kept separately.",
     );
+    if dash.profile_review.is_none() {
+        if !cx.stream.active
+            && toggle_row(
+                ui,
+                "Ask about remembered profiles before connecting",
+                cx.settings.profile_prompts,
+            )
+            .clicked()
+        {
+            actions.push(DashAction::SetProfilePrompts(!cx.settings.profile_prompts));
+        }
+        info(
+            ui,
+            "Off by default. Remember a saved setup for a source and AC/battery state inside its review. Fresh dashboard launches ask before applying; automatic reconnect and sleep recovery keep their existing settings.",
+        );
+        if cx.settings.profile_prompts {
+            info(
+                ui,
+                match cx
+                    .platform
+                    .and_then(|p| p.battery.as_ref())
+                    .and_then(|b| b.ac_online)
+                {
+                    Some(true) => "Latest power reading: AC connected.",
+                    Some(false) => "Latest power reading: battery.",
+                    None => {
+                        "Power state is unavailable. Connections keep current settings until a known reading is available."
+                    }
+                },
+            );
+        }
+        for context in crate::profile_matching::Context::ALL {
+            if let Some(slot) = cx.settings.profile_bindings.get(context) {
+                info(ui, &format!("{} → {}", context.label(), slot.label()));
+            }
+        }
+    }
     if let Some(review) = &dash.profile_review {
         ui.heading(review.slot.label());
         info(ui, review.slot.purpose());
@@ -1096,6 +1133,26 @@ fn profile_settings(
             }
         }
         if review.saved.is_some() {
+            for context in crate::profile_matching::Context::ALL {
+                if context.supports(review.slot) {
+                    let bound = cx.settings.profile_bindings.get(context) == Some(review.slot);
+                    let label = format!(
+                        "{} {}",
+                        if bound {
+                            "Clear remembered"
+                        } else {
+                            "Remember for"
+                        },
+                        context.label()
+                    );
+                    if row_button(ui, &label, Icon::Gamepad).clicked() {
+                        actions.push(DashAction::BindProfile {
+                            review: Box::new(review.clone()),
+                            context,
+                        });
+                    }
+                }
+            }
             if row_button(ui, "Apply reviewed saved setup", Icon::Play).clicked() {
                 actions.push(DashAction::SessionProfile {
                     review: Box::new(review.clone()),
