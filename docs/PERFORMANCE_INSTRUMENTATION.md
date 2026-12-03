@@ -23,6 +23,12 @@ severity is not a claim that an irregularity was perceptible. Hidden streams ret
 callback telemetry; host UI progress counters mirror at the existing one-Hz cadence
 until the stream is shown again. No per-frame redraw is required while hidden.
 
+Audio health is sampled from existing atomic output counters once per diagnostics
+window: output samples zero-filled on underrun and input chunks omitted for capacity
+or device-open failure. These are app-lifetime counts and can include startup; they
+do not establish audio latency, A/V drift or a cause for a contemporaneous video gap.
+Counter sampling does not take the audio-output mutex or change the realtime callback.
+
 See [the completion checklist](PHASE_ONE_COMPLETION.md) for limits and acceptance.
 
 ## Current output increment

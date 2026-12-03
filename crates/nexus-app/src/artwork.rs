@@ -39,7 +39,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
@@ -555,6 +555,7 @@ impl Slots {
 type Task = Box<dyn FnOnce() + Send + 'static>;
 
 struct Inner {
+    defer_new: AtomicBool,
     ctx: egui::Context,
     runtime: tokio::runtime::Handle,
     fetcher: Arc<dyn ArtworkFetcher>,
@@ -574,6 +575,11 @@ pub struct ArtworkCache {
 }
 
 impl ArtworkCache {
+    /// Keep resident artwork available but do not start new I/O/decode jobs while
+    /// gameplay owns the screen. Already admitted jobs finish normally.
+    pub fn defer_new_requests(&self, deferred: bool) {
+        self.inner.defer_new.store(deferred, Ordering::Relaxed);
+    }
     /// `ArtworkProvider::ArtworkProvider`: sizes the pool and creates the cache directory.
     pub fn new(
         ctx: egui::Context,
@@ -601,6 +607,7 @@ impl ArtworkCache {
         }
         Self {
             inner: Arc::new(Inner {
+                defer_new: AtomicBool::new(false),
                 ctx,
                 runtime,
                 fetcher,
@@ -652,6 +659,9 @@ impl ArtworkCache {
                 let mut slots = self.inner.slots.lock();
                 match slots.touch(&key, tick, now, &self.inner.config) {
                     Some(state) => (state, false),
+                    None if self.inner.defer_new.load(Ordering::Relaxed) => {
+                        (ArtworkState::Loading, false)
+                    }
                     None => {
                         slots.map.insert(key.clone(), Slot::Loading);
                         (ArtworkState::Loading, true)
@@ -1119,6 +1129,40 @@ mod tests {
     }
 
     // --- tst_artworkprovider.cpp ---------------------------------------------------------
+
+    #[test]
+    fn gameplay_deferral_preserves_resident_artwork_and_misses_resume_without_stuck_loading() {
+        let h = Harness::new("stream-deferral", DEFAULT_TEXTURE_BUDGET_BYTES);
+        let a = "https://example.com/resident.png".to_owned();
+        let b = "https://example.com/deferred.png".to_owned();
+        h.fetcher.add(&a, png(8, 8, [1, 2, 3]));
+        h.fetcher.add(&b, png(8, 8, [4, 5, 6]));
+        assert!(matches!(
+            h.wait(std::slice::from_ref(&a), ArtworkKind::Tile, 64),
+            ArtworkState::Ready(_)
+        ));
+        assert_eq!(h.fetcher.hits(), 1);
+        h.cache.defer_new_requests(true);
+        for _ in 0..60 {
+            assert!(
+                h.cache
+                    .request(std::slice::from_ref(&b), ArtworkKind::Tile, 64)
+                    .is_loading()
+            );
+            assert!(matches!(
+                h.cache
+                    .request(std::slice::from_ref(&a), ArtworkKind::Tile, 64),
+                ArtworkState::Ready(_)
+            ));
+        }
+        assert_eq!(h.fetcher.hits(), 1);
+        h.cache.defer_new_requests(false);
+        assert!(matches!(
+            h.wait(std::slice::from_ref(&b), ArtworkKind::Tile, 64),
+            ArtworkState::Ready(_)
+        ));
+        assert_eq!(h.fetcher.hits(), 2);
+    }
 
     #[test]
     fn width_only_request_produces_thumbnail() {

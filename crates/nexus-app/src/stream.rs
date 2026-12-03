@@ -1038,6 +1038,7 @@ struct HostCore {
     pipeline_report: SharedPipelineReport,
     decoder: Arc<DecodeThread>,
     audio: Arc<Mutex<AudioOutput>>,
+    audio_counters: Arc<nexus_media::audio_out::AudioCounters>,
     frames: Arc<FrameMeta>,
     mailbox_guard: nexus_media::FrameGuard,
     mailbox_sample: std::cell::Cell<(Instant, Option<nexus_media::MailboxStats>)>,
@@ -1117,6 +1118,7 @@ impl HostCore {
 
         // Audio: `nativeAudioFrame` -> `AudioOutput::push`, from the pump thread.
         let audio = Arc::new(Mutex::new(audio));
+        let audio_counters = Arc::clone(audio.lock().counters());
         let audio_sink: AudioSink = {
             let audio = Arc::clone(&audio);
             Box::new(move |pcm: &[i16], sample_rate: u32, channels: u32| {
@@ -1169,6 +1171,7 @@ impl HostCore {
             mailbox_sample: std::cell::Cell::new((Instant::now(), None)),
             mailbox_logged_at: std::cell::Cell::new(Instant::now()),
             audio,
+            audio_counters,
             frames,
             input,
             watchdog: Default::default(),
@@ -1559,6 +1562,10 @@ impl HostCore {
         let (last, mut mailbox_stats) = self.mailbox_sample.get();
         let now = Instant::now();
         let diagnostics_due = now.saturating_duration_since(last) >= Duration::from_secs(1);
+        let audio_health = diagnostics_due.then(|| crate::state::AudioHealth {
+            underrun_samples: self.audio_counters.underrun_samples.load(Ordering::Relaxed),
+            dropped_chunks: self.audio_counters.dropped_chunks.load(Ordering::Relaxed),
+        });
         if diagnostics_due {
             let stats = self.mailbox_guard.stats();
             mailbox_stats = Some(stats);
@@ -1578,6 +1585,9 @@ impl HostCore {
         let changed = {
             let mut snapshot = self.snapshot.write();
             let before = snapshot.clone();
+            if let Some(audio) = audio_health {
+                snapshot.audio_health = Some(audio);
+            }
             snapshot.lifecycle = controller.lifecycle_state();
             snapshot.status_text = controller.status_text();
             snapshot.title_id = controller.title_id();
@@ -2018,6 +2028,38 @@ mod tests {
         h.core.frames.published(&h.core.snapshot, &h.core.repaint);
         assert_eq!(h.handle.read().video_frame_serial, 121);
         assert_eq!(h.repaints.load(Ordering::Relaxed), before + 1);
+    }
+
+    #[test]
+    fn audio_health_samples_existing_atomics_only_on_the_diagnostics_gate() {
+        let h = harness();
+        h.core
+            .audio_counters
+            .underrun_samples
+            .store(123, Ordering::Relaxed);
+        h.core
+            .audio_counters
+            .dropped_chunks
+            .store(7, Ordering::Relaxed);
+        h.core.sync_snapshot();
+        assert!(h.handle.read().audio_health.is_none());
+        h.core
+            .mailbox_sample
+            .set((Instant::now() - Duration::from_secs(1), None));
+        h.core.sync_snapshot();
+        assert_eq!(
+            h.handle.read().audio_health,
+            Some(crate::state::AudioHealth {
+                underrun_samples: 123,
+                dropped_chunks: 7,
+            })
+        );
+        h.core
+            .audio_counters
+            .underrun_samples
+            .store(200, Ordering::Relaxed);
+        h.core.sync_snapshot();
+        assert_eq!(h.handle.read().audio_health.unwrap().underrun_samples, 123);
     }
 
     fn harness_with(settings: AppSettings) -> Harness {

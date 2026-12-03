@@ -12,6 +12,10 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - Reduce per-frame UI work for dashboard-hidden streams; retain media/watchdog
   progress and immediately expose the latest frame when returning. Add requested
   wgpu latency 1/2 choices and fix controller reachability for offscreen radio rows.
+- Defer new artwork requests during visible gameplay while retaining resident images
+  and allowing admitted jobs to finish. Verify accepted RealtimeKit requests against
+  actual Linux thread nice levels; expose existing atomic audio underrun/omission
+  counters on the one-second diagnostics gate without changing the realtime callback.
 - Preserve the default streaming path. No release/tag or measured Ally performance
   gain is claimed. See [the Phase One completion checklist](docs/PHASE_ONE_COMPLETION.md)
   for remaining implementation, hardware acceptance and the consolidated test plan.

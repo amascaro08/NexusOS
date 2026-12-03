@@ -405,6 +405,12 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             }),
         ),
         ("Video packets lost", v.lost_packets.to_string()),
+        (
+            "Audio zero-filled samples / omitted chunks · app lifetime",
+            s.audio_health.map_or("Unavailable".into(), |audio| {
+                format!("{} / {}", audio.underrun_samples, audio.dropped_chunks)
+            }),
+        ),
         ("Incomplete video frames dropped", v.dropped.to_string()),
         (
             "Latest input-window max gap · ~1s",

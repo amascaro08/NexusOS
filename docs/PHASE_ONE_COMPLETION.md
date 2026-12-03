@@ -14,7 +14,7 @@ acceptance is separate and cannot be inferred from CI or simulated timing.
 | 10 GPU presentation | Native egui/wgpu, reusable textures, GPU timing where available | Capability/effective-mode audit, safe preferences, latency selection, feedback availability | FIFO/Mailbox/Immediate/AutoNoVsync, latency 1/2, 60/120 Hz, VRR matrix |
 | 11 Refresh management | Brightness/system detection | Supported rate detection, optional matching/restoration/rollback, refuse unsupported controls | Real display and black-screen rollback acceptance |
 | 12 Decode | VA-API, optional DMA-BUF, fallback, source association, colour handling | Finish decode/colour/resolution/readback audit and regression gaps | Original Ally VA-API versus DMA-BUF and colour checks |
-| 13 Background work | Parked idle input/UI/RGB/report workers, reduced polling | Audit visible versus hidden streaming repaint/artwork work and priority outcomes | Matched discharge/load/thermal measurements |
+| 13 Background work | Parked idle input/UI/RGB/report workers; checkpoint adds hidden-video repaint suppression, artwork deferral and verified priority outcomes | Finish long-run workload/priority-lifecycle acceptance and any measured bottlenecks | Matched discharge/load/thermal measurements |
 | 14 Network | NetworkManager selection, link history, AP/IP observations, reconnect/sleep, Wi-Fi tuning | Streaming-oriented diagnostic flow and recovery coverage; legitimate traversal capability audit | Mesh/DHCP/suspend/hotspot/strict-NAT matrix |
 
 ## Work order
@@ -44,11 +44,15 @@ mandatory software validation.
 This is not released independently and does not mark the rest of Phase One complete.
 
 Checkpoint validation on macOS (Rust 1.100.0; repository pin remains 1.99.1):
-1,009 workspace Rust tests and nine packaging Python tests pass; five explicitly
+1,011 workspace Rust tests and nine packaging Python tests pass; five explicitly
 ignored hardware/benchmark tests are not counted as passes. Formatting and Clippy
 pass with the existing macOS platform/manifest warnings and no new warnings. Linux
 pinned-toolchain, native smoke, shell installer, licence/advisory and package gates
 remain required. No real Xbox/GitHub credentials were used by the automated tests.
+The first pushed checkpoint `b772458` passed Linux pinned-toolchain strict Clippy,
+unit/integration tests, shell/installer checks, native smoke/screenshots and
+licence/advisory gates in CI run `47052514292`. Follow-up audio/background changes
+require their own Linux CI result; earlier success is not evidence for a later head.
 
 ## Unreleased software checkpoint
 
@@ -93,6 +97,18 @@ remain required. No real Xbox/GitHub credentials were used by the automated test
 - Desired wgpu frame latency 1/2 is selectable, defaults to 1, and requires restart.
   Presentation labels now explicitly describe requests and fallback rather than
   effective display modes. Radio choices register offscreen controller targets.
+- The background/decode audit confirms ambient RGB skips native GPU buffers rather
+  than forcing readback. Resident artwork remains usable during visible gameplay,
+  while new artwork misses are deferred without leaving stuck Loading entries;
+  admitted jobs finish normally and dashboard browsing resumes requests. Console
+  wake polling is bounded and explicit; library refresh remains event-driven.
+  RealtimeKit success is now verified with Linux thread nice levels after accepted
+  requests; unverified/denied outcomes stay explicit, with no realtime scheduler use.
+- Existing lock-free audio callback underrun-sample and input omitted-chunk atomics
+  are sampled on the host's existing one-second diagnostics gate and exposed in HUD,
+  local export and structured reports. Counters are app-lifetime; omitted chunks can
+  reflect device-open failure as well as capacity. They do not measure A/V sync or
+  end-to-end audio latency. The realtime callback is unchanged.
 
 ## Remaining before a consolidated release
 
@@ -120,3 +136,22 @@ remain required. No real Xbox/GitHub credentials were used by the automated test
    Keep a known-good prior AppImage and use the existing alternate-build installer
    if playback/input regresses. Verify report authentication with a valid local
    GitHub credential; never share that credential or commit it.
+
+## Decode/background audit findings
+
+The FFmpeg conversion path reads colour tags from the original decoded frame before
+hardware transfer; existing SDR matrix/range tests cover BT.709 limited/full metadata
+and native/fallback output. Unspecified tags remain an explicit BT.709-limited
+assumption, not discovered HDR support. Source association stays tied to verified
+decoder generations/input identity through conversion. Resolution-dependent scaler
+state is recreated when format/dimensions change. Hardware export retains ownership,
+and copy fallback remains available. Original Ally import/driver acceptance and
+actual copy/colour/power comparisons remain necessary; no new forced GPU readback
+was introduced for RGB or diagnostics. True A/V drift/presentation timing remain
+unavailable rather than inferred from callback counts.
+
+Priority requests remain the existing negative nice request (no SCHED_FIFO/RR or
+root helper); verification reads Linux thread priority once off the media/UI threads.
+Verification failure is logged rather than claimed as a successful elevation.
+In-flight artwork jobs are intentionally not cancelled/restarted and essential
+network/authentication/keepalive/recovery processing remains active during gameplay.

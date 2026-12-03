@@ -1317,6 +1317,10 @@ impl App {
             "Timestamp pacer callbacks (not display timing)",
             format!("{:?}", stream.timestamp_pacing_stats),
         );
+        report.section(
+            "Audio counters (app lifetime; not A/V synchronisation)",
+            format!("{:?}", stream.audio_health),
+        );
         if let Ok(history) = serde_json::to_string_pretty(&stream.startup_history) {
             report.section("Connection setup history (not first picture)", history);
         }

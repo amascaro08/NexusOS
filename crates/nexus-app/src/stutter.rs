@@ -173,6 +173,8 @@ pub struct StutterReport {
     pub network_recovery: Option<NetworkRecovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp_pacing: Option<crate::timestamp_pacer::Stats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_health: Option<crate::state::AudioHealth>,
     pub samples: VecDeque<Sample>,
     pub events: VecDeque<Event>,
 }
@@ -346,6 +348,7 @@ impl Monitor {
             last_mailbox_counts: None,
             network_recovery: None,
             timestamp_pacing: None,
+            audio_health: None,
             samples: VecDeque::with_capacity(SAMPLES),
             events: VecDeque::with_capacity(EVENTS),
         });
@@ -477,6 +480,7 @@ impl Monitor {
         self.available_serial = s.decoded_available_serial;
         self.sampled_at = now;
         let r = self.report.as_mut().expect("due requires a report");
+        r.audio_health = s.audio_health;
         if r.timestamp_pacing.is_some() {
             r.timestamp_pacing = Some(s.timestamp_pacing_stats);
         }
@@ -809,6 +813,10 @@ mod tests {
             buffer_increases: u64::MAX,
             buffer_decreases: u64::MAX,
             target_frames: 2,
+        });
+        report.audio_health = Some(crate::state::AudioHealth {
+            underrun_samples: u64::MAX,
+            dropped_chunks: u64::MAX,
         });
         report.last_mailbox_counts = Some(crate::output_timing::MailboxCounts {
             published: u64::MAX,

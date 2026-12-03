@@ -24,6 +24,7 @@ pub use crate::artwork::{ArtworkKind, ArtworkState};
 /// are skipped. `max_px` is the requested width in device pixels (`sourceSize.width`).
 /// `crate::artwork::ArtworkCache` implements it below.
 pub trait ArtworkSource {
+    fn defer_new_requests(&self, _deferred: bool) {}
     fn request(&self, urls: &[String], kind: ArtworkKind, max_px: u32) -> ArtworkState;
     /// NexusOS: the dominant colour of an already decoded candidate, if known.
     fn color(&self, _urls: &[String]) -> Option<nexus_platform::color::Rgb> {
@@ -32,6 +33,9 @@ pub trait ArtworkSource {
 }
 
 impl ArtworkSource for crate::artwork::ArtworkCache {
+    fn defer_new_requests(&self, deferred: bool) {
+        crate::artwork::ArtworkCache::defer_new_requests(self, deferred);
+    }
     fn request(&self, urls: &[String], kind: ArtworkKind, max_px: u32) -> ArtworkState {
         crate::artwork::ArtworkCache::request(self, urls, kind, max_px)
     }

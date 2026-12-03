@@ -556,6 +556,13 @@ impl App {
         // Loader { active: stream.active; sourceComponent: streamSurfaceComponent }.
         let stream_active = self.controllers.stream.with(|s| s.active);
         let video_visible = !self.nexus.minimised;
+        self.artwork.defer_new_requests(
+            video_visible
+                && self
+                    .controllers
+                    .stream
+                    .with(|s| s.connected() && s.video_frame_serial > 0),
+        );
         if self
             .controllers
             .stream

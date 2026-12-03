@@ -48,7 +48,8 @@ pub fn stream_thread_ids(names: &[&str], main: bool) -> Vec<(u64, String)> {
     out
 }
 
-/// Raises the streaming threads' priority. Returns how many were raised. Blocking (a few
+/// Raises the streaming threads' priority. Returns how many were verified at the
+/// requested nice level or better. A D-Bus acknowledgement alone is not verification. Blocking (a few
 /// D-Bus calls): call from a background thread.
 #[cfg(target_os = "linux")]
 pub fn boost_stream_threads() -> usize {
@@ -76,7 +77,15 @@ pub fn boost_stream_threads() -> usize {
     let mut failed = Vec::new();
     for (tid, name) in &threads {
         match proxy.call_method("MakeThreadHighPriority", &(*tid, NICE)) {
-            Ok(_) => raised += 1,
+            Ok(_) => match effective_nice(*tid) {
+                Some(nice) if nice <= NICE => raised += 1,
+                Some(nice) => {
+                    failed.push(format!("{name}: request accepted, effective nice {nice}"))
+                }
+                None => failed.push(format!(
+                    "{name}: request accepted, effective priority unavailable"
+                )),
+            },
             Err(e) => failed.push(format!("{name}: {e}")),
         }
     }
@@ -90,6 +99,18 @@ pub fn boost_stream_threads() -> usize {
         );
     }
     raised
+}
+
+#[cfg(target_os = "linux")]
+fn effective_nice(tid: u64) -> Option<i32> {
+    let tid = u32::try_from(tid).ok()?;
+    // Linux getpriority accepts a thread ID with PRIO_PROCESS. -1 is also a valid
+    // nice level, so its thread-local errno must be cleared/checked separately.
+    unsafe {
+        *libc::__errno_location() = 0;
+        let nice = libc::getpriority(libc::PRIO_PROCESS, tid);
+        (*libc::__errno_location() == 0).then_some(nice)
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -110,6 +131,13 @@ pub fn status() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn priority_verification_reads_own_thread_and_rejects_invalid_ids() {
+        assert!((-20..=19).contains(&effective_nice(u64::from(std::process::id())).unwrap()));
+        assert_eq!(effective_nice(u64::MAX), None);
+    }
 
     #[test]
     fn finds_named_threads_and_main() {

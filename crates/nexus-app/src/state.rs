@@ -258,6 +258,7 @@ pub struct StreamSnapshot {
     pub pacer_input_drops: u64,
     pub pacer_evictions: u64,
     pub timestamp_pacing_stats: crate::timestamp_pacer::Stats,
+    pub audio_health: Option<AudioHealth>,
     pub output_timing: crate::output_timing::OutputStats,
     pub mailbox_stats: Option<nexus_media::MailboxStats>,
     /// `outputHeight` / `upscaled` as reported by the renderer.
@@ -380,6 +381,15 @@ pub enum StreamCommand {
 }
 
 pub type StreamHandle = Handle<StreamSnapshot, StreamCommand>;
+
+/// App-lifetime atomic audio counters, sampled on the existing one-Hz host gate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioHealth {
+    /// Output samples zero-filled by the callback when its ring ran dry.
+    pub underrun_samples: u64,
+    /// Chunks omitted for ring capacity or device-open failure; not solely overflow.
+    pub dropped_chunks: u64,
+}
 
 /// Where the stream view gets decoded frames: the reader half of the media mailbox.
 /// Only the UI thread locks it, once per frame.
