@@ -465,10 +465,7 @@ pub fn guardian_main() -> Result<(), String> {
     apply(&backend, &plan)?;
     let operation = (|| {
         let mut confirmed = false;
-        loop {
-            let Some(line) = read_guard_line((!confirmed).then_some(deadline), 32)? else {
-                break;
-            };
+        while let Some(line) = read_guard_line((!confirmed).then_some(deadline), 32)? {
             if line.trim() != "confirm" {
                 break;
             }
