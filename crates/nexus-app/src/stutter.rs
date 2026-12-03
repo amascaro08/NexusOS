@@ -17,6 +17,8 @@ pub enum Evidence {
     PacketRecovery,
     Unknown,
     UserMarked,
+    GpuPreparationBudget,
+    SystemCpuPressure,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +51,8 @@ pub struct Sample {
     #[serde(default)]
     pub pacer_evictions: u64,
     pub rtt_ms: Option<f64>,
+    #[serde(default)]
+    pub network_interarrival_jitter_ms: Option<f64>,
     pub gpu_execution_ms: Option<f64>,
     pub frame_age_ms: Option<f64>,
     pub render_completion_upper_bound_ms: Option<f64>,
@@ -73,6 +77,8 @@ pub struct Event {
     /// Heuristic interval band relative to requested FPS, not measured visibility.
     #[serde(default)]
     pub severity: Option<SeverityBand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_evidence: Option<Evidence>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,8 +181,21 @@ pub struct StutterReport {
     pub timestamp_pacing: Option<crate::timestamp_pacer::Stats>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_health: Option<crate::state::AudioHealth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<crate::presentation::Snapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_load: Option<nexus_platform::load::Load>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyframe_recovery: Option<KeyframeRecovery>,
     pub samples: VecDeque<Sample>,
     pub events: VecDeque<Event>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct KeyframeRecovery {
+    pub requests_enqueued: u64,
+    pub observed_total_wait_ms: u64,
+    pub observed_current_wait_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -349,6 +368,9 @@ impl Monitor {
             network_recovery: None,
             timestamp_pacing: None,
             audio_health: None,
+            presentation: None,
+            system_load: None,
+            keyframe_recovery: None,
             samples: VecDeque::with_capacity(SAMPLES),
             events: VecDeque::with_capacity(EVENTS),
         });
@@ -369,6 +391,7 @@ impl Monitor {
                     evidence: Evidence::UserMarked,
                     confidence: Confidence::ObservationOnly,
                     severity: None,
+                    secondary_evidence: None,
                 },
             );
             self.capture_until = now + 3.0;
@@ -476,11 +499,22 @@ impl Monitor {
             observed_ipv4_changes: platform.map(|p| p.wifi_history.ipv4_changes),
             rtt_ms: (s.stats.round_trip_time_ms.is_finite() && s.stats.round_trip_time_ms > 0.0)
                 .then_some(s.stats.round_trip_time_ms),
+            network_interarrival_jitter_ms: s
+                .video_stats
+                .network_jitter_us
+                .map(|us| f64::from(us) / 1000.0),
         };
         self.available_serial = s.decoded_available_serial;
         self.sampled_at = now;
         let r = self.report.as_mut().expect("due requires a report");
         r.audio_health = s.audio_health;
+        r.presentation = s.presentation;
+        r.system_load = platform.map(|p| p.load);
+        r.keyframe_recovery = Some(KeyframeRecovery {
+            requests_enqueued: d.keyframe_requests,
+            observed_total_wait_ms: d.keyframe_wait_total_ms,
+            observed_current_wait_ms: d.keyframe_wait_current_ms,
+        });
         if r.timestamp_pacing.is_some() {
             r.timestamp_pacing = Some(s.timestamp_pacing_stats);
         }
@@ -512,23 +546,46 @@ impl Monitor {
         // mailbox delivery progress (after pacing), not display feedback. Ignore first-frame startup.
         let stalled = self.serial > 0 && now - self.progress_at >= 1.0;
         if (new_window && sample.input_gap_ms >= r.threshold_ms) || stalled {
-            let evidence = match self.previous.as_ref() {
-                Some(old) if sample.decode_errors > old.decode_errors => {
-                    Evidence::DecoderRejectedData
-                }
-                Some(old) if sample.queue_drops > old.queue_drops => Evidence::DecoderQueueOverflow,
-                Some(old) if sample.pacer_input_drops > old.pacer_input_drops => {
-                    Evidence::PacerInputOverflow
-                }
-                Some(old)
-                    if sample.packets_missing > old.packets_missing
-                        || sample.nack_requests > old.nack_requests
-                        || sample.incomplete_frames > old.incomplete_frames =>
-                {
-                    Evidence::PacketRecovery
-                }
-                _ => Evidence::Unknown,
-            };
+            let previous = self.previous.as_ref();
+            let frame_ms = 1000.0 / f64::from(r.requested_fps.clamp(1, 240));
+            let gpu = s.output_timing.gpu_prepared;
+            let mut contributors = [
+                previous
+                    .is_some_and(|old| sample.decode_errors > old.decode_errors)
+                    .then_some(Evidence::DecoderRejectedData),
+                previous
+                    .is_some_and(|old| sample.queue_drops > old.queue_drops)
+                    .then_some(Evidence::DecoderQueueOverflow),
+                previous
+                    .is_some_and(|old| sample.pacer_input_drops > old.pacer_input_drops)
+                    .then_some(Evidence::PacerInputOverflow),
+                previous
+                    .is_some_and(|old| {
+                        sample.packets_missing > old.packets_missing
+                            || sample.nack_requests > old.nack_requests
+                            || sample.incomplete_frames > old.incomplete_frames
+                    })
+                    .then_some(Evidence::PacketRecovery),
+                (gpu.silence_ms.is_some_and(|ms| ms <= 1000)
+                    && gpu
+                        .work
+                        .is_some_and(|work| work.samples > 0 && work.max_ms >= frame_ms))
+                .then_some(Evidence::GpuPreparationBudget),
+                platform
+                    .is_some_and(|p| {
+                        p.load
+                            .system_cpu_busy_percent
+                            .is_some_and(|percent| percent >= 95.0)
+                            && p.load
+                                .cpu_pressure_some_avg10_percent
+                                .is_some_and(|percent| percent >= 10.0)
+                    })
+                    .then_some(Evidence::SystemCpuPressure),
+            ]
+            .into_iter()
+            .flatten();
+            let evidence = contributors.next().unwrap_or(Evidence::Unknown);
+            let secondary_evidence = contributors.next();
             let confidence = if evidence == Evidence::Unknown {
                 Confidence::ObservationOnly
             } else {
@@ -551,6 +608,7 @@ impl Monitor {
                     evidence,
                     confidence,
                     severity: None,
+                    secondary_evidence,
                 },
             );
             self.capture_until = now + 3.0;
@@ -604,6 +662,29 @@ fn push_event(r: &mut StutterReport, mut event: Event) {
 mod tests {
     use super::*;
     use nexus_proto::streaming_types::StreamLifecycleState;
+    #[test]
+    fn concurrent_packet_recovery_is_not_hidden_by_decoder_queue_pressure() {
+        let mut monitor = Monitor::default();
+        monitor.begin(0.0, "0.1.42", true, 50, 60);
+        let mut stream = StreamSnapshot {
+            lifecycle: StreamLifecycleState::Connected,
+            pipeline_stats_ready: true,
+            video_frame_serial: 1,
+            ..Default::default()
+        };
+        stream.decode_stats.window_id = 1;
+        monitor.observe(0.0, &stream);
+        stream.video_frame_serial = 2;
+        stream.decode_stats.window_id = 2;
+        stream.decode_stats.window_submit_gap_ms = 100;
+        stream.decode_stats.dropped_full = 1;
+        stream.video_stats.lost_packets = 1;
+        monitor.observe(1.0, &stream);
+        let report = monitor.snapshot().unwrap();
+        let event = report.events.back().unwrap();
+        assert_eq!(event.evidence, Evidence::DecoderQueueOverflow);
+        assert_eq!(event.secondary_evidence, Some(Evidence::PacketRecovery));
+    }
     #[test]
     fn severity_bands_are_cadence_relative_and_do_not_claim_display_measurements() {
         for (gap, expected) in [
@@ -818,6 +899,35 @@ mod tests {
             underrun_samples: u64::MAX,
             dropped_chunks: u64::MAX,
         });
+        report.system_load = Some(nexus_platform::load::Load {
+            system_cpu_busy_percent: Some(99.12345678912345),
+            amd_gpu_busy_percent: Some(100),
+            cpu_pressure_some_avg10_percent: Some(99.12345678912345),
+            highest_thermal_zone_celsius: Some(99.12345678912345),
+        });
+        report.presentation = Some(crate::presentation::Snapshot {
+            requested: Some(crate::presentation::Mode::AutoNoVsync),
+            configured: Some(crate::presentation::Mode::Mailbox),
+            ui_queue_submissions: u64::MAX,
+            ui_present_requests: u64::MAX,
+            configured_frame_latency: Some(2),
+            ui_submission_fps: Some(59.12345678912345),
+            ui_present_request_fps: Some(59.12345678912345),
+            max_submit_interval_ms: Some(415.12345678912345),
+            max_present_request_interval_ms: Some(415.12345678912345),
+            max_cpu_submit_ms: 2.12345678912345,
+            max_cpu_present_request_ms: 2.12345678912345,
+            supported_mask: u8::MAX,
+            actual_presented_fps: None,
+        });
+        report.keyframe_recovery = Some(KeyframeRecovery {
+            requests_enqueued: u64::MAX,
+            observed_total_wait_ms: u64::MAX,
+            observed_current_wait_ms: u64::MAX,
+        });
+        for event in &mut report.events {
+            event.secondary_evidence = Some(Evidence::SystemCpuPressure);
+        }
         report.last_mailbox_counts = Some(crate::output_timing::MailboxCounts {
             published: u64::MAX,
             consumed: u64::MAX,

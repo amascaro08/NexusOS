@@ -85,6 +85,8 @@ struct Cli {
     /// Store a reporting token using hidden terminal input for Desktop/Gaming Mode.
     #[arg(long)]
     configure_github_reporting: bool,
+    #[arg(long, hide = true)]
+    display_refresh_guardian: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -114,6 +116,15 @@ fn main() -> ExitCode {
         );
     }
     let cli = Cli::parse();
+    if cli.display_refresh_guardian {
+        return match nexus_platform::refresh::guardian_main() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Display recovery: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if cli.configure_github_reporting {
         return match nexus_app::reporting::configure_device_interactively() {
             Ok(()) => {
@@ -392,6 +403,7 @@ fn native_options(
             .with_fullscreen(fullscreen),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: egui_wgpu::WgpuConfiguration {
+            surface_observer: Some(nexus_app::presentation::monitor().clone()),
             surface: egui_wgpu::SurfaceConfig {
                 present_mode,
                 desired_maximum_frame_latency: Some(desired_frame_latency.clamp(1, 2)),

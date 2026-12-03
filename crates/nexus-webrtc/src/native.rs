@@ -137,6 +137,7 @@ struct Outgoing {
     text: bool,
 }
 struct SessionState {
+    timing: Mutex<crate::network_timing::TimingCache>,
     active: AtomicBool,
     cancel: watch::Sender<bool>,
     gathered: watch::Sender<bool>,
@@ -430,6 +431,7 @@ impl Transport for WebRtcTransport {
         let (cancel, _) = watch::channel(false);
         let (gathered, _) = watch::channel(false);
         let shared = Arc::new(SessionState {
+            timing: Mutex::new(Default::default()),
             active: AtomicBool::new(true),
             cancel,
             gathered,
@@ -602,11 +604,50 @@ impl Transport for WebRtcTransport {
         self.close_session();
     }
     fn collect_stats(&self) -> StreamingStatsSnapshot {
-        self.sink
+        let mut stats = self
+            .sink
             .lock()
             .as_ref()
             .map(|sink| sink.stats())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Ok(session) = self.current() {
+            let now = std::time::Instant::now();
+            let (rtt, query) = {
+                let mut cache = session.shared.timing.lock();
+                (cache.value(now), cache.request(now))
+            };
+            stats.round_trip_time_ms = rtt.unwrap_or(0.0);
+            stats.has_latency = rtt.is_some();
+            if query {
+                self.worker.handle.spawn(async move {
+                    let report = tokio::time::timeout(
+                        Duration::from_millis(100),
+                        session.peer.get_stats(
+                            std::time::Instant::now(),
+                            rtc::statistics::StatsSelector::None,
+                        ),
+                    )
+                    .await;
+                    let sample = report
+                        .ok()
+                        .as_ref()
+                        .and_then(crate::network_timing::selected_rtt);
+                    let rtt = {
+                        let now = std::time::Instant::now();
+                        let mut cache = session.shared.timing.lock();
+                        cache.complete(now, sample);
+                        cache.value(now)
+                    };
+                    let mut sink = session.shared.sink.lock();
+                    if session.shared.active.load(Ordering::Acquire)
+                        && let Some(sink) = sink.as_mut()
+                    {
+                        sink.network_rtt(rtt, now_ms());
+                    }
+                });
+            }
+        }
+        stats
     }
 }
 impl WebRtcTransport {
@@ -963,6 +1004,16 @@ mod tests {
                 .data_channel_runtime_stats(DataChannelKind::Input)
                 .ready_state,
             "open"
+        );
+        let started = Instant::now();
+        let mut stats = transport.collect_stats();
+        while !stats.has_latency && started.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+            stats = transport.collect_stats();
+        }
+        assert!(
+            stats.has_latency && stats.round_trip_time_ms > 0.0,
+            "the selected loopback pair must expose its measured STUN RTT"
         );
         transport
             .worker

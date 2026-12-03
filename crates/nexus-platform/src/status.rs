@@ -31,6 +31,8 @@ pub struct StatusSnapshot {
     pub wifi_history: crate::network::WifiHistory,
     pub volume: Option<Volume>,
     pub backlight: Option<Backlight>,
+    pub refresh: crate::refresh::Status,
+    pub load: crate::load::Load,
     pub profiles: Option<PowerProfiles>,
     /// steamos-manager's power limit, when available.
     pub tdp: Option<TdpLimits>,
@@ -45,6 +47,13 @@ pub enum PlatformCommand {
     SetVolume(f32),
     SetMuted(bool),
     SetBrightness(f32),
+    QueryRefresh,
+    PreviewRefresh {
+        hz: u32,
+        match_stream: bool,
+    },
+    ConfirmRefresh,
+    RestoreRefresh,
     /// Switch power profile (remembering the original for [`PlatformCommand::RestoreProfile`]).
     SetProfile(String),
     RestoreProfile,
@@ -56,6 +65,7 @@ pub enum PlatformCommand {
     RestoreWifi,
     /// Raise the streaming threads' priority through RealtimeKit ([`crate::priority`]).
     BoostStreamThreads,
+    RestoreThreadPriority,
 }
 
 pub struct PlatformMonitor {
@@ -78,7 +88,12 @@ impl PlatformMonitor {
             wifi_history: Default::default(),
             volume: None,
             backlight: display::read_backlight(&root),
+            refresh: crate::refresh::Status {
+                available: crate::refresh::KScreen::available(),
+                ..Default::default()
+            },
             profiles: None,
+            load: Default::default(),
             tdp: None,
             mixer,
             last_error: String::new(),
@@ -91,13 +106,23 @@ impl PlatformMonitor {
                 let mut guard = ProfileGuard::default();
                 let mut tdp_guard = TdpGuard::default();
                 let mut wifi_guard = crate::wifi::PowerSaveGuard::default();
+                let mut refresh_control = crate::refresh::Controller::default();
+                let mut priority_guard = crate::priority::PriorityGuard::default();
                 // Reuse one connection and the existing slow poll. Never scan the radio
                 // or run a subprocess on the render/transport threads for diagnostics.
                 let nm = crate::nm::Nm::connect().ok();
                 let mut observer = crate::network::WifiObserver::default();
                 let started = std::time::Instant::now();
                 let mut last_wifi_observation: Option<std::time::Instant> = None;
+                let mut load_observer = crate::load::Observer::default();
+                let mut last_load: Option<std::time::Instant> = None;
                 let mut refresh = |shared: &RwLock<StatusSnapshot>| {
+                    let load = if last_load.is_none_or(|at| at.elapsed() >= POLL) {
+                        last_load = Some(std::time::Instant::now());
+                        Some(load_observer.sample(&root))
+                    } else {
+                        None
+                    };
                     let battery = power::read_battery(&root);
                     let network = network::read_network(&root);
                     let volume = audio::get_volume(mixer);
@@ -112,6 +137,9 @@ impl PlatformMonitor {
                         None
                     };
                     let mut s = shared.write();
+                    if let Some(load) = load {
+                        s.load = load;
+                    }
                     if let Some(Ok(link)) = &observation {
                         let before = s.wifi_history.clone();
                         s.wifi_history = observer
@@ -144,7 +172,13 @@ impl PlatformMonitor {
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
                     let error = match command {
-                        None | Some(PlatformCommand::Refresh) => None,
+                        None | Some(PlatformCommand::Refresh) => refresh_control.poll().err(),
+                        Some(PlatformCommand::QueryRefresh) => refresh_control.query().err(),
+                        Some(PlatformCommand::PreviewRefresh { hz, match_stream }) => {
+                            refresh_control.preview(hz, match_stream).err()
+                        }
+                        Some(PlatformCommand::ConfirmRefresh) => refresh_control.confirm().err(),
+                        Some(PlatformCommand::RestoreRefresh) => refresh_control.restore().err(),
                         Some(PlatformCommand::SetVolume(v)) => (!audio::set_volume(mixer, v))
                             .then(|| "Volume control unavailable".to_owned()),
                         Some(PlatformCommand::SetMuted(m)) => (!audio::set_muted(mixer, m))
@@ -173,11 +207,16 @@ impl PlatformMonitor {
                             None
                         }
                         Some(PlatformCommand::BoostStreamThreads) => {
-                            crate::priority::boost_stream_threads();
+                            priority_guard.apply();
+                            None
+                        }
+                        Some(PlatformCommand::RestoreThreadPriority) => {
+                            priority_guard.restore();
                             None
                         }
                     };
                     refresh(&shared);
+                    shared.write().refresh = refresh_control.status.clone();
                     if let Some(e) = &error {
                         tracing::warn!(target: LOG, "platform control failed: {e}");
                     }
@@ -187,6 +226,8 @@ impl PlatformMonitor {
                 guard.restore();
                 tdp_guard.restore();
                 wifi_guard.restore();
+                let _ = refresh_control.restore();
+                priority_guard.restore();
             })
             .ok();
         Self {

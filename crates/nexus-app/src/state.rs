@@ -259,6 +259,7 @@ pub struct StreamSnapshot {
     pub pacer_evictions: u64,
     pub timestamp_pacing_stats: crate::timestamp_pacer::Stats,
     pub audio_health: Option<AudioHealth>,
+    pub presentation: Option<crate::presentation::Snapshot>,
     pub output_timing: crate::output_timing::OutputStats,
     pub mailbox_stats: Option<nexus_media::MailboxStats>,
     /// `outputHeight` / `upscaled` as reported by the renderer.
@@ -418,6 +419,7 @@ pub struct AppSettings {
     pub present_mode: String,
     /// wgpu request, not a measurement of the compositor's queue depth.
     pub desired_frame_latency: u32,
+    pub match_stream_refresh: bool,
     /// New in the Rust port: FSR sharpness 0..2 and an upscaler on/off switch.
     pub upscale_enabled: bool,
     /// Local GPU output target height (1080, 1440 or 2160).
@@ -502,6 +504,7 @@ impl Default for AppSettings {
             vibration_intensity: 1.0,
             present_mode: "immediate".into(),
             desired_frame_latency: 1,
+            match_stream_refresh: false,
             upscale_enabled: true,
             upscale_height: 1080,
             sharpness: 0.25,

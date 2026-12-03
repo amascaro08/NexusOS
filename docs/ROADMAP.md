@@ -56,64 +56,26 @@ Evidence and measurement boundaries: [STREAMING_AUDIT.md](STREAMING_AUDIT.md).
 
 ### Phase one — streaming performance and reliability
 
-The consolidated completion pass is tracked in [PHASE_ONE_COMPLETION.md](PHASE_ONE_COMPLETION.md),
-including the GitHub reporting authentication fix and explicit hardware-only gates.
+v0.2.0 completes the Phase One software milestone for brief sections 5–14.
+See [PHASE_ONE_COMPLETION.md](PHASE_ONE_COMPLETION.md) for the per-section inventory,
+measurement boundaries, capability gates and owner acceptance checklist.
 
-v0.1.27 increment: bounded one-Hz stutter observations, retained pre/post-event context,
-configurable thresholds and controller markers; structured, opt-in public GitHub issue
-submission with OS-keyring credentials, gameplay deferral and persistent upload caps.
-See [STUTTER_REPORTING.md](STUTTER_REPORTING.md). Reports distinguish available decoder
-output from delivery after pacing, and preserve Unknown rather than inventing a cause.
-Actual display timing, full RTP identity and measured Ally battery impact remain open.
-Review submitted issues when requested; no scheduled reviewer is configured.
+- [x] Bounded stage instrumentation, native RTT/jitter, keyframe/audio/resource evidence.
+- [x] Rolling stutter events, concurrent possible contributors, marker/export and report authentication recovery.
+- [x] Four optional RTP-clock pacing modes with bounded adaptation and deterministic timing simulations.
+- [x] Optional adaptive jitter recovery, bounded NACKs and preserved reference/IDR integrity.
+- [x] Network-evidence bitrate hysteresis/cooldowns and profile-bounded user ceilings.
+- [x] Actual configured surface mode/capabilities, safe presentation choices and latency preference.
+- [x] Supported KDE refresh matching/preview/independent rollback; refuse unsupported Gamescope changes.
+- [x] Existing native decode/colour/readback audit, optional zero-copy fallback and regression coverage.
+- [x] Background workload reduction, priority verification/restoration and passive network diagnostics.
+- [ ] Owner acceptance: matched home/hotspot timing, presentation/refresh/VRR/decoder matrix, marked reports, long-run audio, load and battery measurements.
 
-v0.1.26 increment: truthful mesh AP signal/band, current association/IP details,
-saved BSSID-lock warning, explicit Wi-Fi reconnect and bounded identifier-free
-association/address-change history. ASUS upstairs Remote Play behaviour remains a
-hardware/network validation item; no speculative transport defaults are changed.
-
-v0.1.25 increment: bounded 256-interval assembly/submission cadence statistics,
-independent assembly/decoded-output rates, paired queue-wait/decode-call timings,
-bounded pacer input with overflow diagnostics, and truthful HUD/health-log labels.
-The existing engine and default streaming settings are preserved. End-to-end RTP
-identity, actual compositor timing, event attribution and new pacing modes remain next.
-
-1. **Truthful end-to-end telemetry.** First correct existing labels; then propagate
-   RTP identity/timestamps through assembly, decode, pacer, mailbox and GPU work.
-   Separate assembly duration from waiting behind earlier incomplete frames and queue
-   wait from decode execution. Add bounded per-stage interval distributions (average,
-   p50/p95/p99/max), independent FPS, queue/counter events, audio health and measured
-   resource metrics. Report unavailable compositor/display feedback explicitly.
-2. **Stutter diagnostics.** Bounded pre/post-event history, configurable severity
-   thresholds scaled to source FPS, controller marker and sanitised report export.
-   Evidence-based attribution with confidence and an Unknown fallback; network loss
-   and a local decoder backlog must be distinguishable in deterministic tests.
-3. **Timestamp pacing.** Preserve the existing opt-in pacer while introducing Ultra
-   Low Latency, Balanced, Smooth and Adaptive modes. Test RTP wrap, duplicates,
-   reordering, clock drift, discontinuities, reconnect and source-rate changes. Bound
-   delay and queues; discard only obsolete decoded output safely.
-4. **Adaptive jitter recovery.** Retain IDR/reference integrity and bounded feedback.
-   Add RTT/jitter/retransmission observations, LAN/internet/cloud preferences and
-   bounded adaptive hold/NACK timing. Extend existing tests with burst release into
-   a saturated decoder, late recovery, timestamp wrap and prolonged missing markers.
-5. **Bitrate control.** Extend the existing REMB loss controller with network evidence,
-   hysteresis, stability windows, cooldowns and per-network ceilings. Test recovery
-   and ensure local rendering delay alone does not reduce network bitrate.
-6. **Rendering and display.** Inspect effective supported present mode and frame
-   latency; benchmark FIFO/Mailbox/Immediate/AutoNoVsync, latency 1/2, 60/120 Hz and
-   VRR on the Ally. Add optional refresh matching only through supported interfaces,
-   with timeout rollback and restoration. No benchmark winner is assumed yet.
-7. **Decode and background work.** Validate existing VA-API and opt-in DMA-BUF with
-   fallback, colour range/space, resolution changes, resource lifetime and screenshot/
-   RGB interaction. Profile background polling, catalogue/artwork, logging, RGB and
-   RealtimeKit before tuning; preserve essential service responsiveness.
-8. **Network resilience.** Extend current NetworkManager, Wi-Fi tuning and reconnect
-   logic with quality history, address/AP changes, suspend/resume and a bounded
-   controller-friendly streaming diagnostic test. Investigate strict NAT using only
-   service-provided traversal/relay capabilities.
-
-Acceptance: deterministic loss/backlog/recovery tests plus comparable device reports;
-no claim of displayed FPS from decoder submissions or GPU completion callbacks.
+Actual compositor/display feedback and safe Gamescope refresh switching are blocked
+by missing supported interface contracts, not implemented by estimating or guessing.
+Per-network learned preferences are Phase Two. No measured hardware gains or
+universal strict-NAT connectivity are claimed. Keep v0.1.42 for comparison/rollback.
+Reports are reviewed only when requested; no scheduled review is configured.
 
 ### Phase two — Nexus Intelligence
 
@@ -323,9 +285,9 @@ checks must pass before merge/tag/publication, experimental features default off
 - [x] v0.1.42: coherent pacing revisions and stream-epoch
   checks at the shared sink; discard obsolete queued output across Smooth off/on and
   reset the inherited cadence on playback/stream changes. Hardware acceptance pending.
-- [ ] Next: correlate pre-attempt authentication and first media with setup history;
-  timestamp pacing experiments require an independent disabled-by-default option.
-  Actual GPU submission/compositor feedback and hardware power comparison remain open.
+- [x] v0.2.0: independent launch/publication evidence, optional timestamp pacing and
+  actual configured surface/queue observations. Compositor feedback remains unavailable;
+  hardware power comparison remains an acceptance test.
 
 ## UX evolution — v0.1.29
 
@@ -354,7 +316,7 @@ checks must pass before merge/tag/publication, experimental features default off
 - [x] Pair source metadata with bounded queue/call samples; filter old decoder generations.
 - [x] Include bounded latest-input context and stage summaries in opt-in stutter reports.
 - [x] Native source association implemented in v0.1.37; byte-stream/unsupported cases
-  remain unknown. Timestamp-based pacing is still separate and unimplemented.
+  remain unknown. Timestamp-based pacing is independently optional in v0.2.0.
 - [ ] Continue propagation through pacing, mailbox, GPU and actual compositor feedback where supported.
 
 ## Release hardware instructions — v0.1.37 onward

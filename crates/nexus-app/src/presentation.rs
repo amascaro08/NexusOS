@@ -1,0 +1,232 @@
+// NexusOS — GPL-3.0-only.
+//! Real wgpu surface configuration and UI queue boundaries. These are not
+//! compositor presentation/scanout feedback or uniquely displayed video frames.
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    AutoNoVsync,
+    AutoVsync,
+    Fifo,
+    FifoRelaxed,
+    Mailbox,
+    Immediate,
+}
+impl From<wgpu::PresentMode> for Mode {
+    fn from(mode: wgpu::PresentMode) -> Self {
+        match mode {
+            wgpu::PresentMode::AutoNoVsync => Self::AutoNoVsync,
+            wgpu::PresentMode::AutoVsync => Self::AutoVsync,
+            wgpu::PresentMode::Fifo => Self::Fifo,
+            wgpu::PresentMode::FifoRelaxed => Self::FifoRelaxed,
+            wgpu::PresentMode::Mailbox => Self::Mailbox,
+            wgpu::PresentMode::Immediate => Self::Immediate,
+        }
+    }
+}
+fn bit(mode: wgpu::PresentMode) -> u8 {
+    1 << Mode::from(mode) as u8
+}
+pub fn resolve(requested: wgpu::PresentMode, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    use wgpu::PresentMode::*;
+    let preference: &[wgpu::PresentMode] = match requested {
+        AutoNoVsync => &[Immediate, Mailbox, Fifo],
+        AutoVsync => &[FifoRelaxed, Fifo],
+        _ if supported.contains(&requested) => return requested,
+        _ => &[Fifo],
+    };
+    preference
+        .iter()
+        .copied()
+        .find(|mode| supported.contains(mode))
+        .unwrap_or(Fifo)
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Snapshot {
+    pub requested: Option<Mode>,
+    pub configured: Option<Mode>,
+    /// Bits correspond to Mode variants. Auto modes are requests, not capability bits.
+    pub supported_mask: u8,
+    pub configured_frame_latency: Option<u32>,
+    pub ui_queue_submissions: u64,
+    pub ui_present_requests: u64,
+    pub ui_submission_fps: Option<f64>,
+    pub ui_present_request_fps: Option<f64>,
+    pub max_submit_interval_ms: Option<f64>,
+    pub max_present_request_interval_ms: Option<f64>,
+    pub max_cpu_submit_ms: f64,
+    pub max_cpu_present_request_ms: f64,
+    /// Never inferred from queue submissions or present requests.
+    pub actual_presented_fps: Option<f64>,
+}
+#[derive(Default)]
+struct Boundary {
+    count: AtomicU64,
+    last_us: AtomicU64,
+    max_gap_us: AtomicU64,
+    max_cpu_us: AtomicU64,
+}
+impl Boundary {
+    fn record(&self, now_us: u64, cpu_seconds: f32) {
+        let previous = self.last_us.swap(now_us, Ordering::Relaxed);
+        let count = self.count.fetch_add(1, Ordering::Relaxed);
+        if count > 0 {
+            self.max_gap_us
+                .fetch_max(now_us.saturating_sub(previous), Ordering::Relaxed);
+        }
+        if cpu_seconds.is_finite() && cpu_seconds >= 0.0 {
+            self.max_cpu_us.fetch_max(
+                (f64::from(cpu_seconds) * 1_000_000.0) as u64,
+                Ordering::Relaxed,
+            );
+        }
+    }
+}
+struct Aggregate {
+    at: Instant,
+    snapshot: Snapshot,
+}
+pub struct Monitor {
+    origin: Instant,
+    aggregate: Mutex<Aggregate>,
+    submits: Boundary,
+    presents: Boundary,
+}
+impl Default for Monitor {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self {
+            origin: now,
+            aggregate: Mutex::new(Aggregate {
+                at: now,
+                snapshot: Snapshot::default(),
+            }),
+            submits: Boundary::default(),
+            presents: Boundary::default(),
+        }
+    }
+}
+impl Monitor {
+    pub fn snapshot(&self) -> Snapshot {
+        let now = Instant::now();
+        let mut aggregate = self.aggregate.lock();
+        let elapsed = now.saturating_duration_since(aggregate.at);
+        if elapsed >= Duration::from_secs(1) {
+            let s = &mut aggregate.snapshot;
+            let submitted = self.submits.count.load(Ordering::Relaxed);
+            let presented = self.presents.count.load(Ordering::Relaxed);
+            s.ui_submission_fps = Some(
+                submitted.saturating_sub(s.ui_queue_submissions) as f64 / elapsed.as_secs_f64(),
+            );
+            s.ui_present_request_fps = Some(
+                presented.saturating_sub(s.ui_present_requests) as f64 / elapsed.as_secs_f64(),
+            );
+            s.ui_queue_submissions = submitted;
+            s.ui_present_requests = presented;
+            s.max_submit_interval_ms = (submitted > 1)
+                .then(|| self.submits.max_gap_us.load(Ordering::Relaxed) as f64 / 1000.0);
+            s.max_present_request_interval_ms = (presented > 1)
+                .then(|| self.presents.max_gap_us.load(Ordering::Relaxed) as f64 / 1000.0);
+            s.max_cpu_submit_ms = self.submits.max_cpu_us.load(Ordering::Relaxed) as f64 / 1000.0;
+            s.max_cpu_present_request_ms =
+                self.presents.max_cpu_us.load(Ordering::Relaxed) as f64 / 1000.0;
+            aggregate.at = now;
+        }
+        aggregate.snapshot
+    }
+}
+impl egui_wgpu::SurfaceObserver for Monitor {
+    fn configure(&self, caps: &wgpu::SurfaceCapabilities, config: &mut wgpu::SurfaceConfiguration) {
+        let requested = config.present_mode;
+        let supported_mask = caps
+            .present_modes
+            .iter()
+            .fold(0, |mask, mode| mask | bit(*mode));
+        config.present_mode = resolve(requested, &caps.present_modes);
+        let mut aggregate = self.aggregate.lock();
+        aggregate.snapshot.requested = Some(requested.into());
+        aggregate.snapshot.supported_mask = supported_mask;
+    }
+    fn configured(&self, config: &wgpu::SurfaceConfiguration) {
+        let mut aggregate = self.aggregate.lock();
+        let changed = aggregate.snapshot.configured != Some(config.present_mode.into())
+            || aggregate.snapshot.configured_frame_latency
+                != Some(config.desired_maximum_frame_latency);
+        aggregate.snapshot.configured = Some(config.present_mode.into());
+        aggregate.snapshot.configured_frame_latency = Some(config.desired_maximum_frame_latency);
+        let snapshot = aggregate.snapshot;
+        drop(aggregate);
+        if changed {
+            tracing::info!(target: "Presentation", requested = ?snapshot.requested,
+            configured = ?snapshot.configured, supported = snapshot.supported_mask,
+            frame_latency = config.desired_maximum_frame_latency,
+            "Configured wgpu surface; compositor/scanout timing unavailable");
+        }
+    }
+    fn submitted(&self, root_viewport: bool, cpu_seconds: f32) {
+        if root_viewport {
+            self.submits.record(
+                self.origin.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+                cpu_seconds,
+            );
+        }
+    }
+    fn present_requested(&self, root_viewport: bool, cpu_seconds: f32) {
+        if root_viewport {
+            self.presents.record(
+                self.origin.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+                cpu_seconds,
+            );
+        }
+    }
+}
+pub fn monitor() -> &'static Arc<Monitor> {
+    static MONITOR: OnceLock<Arc<Monitor>> = OnceLock::new();
+    MONITOR.get_or_init(|| Arc::new(Monitor::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn explicit_and_auto_preferences_fall_back_only_to_supported_modes() {
+        use wgpu::PresentMode::*;
+        for requested in [
+            Fifo,
+            FifoRelaxed,
+            Immediate,
+            Mailbox,
+            AutoNoVsync,
+            AutoVsync,
+        ] {
+            assert_eq!(resolve(requested, &[Fifo]), Fifo);
+        }
+        assert_eq!(resolve(AutoNoVsync, &[Fifo, Mailbox]), Mailbox);
+        assert_eq!(resolve(AutoNoVsync, &[Fifo, Mailbox, Immediate]), Immediate);
+        assert_eq!(resolve(AutoVsync, &[Fifo, FifoRelaxed]), FifoRelaxed);
+        assert_eq!(resolve(Mailbox, &[Fifo, Mailbox, Immediate]), Mailbox);
+    }
+    #[test]
+    fn queue_and_present_requests_do_not_become_displayed_video_fps() {
+        use egui_wgpu::SurfaceObserver;
+        let monitor = Monitor::default();
+        monitor.submitted(true, 0.001);
+        monitor.present_requested(true, 0.002);
+        monitor.submitted(false, 0.003);
+        monitor.aggregate.lock().at -= Duration::from_secs(1);
+        let s = monitor.snapshot();
+        assert_eq!(s.ui_queue_submissions, 1);
+        assert_eq!(s.ui_present_requests, 1);
+        assert_eq!(s.actual_presented_fps, None);
+        assert_eq!(s.configured, None);
+        assert!(s.ui_submission_fps.is_some());
+    }
+}

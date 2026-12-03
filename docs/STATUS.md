@@ -1,15 +1,17 @@
 # Development status
 
-An unreleased consolidated Phase One checkpoint is in development on
-`codex/phase-one-completion`: GitHub reporting authentication recovery, opt-in
-timestamp pacing and adaptive receiver network policies, profile-bounded bitrate
-ceilings, separate launch preparation/publication timing, passive guide network
-checks, requested frame latency 1/2 and reduced hidden-stream UI work. Default media
-behaviour is preserved. This is not the latest downloadable release and Phase One
-is not complete. See [the completion checklist](PHASE_ONE_COMPLETION.md) for exact
-software limitations, external acceptance gates and validation status.
+_Last reviewed: 2026-12-03 · version 0.2.0_
 
-_Last reviewed: 2026-12-02 · version 0.1.42 (hardware baseline: 0.1.24)_
+v0.2.0 is the consolidated Phase One software milestone: native measured network
+inputs, independently gated pacing/recovery/bitrate policies, truthful presentation
+capabilities and boundaries, supported KDE refresh with independent rollback,
+background/priority lifecycle improvements and GitHub report 401 recovery.
+The working native path is preserved. Experiments remain off by default.
+
+[Phase One completion and acceptance](PHASE_ONE_COMPLETION.md) records implemented
+features, unsupported capabilities and owner hardware tests. Gamescope refresh
+switching, actual compositor/display timing and measured Ally performance are not
+claimed. Follow the release checklist before choosing new defaults.
 
 v0.1.42: coherent playback revisions and stream-epoch
 admission prevent old queued Smooth output from replacing newer direct output across

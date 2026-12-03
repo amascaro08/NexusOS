@@ -508,6 +508,21 @@ fn video(ui: &mut Ui, s: &mut AppSettings) -> bool {
             "Vsync",
             "Request FIFO pacing at refresh boundaries. Restart required",
         ),
+        (
+            "mailbox",
+            "Prefer Mailbox",
+            "Use Mailbox if supported; otherwise FIFO. Restart required",
+        ),
+        (
+            "immediate-exact",
+            "Prefer Immediate",
+            "Use Immediate if supported; otherwise FIFO. May tear. Restart required",
+        ),
+        (
+            "auto-vsync",
+            "Automatic Vsync",
+            "Prefer FIFO Relaxed, with FIFO fallback. Restart required",
+        ),
     ] {
         let current = crate::settings::normalize_present_mode(&s.present_mode);
         if kit::radio_card(ui, current == value, title, subtitle).clicked() && current != value {

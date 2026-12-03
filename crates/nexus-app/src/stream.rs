@@ -289,6 +289,11 @@ pub fn stream_settings(settings: &AppSettings) -> StreamSettings {
             .max(1),
         hud_enabled: settings.hud_enabled,
         adaptive_network: settings.adaptive_network,
+        recovery_preference: if settings.timestamp_pacing {
+            settings.pacing_preference.clone()
+        } else {
+            "balanced".into()
+        },
         bitrate_ceiling_kbps: settings.bitrate_ceiling_kbps,
         home_max_resolution: if settings.remote_play_1080p {
             "p1080".to_owned()
@@ -734,6 +739,9 @@ impl AppPipeline {
 }
 
 impl MediaSink for AppPipeline {
+    fn network_rtt(&mut self, rtt_ms: Option<f64>, now_ms: u64) {
+        self.pipeline.set_network_rtt(rtt_ms, now_ms);
+    }
     fn on_video_rtp(&mut self, packet: &[u8], now_ms: u64) {
         self.pipeline.push_video_rtp(packet, now_ms);
     }
@@ -1619,6 +1627,8 @@ impl HostCore {
             snapshot.pacer_evictions = self.frames.pacer_evictions.load(Ordering::Relaxed);
             snapshot.timestamp_pacing_stats = *self.frames.timestamp_stats.lock();
             snapshot.output_timing = output_timing;
+            let presentation = crate::presentation::monitor().snapshot();
+            snapshot.presentation = presentation.configured.map(|_| presentation);
             snapshot.mailbox_stats = mailbox_stats;
             snapshot.decode_ms_avg = report.decode.decode.avg_ms;
             snapshot.decode_ms_max = report.decode.decode.max_ms;

@@ -2,23 +2,83 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased — consolidated Phase One work
+## 0.2.0 — 2026-12-03
 
-- Add reporting sign-in checks, actionable GitHub 401 recovery, safe retry/cooldown
-  handling and gameplay deferral. Credentials remain local; checks create no issues.
-- Add independently gated experimental RTP pacing and adaptive receiver network
-  policies, conservative profile-bounded bitrate ceilings, separate startup evidence,
-  cadence-relative event severity, and a passive guide network check.
-- Reduce per-frame UI work for dashboard-hidden streams; retain media/watchdog
-  progress and immediately expose the latest frame when returning. Add requested
-  wgpu latency 1/2 choices and fix controller reachability for offscreen radio rows.
-- Defer new artwork requests during visible gameplay while retaining resident images
-  and allowing admitted jobs to finish. Verify accepted RealtimeKit requests against
-  actual Linux thread nice levels; expose existing atomic audio underrun/omission
-  counters on the one-second diagnostics gate without changing the realtime callback.
-- Preserve the default streaming path. No release/tag or measured Ally performance
-  gain is claimed. See [the Phase One completion checklist](docs/PHASE_ONE_COMPLETION.md)
-  for remaining implementation, hardware acceptance and the consolidated test plan.
+Consolidated Phase One software milestone (brief sections 5–14), preserving the
+working native streaming path. Hardware acceptance and unsupported capabilities are
+listed in [PHASE_ONE_COMPLETION.md](docs/PHASE_ONE_COMPLETION.md); this release does
+not claim measured Ally latency, smoothness or battery improvements.
+
+- Recover GitHub report submission from rejected/expired credentials with a read-only
+  sign-in check, actionable 401 guidance and safe retry/cooldown handling. Credentials
+  remain local. A rejected credential must be replaced locally; it is not renewed by
+  NexusOS. Existing consent, redaction, upload limits and gameplay deferral remain.
+- Add independently gated RTP timestamp pacing: Ultra Low Latency, Balanced, Smooth
+  and Adaptive. Bounded queues, drift/discontinuity recovery and mode/epoch retirement
+  preserve reference frames. Balanced/Smooth buffering targets can fall to zero on
+  stable input; these are limits rather than mandatory delays.
+- Add opt-in receiver recovery and bitrate policies using measured selected-pair
+  STUN RTT, RFC 3550 packet jitter and bounded recovery observations. Active packet
+  deadlines remain fixed, feedback stays capped, and local rendering load alone does
+  not lower bitrate. Manual ceilings cannot exceed the selected service/profile.
+- Extend startup, stutter, keyframe, audio and system-load evidence. Reports retain
+  concurrent possible contributors rather than assigning every gap to Wi-Fi. RTT
+  expires when responses stop; unavailable sensors remain unavailable.
+- Observe actual configured wgpu surface mode/capabilities through a narrow licensed
+  egui-wgpu patch. Add FIFO, automatic and exact Mailbox/Immediate preferences with
+  safe FIFO fallback, plus requested queue latency 1/2 after restart. UI queue and
+  present-request timings are explicitly distinct from displayed video/scanout.
+- Add supported refresh detection and optional matching on single-output KDE Desktop
+  sessions. Only advertised modes at the current resolution can be selected. A
+  separate guardian restores after an unconfirmed 15-second preview, parent failure
+  or stream end. Gamescope switching remains unavailable without a safe restoration
+  contract; use Bazzite's display controls there.
+- Reduce hidden-stream repaint work and defer new artwork requests during visible
+  gameplay. Preserve essential media/network recovery work. Verify RealtimeKit nice
+  requests and restore only unchanged priorities belonging to the same thread at
+  session end. Add a controller-friendly passive streaming network check.
+- Audit VA-API/copy fallback, optional DMA-BUF, SDR metadata, resolution changes and
+  RGB readback. Preserve the existing decoder, colour processing and native traversal
+  path. Experimental policies and zero-copy remain disabled by default.
+
+### Test on the ROG Ally
+
+1. Start with experimental policies off. Test home Wi-Fi and the phone hotspot for
+   at least 10 minutes, including loading a game, opening/closing the guide, B/back,
+   reconnecting and suspend/resume. Turn off the controller connected directly to the
+   Xbox if it captures gameplay input. Record startup stages and negotiated source
+   resolution; 720p → 1440p describes source → FSR output, not a 1440p stream.
+2. Compare pacing preferences one at a time, then adaptive network recovery/bitrate
+   separately. Keep the same game, network and quality profile. Mark a visible pause,
+   exit the stream and preview/export the retained report. Test GitHub sign-in and
+   Submit with a valid locally stored credential; expect visible status/issue link.
+3. After restarting for each choice, compare FIFO/AutoNoVsync/Mailbox/Immediate and
+   latency 1/2. Record the configured mode and unsupported-mode fallback. Compare
+   VA-API copy versus optional DMA-BUF separately; test colour, reconnect and game
+   resolution changes. UI request FPS is not actual display FPS.
+4. In KDE Desktop only, detect refresh modes with one active output, preview an
+   advertised 60/120 Hz (40 Hz only if present), let the 15-second rollback expire,
+   then confirm a second preview and verify restoration on stream stop/app exit.
+   In Gaming Mode, compare 60/120 Hz and VRR using supported Bazzite controls.
+5. Run the guide's passive network check. Compare CPU/GPU readings, available power,
+   temperatures and audio underrun counts under matched brightness, volume, Wi-Fi,
+   power profile and game. Record visible stutters/minute and exported p95/p99 stage
+   timings. Sensor readings and synthetic tests do not establish battery savings.
+
+### Risks and rollback
+
+Timestamp pacing, adaptive recovery/bitrate and DMA-BUF remain independent opt-ins;
+revert them first if playback regresses. Presentation preferences require restart.
+Refresh switching is capability-gated and cannot restore after loss of the entire
+OS/display service; simulated guardian tests do not replace a physical rollback test.
+Actual compositor/display timing, end-to-end input latency, A/V drift and confirmed
+retransmission success remain unavailable. No unsupported TURN relay is invented.
+
+Keep v0.1.42 as the known-good comparison. Use Settings → Updates → Choose another
+build / roll back, review v0.1.42, install and restart. If NexusOS cannot launch,
+download that AppImage and run its normal `--install` flow; settings and sign-in are
+retained. See [installation/recovery](docs/INSTALLATION.md). Do not share reporting
+credentials or enable unattended uploads as part of testing.
 
 ## 0.1.42 — 2026-12-02
 

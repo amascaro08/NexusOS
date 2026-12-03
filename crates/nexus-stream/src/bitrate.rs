@@ -110,6 +110,7 @@ impl BitrateController {
 /// accepted here: a local GPU stall alone must never be called network congestion.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NetworkInterval {
+    pub rtt_ms: Option<f64>,
     pub packets: u32,
     pub lost: u32,
     /// Generic NACK feedback items, not a count of retransmitted packets.
@@ -136,6 +137,7 @@ pub enum Decision {
 /// three-window cooldown except for heavy loss. All memory and arithmetic are bounded.
 #[derive(Debug, Clone)]
 pub struct AdaptiveBitrate {
+    baseline_rtt: Option<f64>,
     legacy: BitrateController,
     pressure: u8,
     clean: u8,
@@ -146,6 +148,7 @@ pub struct AdaptiveBitrate {
 impl AdaptiveBitrate {
     pub fn new(max_bps: u32) -> Self {
         Self {
+            baseline_rtt: None,
             legacy: BitrateController::new(max_bps),
             pressure: 0,
             clean: 0,
@@ -172,7 +175,17 @@ impl AdaptiveBitrate {
             return self.target_bps();
         }
         let loss = f64::from(sample.lost) / total as f64;
-        let recovery = sample.nack_items >= 2 && sample.assembly_ms >= 20.0;
+        let rtt_rising = sample
+            .rtt_ms
+            .filter(|rtt| rtt.is_finite() && *rtt > 0.0 && *rtt <= 60_000.0)
+            .is_some_and(|rtt| {
+                let baseline = self.baseline_rtt.get_or_insert(rtt);
+                let rising = rtt > *baseline * 1.5 && rtt > *baseline + 15.0;
+                *baseline = baseline.min(rtt);
+                rising
+            });
+        let recovery = (sample.nack_items >= 2 && sample.assembly_ms >= 20.0)
+            || (rtt_rising && (sample.nack_items > 0 || loss > 0.005));
         let pressured = recovery || (sample.frames_dropped > 0 && loss > 0.01);
         self.pressure = if pressured {
             self.pressure.saturating_add(1).min(2)
@@ -221,6 +234,21 @@ mod tests {
     use super::*;
 
     const MAX: u32 = 20_000_000;
+
+    #[test]
+    fn rising_rtt_requires_correlated_network_evidence_before_lowering() {
+        let mut c = AdaptiveBitrate::new(MAX);
+        let mut sample = network(0, 0, 0.0);
+        sample.rtt_ms = Some(20.0);
+        assert_eq!(c.update(sample), MAX);
+        sample.rtt_ms = Some(100.0);
+        for _ in 0..8 {
+            assert_eq!(c.update(sample), MAX);
+        }
+        sample.nack_items = 1;
+        assert_eq!(c.update(sample), MAX);
+        assert!(c.update(sample) < MAX);
+    }
 
     fn network(lost: u32, nacks: u32, assembly_ms: f64) -> NetworkInterval {
         NetworkInterval {

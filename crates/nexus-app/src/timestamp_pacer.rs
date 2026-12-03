@@ -183,13 +183,21 @@ impl<T> TimestampPacer<T> {
         if late {
             self.stats.late_arrivals += 1;
         }
-        if preference == Preference::Adaptive {
+        if matches!(
+            preference,
+            Preference::Balanced | Preference::Smooth | Preference::Adaptive
+        ) {
+            let ceiling = if preference == Preference::Balanced {
+                1
+            } else {
+                2
+            };
             let cooling = self.cooldown > 0;
             self.cooldown = self.cooldown.saturating_sub(1);
             if late {
                 self.stable = 0;
                 self.pressure = self.pressure.saturating_add(1);
-                if !cooling && self.pressure >= 3 && self.stats.target_frames < 2 {
+                if !cooling && self.pressure >= 3 && self.stats.target_frames < ceiling {
                     self.stats.target_frames += 1;
                     self.stats.buffer_increases += 1;
                     self.cooldown = 120;
@@ -264,6 +272,19 @@ mod tests {
             complete_ms: 0,
             emitted_ms: 0,
         })
+    }
+    #[test]
+    fn balanced_and_smooth_targets_are_limits_not_permanent_clean_link_delays() {
+        let t = Instant::now();
+        for mode in [Preference::Balanced, Preference::Smooth] {
+            let mut pacer = TimestampPacer::default();
+            for id in 0..1000 {
+                let now = t + Duration::from_micros(id * 16_667);
+                pacer.push(now, source(id, id as u32 * 1500, 1), mode, id);
+                pacer.poll(now);
+            }
+            assert_eq!(pacer.stats().target_frames, 0);
+        }
     }
     #[test]
     fn burst_deadlines_follow_rtp_spacing_instead_of_decode_arrivals() {

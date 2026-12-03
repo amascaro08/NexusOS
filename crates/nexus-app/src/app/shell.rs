@@ -52,6 +52,7 @@ pub struct NexusShell {
     was_streaming: bool,
     /// The stream was connected at the last tick (to raise thread priority once connected).
     was_connected: bool,
+    was_display_preview: bool,
     /// Retrying library / console loads that failed (offline at start): when to try next
     /// and the current back-off.
     load_retry: Option<(Instant, std::time::Duration)>,
@@ -113,6 +114,7 @@ impl NexusShell {
             log_path: None,
             was_streaming: false,
             was_connected: false,
+            was_display_preview: false,
             load_retry: None,
             was_online: true,
             zoom_for: None,
@@ -221,6 +223,18 @@ impl App {
                     platform.send(PlatformCommand::WifiStreaming);
                 } else if !streaming {
                     platform.send(PlatformCommand::RestoreWifi);
+                    platform.send(PlatformCommand::RestoreThreadPriority);
+                }
+                if streaming
+                    && settings.match_stream_refresh
+                    && platform.with(|p| p.refresh.available)
+                {
+                    platform.send(PlatformCommand::PreviewRefresh {
+                        hz: settings.preferred_frame_rate.clamp(20, 120) as u32,
+                        match_stream: true,
+                    });
+                } else if !streaming {
+                    platform.send(PlatformCommand::RestoreRefresh);
                 }
             }
             if !streaming {
@@ -238,6 +252,16 @@ impl App {
             platform.send(PlatformCommand::BoostStreamThreads);
         }
         self.nexus.was_connected = connected;
+        let preview = self
+            .nexus
+            .platform
+            .as_ref()
+            .is_some_and(|p| p.with(|s| s.refresh.preview));
+        if preview && !self.nexus.was_display_preview && streaming {
+            self.nexus.guide.focus_quick_settings();
+            self.set_guide(ctx, true);
+        }
+        self.nexus.was_display_preview = preview;
 
         self.handle_sleep(ctx, &settings, streaming);
         self.retry_failed_loads(ctx);
@@ -1064,6 +1088,8 @@ impl App {
                 .send(StreamCommand::SetHudEnabled(!stream.hud_enabled)),
             GuideAction::SetVolume(v) => self.platform_send(PlatformCommand::SetVolume(v)),
             GuideAction::SetBrightness(v) => self.platform_send(PlatformCommand::SetBrightness(v)),
+            GuideAction::ConfirmRefresh => self.platform_send(PlatformCommand::ConfirmRefresh),
+            GuideAction::RestoreRefresh => self.platform_send(PlatformCommand::RestoreRefresh),
             GuideAction::SetPowerProfile(p) => self.platform_send(PlatformCommand::SetProfile(p)),
             GuideAction::CycleStreamProfile => {
                 use crate::profiles::StreamProfile;

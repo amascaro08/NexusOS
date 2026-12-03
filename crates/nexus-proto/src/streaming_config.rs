@@ -119,6 +119,7 @@ pub struct StreamingConfig {
     pub h264_profile_level_id: String,
     /// Optional receiver recovery policy; not an advertised server capability.
     pub adaptive_network: bool,
+    pub recovery_preference: String,
     /// Optional ceiling retained when a quality tier is reapplied on reconnect.
     pub bitrate_ceiling_kbps: u32,
 }
@@ -167,6 +168,7 @@ impl StreamingConfig {
             scale_video_caps_to_1080: false,
             h264_profile_level_id: String::new(),
             adaptive_network: false,
+            recovery_preference: "balanced".into(),
             bitrate_ceiling_kbps: 0,
         }
     }

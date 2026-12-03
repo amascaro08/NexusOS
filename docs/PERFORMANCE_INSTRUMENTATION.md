@@ -1,6 +1,6 @@
 # Performance instrumentation
 
-## Unreleased consolidated checkpoint
+## v0.2.0 consolidated instrumentation
 
 Preparation duration uses the controller's accepted-launch origin and has explicit
 ready/optional-token-missing/failed/cancelled outcomes. Per-attempt setup milestones
@@ -13,9 +13,12 @@ Optional timestamp-pacing counters describe decoded-frame scheduling/eviction an
 missed client release deadlines, not compositor deadlines. Experimental recovery
 windows are reported separately from packet-assembly time. Packets arriving after a
 NACK may be reordered originals: their delay and count are neither RTT nor confirmed
-retransmission success. Native RTT, physical refresh, effective AutoNoVsync selection
-and actual presentation feedback remain unavailable where the owning interface does
-not expose them. Requested wgpu queue latency 1/2 is not measured display latency.
+retransmission success. Selected-pair STUN RTT is measured asynchronously with response freshness and expiry;
+RFC 3550 packet jitter is distinct from ordered buffer wait. The surface observer
+records concrete configured modes/capabilities and UI queue/request boundaries.
+KScreen reports refresh only on supported Desktop sessions. Actual compositor/display
+feedback remains unavailable. Requested wgpu queue latency 1/2 is not measured display
+latency. The full measured/estimated/unavailable inventory is in the completion guide.
 
 Heuristic event bands scale with requested FPS (not claimed source/display FPS).
 The configurable trigger still controls which anomalies create events. Pipeline

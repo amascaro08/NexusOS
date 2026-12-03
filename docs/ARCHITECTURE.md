@@ -90,7 +90,7 @@ console; the UI poller takes over navigation. See [ROG_ALLY_CONTROLS.md](ROG_ALL
 
 ## Video path
 
-The unreleased Phase One checkpoint adds independently gated RTP timestamp pacing
+The v0.2.0 Phase One milestone adds independently gated RTP timestamp pacing
 to the existing pacer worker (bounded decoded queue 3, existing input channel 2).
 Legacy pacing/default direct output remain selectable; no compressed references are
 dropped by the scheduler. Adaptive receiver recovery/bitrate runs on existing media
@@ -105,6 +105,13 @@ original Ally validation remains pending (see
 [ADR 0003](adr/0003-video-path.md)). The ambient-RGB sampler reads a 48×27 thumbnail from the
 same NV12 buffers at 5 Hz when enabled.
 
+The optional presentation observer runs inside the existing surface owner, resolving
+requests against actual capabilities and recording queue/request boundaries without
+claiming display feedback. A separate KScreen guardian handles supported Desktop
+refresh previews/restoration; unsupported Gamescope switching is refused. Platform
+workers collect sparse read-only load sensors and restore verified thread priorities.
+Fresh RTT queries run asynchronously on the existing WebRTC runtime.
+
 ## Decisions
 
 * [ADR 0001 — Build on OpenXCloud's GPL-3.0 engine](adr/0001-openxcloud-engine.md)
@@ -112,6 +119,7 @@ same NV12 buffers at 5 Hz when enabled.
 * [ADR 0003 — Video path and FFmpeg build](adr/0003-video-path.md)
 * [ADR 0004 — Frontend technology (egui/wgpu)](adr/0004-frontend.md)
 * [ADR 0005 — User-local Bazzite integration](adr/0005-bazzite-session.md)
+* [ADR 0006 — Presentation observation](adr/0006-presentation-observation.md)
 
 ## Output measurement boundaries
 

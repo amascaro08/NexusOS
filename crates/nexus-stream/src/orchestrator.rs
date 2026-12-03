@@ -1581,6 +1581,7 @@ pub struct StreamSettings {
     /// 1440p console stream but pays for it in bandwidth and stutter.
     pub home_max_resolution: String,
     pub adaptive_network: bool,
+    pub recovery_preference: String,
     pub bitrate_ceiling_kbps: u32,
 }
 
@@ -1595,6 +1596,7 @@ impl Default for StreamSettings {
             hud_enabled: false,
             home_max_resolution: String::new(),
             adaptive_network: false,
+            recovery_preference: "balanced".into(),
             bitrate_ceiling_kbps: 0,
         }
     }
@@ -1850,6 +1852,7 @@ impl StreamController {
             config.max_video_bitrate_kbps = config.max_bitrate_kbps;
         }
         config.adaptive_network = settings.adaptive_network;
+        config.recovery_preference = settings.recovery_preference.clone();
         config.bitrate_ceiling_kbps = settings.bitrate_ceiling_kbps;
         self.orchestrator.set_config(config);
     }

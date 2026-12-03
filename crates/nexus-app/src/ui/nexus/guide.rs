@@ -18,6 +18,8 @@ pub enum GuideAction {
     MarkStutter,
     SetVolume(f32),
     SetBrightness(f32),
+    ConfirmRefresh,
+    RestoreRefresh,
     SetPowerProfile(String),
     CycleStreamProfile,
     OpenSettings,
@@ -233,6 +235,15 @@ impl Guide {
                         &mut action,
                     );
                     row(ui, Icon::Home, "Home", GuideAction::Home, &mut action);
+                }
+                if let Some(platform) = platform {
+                    if platform.refresh.preview {
+                        ui.label("Display refresh preview: confirm within 15 seconds or the previous mode returns.");
+                        row(ui, Icon::Check, "Keep refresh for this session", GuideAction::ConfirmRefresh, &mut action);
+                    }
+                    if platform.refresh.guard_active {
+                        row(ui, Icon::Refresh, "Restore previous refresh", GuideAction::RestoreRefresh, &mut action);
+                    }
                 }
                 if self.page == GuidePage::Game {
                 if streaming && settings.guide_button != "console" {

@@ -50,6 +50,8 @@ modules:
       - for s in 16 32 48 64 128 256 512; do install -Dm644 nexusos-$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.amascaro08.NexusOS.png; done
       - install -Dm644 LICENSE /app/share/licenses/nexusos/LICENSE
       - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/nexusos/THIRD_PARTY_NOTICES.md
+      - install -Dm644 LICENSE-MIT /app/share/licenses/nexusos/egui-wgpu/LICENSE-MIT
+      - install -Dm644 LICENSE-APACHE /app/share/licenses/nexusos/egui-wgpu/LICENSE-APACHE
     sources:
       - type: file
         path: nexusos
@@ -61,6 +63,10 @@ modules:
         path: ../../LICENSE
       - type: file
         path: ../../THIRD_PARTY_NOTICES.md
+      - type: file
+        path: ../../vendor/egui-wgpu/LICENSE-MIT
+      - type: file
+        path: ../../vendor/egui-wgpu/LICENSE-APACHE
       - type: file
         path: ../../assets/icons/nexusos-16.png
       - type: file

@@ -52,7 +52,13 @@ pub const RESOLUTION_PROFILES: [&str; 5] = ["auto", "720p", "1080p", "1440p", "1
 /// `Settings::preferredFrameRate` values the panel offers.
 pub const FRAME_RATES: [i32; 2] = [30, 60];
 /// `AppSettings::present_mode` values: lowest latency first.
-pub const PRESENT_MODES: [&str; 2] = ["immediate", "fifo"];
+pub const PRESENT_MODES: [&str; 5] = [
+    "immediate",
+    "fifo",
+    "mailbox",
+    "immediate-exact",
+    "auto-vsync",
+];
 /// `AppSettings::upscaler` values (`nexus_gpu::Upscaler::as_str`): FSR 1.0 (default) and
 /// MetalFX (macOS with `--features metalfx`) and driver video super resolution (Windows with
 /// `--features vsr`); the renderer falls back to FSR when the chosen one is unavailable.
@@ -151,6 +157,7 @@ struct RenderGroup {
     /// `render/presentMode` (new).
     present_mode: Option<String>,
     desired_frame_latency: Option<u32>,
+    match_stream_refresh: Option<bool>,
     /// `render/upscaleEnabled` (new).
     upscale_enabled: Option<bool>,
     upscale_height: Option<u32>,
@@ -223,6 +230,7 @@ impl SettingsFile {
             render: RenderGroup {
                 present_mode: Some(s.present_mode.clone()),
                 desired_frame_latency: Some(s.desired_frame_latency.clamp(1, 2)),
+                match_stream_refresh: Some(s.match_stream_refresh),
                 upscale_enabled: Some(s.upscale_enabled),
                 upscale_height: Some(normalize_upscale_height(s.upscale_height)),
                 sharpness: Some(s.sharpness),
@@ -296,6 +304,7 @@ impl SettingsFile {
                     .unwrap_or(&d.present_mode),
             ),
             desired_frame_latency: self.render.desired_frame_latency.unwrap_or(1).clamp(1, 2),
+            match_stream_refresh: self.render.match_stream_refresh.unwrap_or(false),
             upscale_enabled: self.render.upscale_enabled.unwrap_or(d.upscale_enabled),
             upscale_height: normalize_upscale_height(
                 self.render.upscale_height.unwrap_or(d.upscale_height),
@@ -410,6 +419,9 @@ pub fn normalize_profile(profile: &str) -> String {
 pub fn normalize_present_mode(name: &str) -> String {
     match name.trim().to_ascii_lowercase().as_str() {
         "fifo" | "vsync" => "fifo",
+        "mailbox" => "mailbox",
+        "immediate-exact" => "immediate-exact",
+        "auto-vsync" => "auto-vsync",
         _ => "immediate",
     }
     .to_owned()
@@ -444,6 +456,9 @@ pub fn present_mode_from_name(name: &str) -> Option<wgpu::PresentMode> {
         // else Mailbox, else Fifo. Steam Gaming Mode's gamescope only offers
         // [Mailbox, Fifo]; requiring Immediate crashed there.
         "immediate" => Some(wgpu::PresentMode::AutoNoVsync),
+        "mailbox" => Some(wgpu::PresentMode::Mailbox),
+        "immediate-exact" => Some(wgpu::PresentMode::Immediate),
+        "auto-vsync" => Some(wgpu::PresentMode::AutoVsync),
         _ => None,
     }
 }
@@ -632,6 +647,7 @@ mod tests {
             vibration_intensity: 0.5,
             present_mode: "fifo".into(),
             desired_frame_latency: 2,
+            match_stream_refresh: true,
             upscale_enabled: false,
             upscale_height: 1440,
             sharpness: 1.5,
@@ -761,7 +777,10 @@ mod tests {
             present_mode_from_name("Immediate"),
             Some(wgpu::PresentMode::AutoNoVsync)
         );
-        assert_eq!(present_mode_from_name("mailbox"), None);
+        assert_eq!(
+            present_mode_from_name("mailbox"),
+            Some(wgpu::PresentMode::Mailbox)
+        );
         assert_eq!(normalize_present_mode("FIFO"), "fifo");
         assert_eq!(normalize_present_mode("whatever"), "immediate");
     }

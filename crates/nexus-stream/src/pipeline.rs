@@ -131,6 +131,11 @@ pub type AudioSink = Box<dyn FnMut(&[i16], u32, u32) + Send>;
 /// Decode-side counters the pipeline keeps for the HUD and the health log.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DecodeStats {
+    /// RTCP keyframe requests enqueued, not server acknowledgements.
+    pub keyframe_requests: u64,
+    /// Observed recovery wait, including first-keyframe startup. Not display freeze.
+    pub keyframe_wait_total_ms: u64,
+    pub keyframe_wait_current_ms: u64,
     /// Latest window's decode latency (submit -> output callback).
     pub decode: DecodeLatency,
     /// Latest window's queue wait plus synchronous decode call.
@@ -201,6 +206,9 @@ pub struct NativeMediaPipeline {
 
     bitrate: BitrateController,
     adaptive_bitrate: Option<AdaptiveBitrate>,
+    network_rtt: Option<(f64, u64)>,
+    keyframe_wait_since: Option<u64>,
+    keyframe_wait_completed_ms: u64,
     /// Jitter-buffer counters at the last REMB, for the interval's loss.
     remb_prior: VideoStats,
     want_keyframe: bool,
@@ -262,6 +270,9 @@ impl NativeMediaPipeline {
             decode_stats: DecodeStats::default(),
             bitrate: BitrateController::new(20_000_000),
             adaptive_bitrate: None,
+            network_rtt: None,
+            keyframe_wait_since: None,
+            keyframe_wait_completed_ms: 0,
             remb_prior: VideoStats::default(),
             want_keyframe: false,
             gate_until_idr: false,
@@ -309,6 +320,18 @@ impl NativeMediaPipeline {
             .then(|| AdaptiveBitrate::new(config.max_bitrate_kbps.max(1).saturating_mul(1000)));
         self.video_jitter
             .set_adaptive_recovery(config.adaptive_network);
+        self.video_jitter
+            .set_recovery_preference(match config.recovery_preference.as_str() {
+                "ultra" => nexus_proto::video_jitter::RecoveryPreference::Responsiveness,
+                "smooth" => nexus_proto::video_jitter::RecoveryPreference::Smooth,
+                _ => nexus_proto::video_jitter::RecoveryPreference::Balanced,
+            });
+    }
+
+    pub fn set_network_rtt(&mut self, rtt_ms: Option<f64>, now_ms: u64) {
+        self.network_rtt = rtt_ms
+            .filter(|v| v.is_finite() && *v > 0.0 && *v <= 60_000.0)
+            .map(|v| (v, now_ms));
     }
 
     /// `reset`: new peer connection, everything starts over.
@@ -339,6 +362,9 @@ impl NativeMediaPipeline {
         self.video_height = 0;
         self.last_remb_ms = None;
         self.bitrate.reset();
+        self.network_rtt = None;
+        self.keyframe_wait_since = None;
+        self.keyframe_wait_completed_ms = 0;
         if self.adaptive_bitrate.is_some() {
             self.adaptive_bitrate = Some(AdaptiveBitrate::new(self.bitrate.target_bps()));
         }
@@ -385,6 +411,7 @@ impl NativeMediaPipeline {
 
     /// `pushVideoRtp`.
     pub fn push_video_rtp(&mut self, packet: &[u8], now_ms: u64) {
+        self.observe_keyframe_wait(now_ms);
         if self.bitrate_window_start_ms.is_none() {
             self.bitrate_window_start_ms = Some(now_ms);
         }
@@ -484,6 +511,7 @@ impl NativeMediaPipeline {
 
         self.video_stats = self.video_jitter.stats();
         self.maybe_request_keyframe(now_ms);
+        self.observe_keyframe_wait(now_ms);
     }
 
     /// `pushAudioRtp`.
@@ -545,6 +573,7 @@ impl NativeMediaPipeline {
 
     /// `tick`: periodic housekeeping, called once per pump iteration.
     pub fn tick(&mut self, now_ms: u64) {
+        self.observe_keyframe_wait(now_ms);
         let Some(window_start) = self.bitrate_window_start_ms else {
             self.bitrate_window_start_ms = Some(now_ms);
             self.last_report_ms = Some(now_ms);
@@ -559,6 +588,22 @@ impl NativeMediaPipeline {
 
         let window_ms = now_ms.saturating_sub(window_start);
         if window_ms >= BITRATE_WINDOW_MS {
+            self.stats.jitter_ms = self
+                .video_stats
+                .network_jitter_us
+                .map_or(0.0, |us| f64::from(us) / 1000.0);
+            let rtt = self
+                .network_rtt
+                .filter(|(_, at)| now_ms.saturating_sub(*at) <= 30_000)
+                .map(|(v, _)| v);
+            self.stats.round_trip_time_ms = rtt.unwrap_or(0.0);
+            self.stats.has_latency = rtt.is_some();
+            self.video_jitter.set_network_conditions(
+                rtt,
+                self.video_stats
+                    .network_jitter_us
+                    .map(|us| f64::from(us) / 1000.0),
+            );
             self.decode_stats.recovery_window = Some(self.video_jitter.recovery_window());
             self.stats.bitrate_kbps = ((self.bitrate_window_bytes * 8) / window_ms) as i32;
             self.stats.frames_per_second =
@@ -691,6 +736,10 @@ impl NativeMediaPipeline {
                     frames_dropped: interval.frames_dropped,
                     received_bps: interval.received_bps,
                     assembly_ms: self.decode_stats.packet_assembly.avg_ms,
+                    rtt_ms: self
+                        .network_rtt
+                        .filter(|(_, at)| now_ms.saturating_sub(*at) <= 30_000)
+                        .map(|(v, _)| v),
                 })
             } else if lost + received >= MIN_LOSS_SAMPLE_PACKETS {
                 self.bitrate.update(interval)
@@ -783,6 +832,8 @@ impl NativeMediaPipeline {
         {
             self.last_keyframe_request_ms = Some(now_ms);
             sender.keyframe_request();
+            self.decode_stats.keyframe_requests =
+                self.decode_stats.keyframe_requests.saturating_add(1);
             if self
                 .last_control_recovery_ms
                 .is_none_or(|last| now_ms.saturating_sub(last) >= CONTROL_RECOVERY_INTERVAL_MS)
@@ -791,6 +842,23 @@ impl NativeMediaPipeline {
                 let _ = self.events.try_send(PipelineEvent::KeyframeRecoveryNeeded);
             }
         }
+    }
+
+    fn observe_keyframe_wait(&mut self, now_ms: u64) {
+        if self.waiting_keyframe() {
+            let since = self.keyframe_wait_since.get_or_insert(now_ms);
+            self.decode_stats.keyframe_wait_current_ms = now_ms.saturating_sub(*since);
+        } else {
+            if let Some(since) = self.keyframe_wait_since.take() {
+                self.keyframe_wait_completed_ms = self
+                    .keyframe_wait_completed_ms
+                    .saturating_add(now_ms.saturating_sub(since));
+            }
+            self.decode_stats.keyframe_wait_current_ms = 0;
+        }
+        self.decode_stats.keyframe_wait_total_ms = self
+            .keyframe_wait_completed_ms
+            .saturating_add(self.decode_stats.keyframe_wait_current_ms);
     }
 }
 
@@ -822,6 +890,9 @@ fn due(last: Option<u64>, now_ms: u64, interval_ms: u64) -> bool {
 }
 
 impl MediaSink for NativeMediaPipeline {
+    fn network_rtt(&mut self, rtt_ms: Option<f64>, now_ms: u64) {
+        self.set_network_rtt(rtt_ms, now_ms);
+    }
     fn on_video_rtp(&mut self, packet: &[u8], now_ms: u64) {
         self.push_video_rtp(packet, now_ms);
     }
@@ -995,6 +1066,29 @@ mod tests {
         assert_eq!(*h.sender.keyframe_requests.lock(), 5);
         assert_eq!(recovery_events(&h.events), 1);
         assert!(h.aus.lock().is_empty(), "no P-frame reached the decoder");
+    }
+
+    #[test]
+    fn observed_keyframe_wait_and_requests_are_independent_and_reset_with_session() {
+        let mut h = harness(true);
+        h.pipeline.tick(0);
+        h.pipeline.tick(100);
+        assert_eq!(h.pipeline.decode_stats().keyframe_wait_current_ms, 100);
+        h.pipeline
+            .push_video_rtp(&rtp_packet(1, 0, true, &[0x65; 32]), 150);
+        assert_eq!(h.pipeline.decode_stats().keyframe_wait_current_ms, 0);
+        assert_eq!(h.pipeline.decode_stats().keyframe_wait_total_ms, 150);
+        assert_eq!(h.pipeline.decode_stats().keyframe_requests, 0);
+        h.pipeline.gate_until_idr = true;
+        h.pipeline.want_keyframe = true;
+        h.pipeline.maybe_request_keyframe(200);
+        assert_eq!(h.pipeline.decode_stats().keyframe_requests, 1);
+        h.pipeline.tick(200);
+        h.pipeline.tick(250);
+        assert_eq!(h.pipeline.decode_stats().keyframe_wait_current_ms, 50);
+        assert_eq!(h.pipeline.decode_stats().keyframe_wait_total_ms, 200);
+        h.pipeline.reset();
+        assert_eq!(h.pipeline.decode_stats(), DecodeStats::default());
     }
 
     #[test]
