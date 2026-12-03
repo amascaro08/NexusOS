@@ -1,6 +1,11 @@
 # Development status
 
-_Last reviewed: 2026-12-03 · version 0.3.0_
+_Last reviewed: 2026-12-03 · version 0.3.1_
+
+v0.3.1 adds manual local session profiles and persistent Previous setup rollback.
+Requests are reviewed and applied only while idle; unrelated settings and manual
+edits are protected. Fixed typed slots store no network/account identifiers. See
+[SESSION_PROFILES.md](SESSION_PROFILES.md). Automatic selection/learning remains planned.
 
 v0.3.0 begins Phase Two with optional local Nexus Intelligence advice. It observes
 existing telemetry, requires explicit acceptance after disconnecting and supports
