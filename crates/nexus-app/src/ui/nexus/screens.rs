@@ -1195,7 +1195,7 @@ pub fn settings(
             }
             info(
                 ui,
-                "Shows hardware-decoded frames without copying them through system memory: lower latency and battery use. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
+                "Attempts to show hardware-decoded frames without copying them through system memory. Intended to reduce transfers; latency and battery gains need device testing. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
             );
             if toggle_row(
                 ui,
@@ -1227,6 +1227,78 @@ pub fn settings(
                 ui,
                 "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.",
             );
+            if toggle_row(
+                ui,
+                "RTP timestamp pacing (experimental)",
+                s.timestamp_pacing,
+            )
+            .clicked()
+            {
+                s.timestamp_pacing = !s.timestamp_pacing;
+                changed = true;
+            }
+            if s.timestamp_pacing {
+                for (id, label, detail) in [
+                    (
+                        "ultra",
+                        "Ultra Low Latency",
+                        "Release decoded frames immediately, with no extra pacing queue.",
+                    ),
+                    (
+                        "balanced",
+                        "Balanced pacing",
+                        "Map media timestamps to release deadlines, with at most one frame of extra holding.",
+                    ),
+                    (
+                        "smooth",
+                        "Smooth pacing",
+                        "Allow up to two frames of extra holding for a steadier release cadence.",
+                    ),
+                    (
+                        "adaptive",
+                        "Adaptive pacing",
+                        "Adjust between zero and two frames with observation windows and cooldowns.",
+                    ),
+                ] {
+                    if option_row(ui, label, detail, s.pacing_preference == id).clicked()
+                        && s.pacing_preference != id
+                    {
+                        s.pacing_preference = id.into();
+                        changed = true;
+                    }
+                }
+            }
+            info(
+                ui,
+                "Timestamp pacing overrides Smooth playback while enabled. Frames without verified timestamps use bounded arrival timing. Changes clear old queued output; actual display timing depends on the compositor.",
+            );
+            if toggle_row(
+                ui,
+                "Adaptive network recovery (experimental)",
+                s.adaptive_network,
+            )
+            .clicked()
+            {
+                s.adaptive_network = !s.adaptive_network;
+                changed = true;
+            }
+            info(
+                ui,
+                "Uses repeated packet loss, recovery requests and assembly delays to adjust the bitrate ceiling. Learns bounded incomplete-frame recovery windows from packets arriving after NACK. Includes stability windows and cooldowns. Off by default; applies on the next connection.",
+            );
+            for (kbps, label) in [
+                (0, "Profile bitrate ceiling"),
+                (5_000, "Bitrate ceiling: 5 Mbps"),
+                (10_000, "Bitrate ceiling: 10 Mbps"),
+                (15_000, "Bitrate ceiling: 15 Mbps"),
+                (20_000, "Bitrate ceiling: 20 Mbps"),
+                (30_000, "Bitrate ceiling: 30 Mbps"),
+            ] {
+                if option_row(ui, label, "Applies on the next connection; limited by the selected profile and Xbox service.", s.bitrate_ceiling_kbps == kbps).clicked() && s.bitrate_ceiling_kbps != kbps {
+                    s.bitrate_ceiling_kbps = kbps;
+                    changed = true;
+                }
+            }
             if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
                 s.wifi_tuning = !s.wifi_tuning;
                 changed = true;

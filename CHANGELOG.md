@@ -2,6 +2,20 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased — consolidated Phase One work
+
+- Add reporting sign-in checks, actionable GitHub 401 recovery, safe retry/cooldown
+  handling and gameplay deferral. Credentials remain local; checks create no issues.
+- Add independently gated experimental RTP pacing and adaptive receiver network
+  policies, conservative profile-bounded bitrate ceilings, separate startup evidence,
+  cadence-relative event severity, and a passive guide network check.
+- Reduce per-frame UI work for dashboard-hidden streams; retain media/watchdog
+  progress and immediately expose the latest frame when returning. Add requested
+  wgpu latency 1/2 choices and fix controller reachability for offscreen radio rows.
+- Preserve the default streaming path. No release/tag or measured Ally performance
+  gain is claimed. See [the Phase One completion checklist](docs/PHASE_ONE_COMPLETION.md)
+  for remaining implementation, hardware acceptance and the consolidated test plan.
+
 ## 0.1.42 — 2026-12-02
 
 - Add a controller-settings troubleshooting tip: if Remote Play ignores handheld input,

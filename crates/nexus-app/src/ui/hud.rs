@@ -314,6 +314,23 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             startup_text(s),
         ),
         (
+            "Launch preparation · separate from attempt clocks",
+            s.startup_preparation.map_or("Unavailable".into(), |p| {
+                format!(
+                    "{:?} · {}",
+                    p.outcome,
+                    p.elapsed_ms
+                        .map_or("not completed".into(), |ms| format!("{ms} ms"))
+                )
+            }),
+        ),
+        (
+            "Launch → first recorded mailbox publication · not display",
+            s.output_timing
+                .launch_to_first_recorded_publication_ms
+                .map_or("Unavailable".into(), |ms| format!("{ms} ms")),
+        ),
+        (
             "Startup resolution request · not a guarantee",
             size_text(s.requested_size),
         ),
@@ -335,7 +352,7 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             },
         ),
         (
-            "Bitrate limit (packet loss)",
+            "Receiver bitrate ceiling · below selected maximum",
             if limit > 0 {
                 format!("{:.1} Mbps", f64::from(limit) / 1000.0)
             } else {

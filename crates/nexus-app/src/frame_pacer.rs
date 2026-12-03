@@ -24,9 +24,33 @@ const DEFAULT_INTERVAL: Duration = Duration::from_micros(16_667);
 pub struct PlaybackMode(std::sync::atomic::AtomicU64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeToken(u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u64)]
+pub enum Preference {
+    #[default]
+    Direct = 0,
+    Legacy = 1,
+    UltraLowLatency = 2,
+    Balanced = 3,
+    Smooth = 4,
+    Adaptive = 5,
+}
 impl ModeToken {
     pub fn enabled(self) -> bool {
-        self.0 & 1 != 0
+        !matches!(
+            self.preference(),
+            Preference::Direct | Preference::UltraLowLatency
+        )
+    }
+    pub fn preference(self) -> Preference {
+        match self.0 & 7 {
+            1 => Preference::Legacy,
+            2 => Preference::UltraLowLatency,
+            3 => Preference::Balanced,
+            4 => Preference::Smooth,
+            5 => Preference::Adaptive,
+            _ => Preference::Direct,
+        }
     }
 }
 impl PlaybackMode {
@@ -34,13 +58,22 @@ impl PlaybackMode {
         ModeToken(self.0.load(std::sync::atomic::Ordering::Acquire))
     }
     pub fn set_enabled(&self, enabled: bool) {
+        self.set_preference(if enabled {
+            Preference::Legacy
+        } else {
+            Preference::Direct
+        });
+    }
+    pub fn set_preference(&self, preference: Preference) {
         use std::sync::atomic::Ordering::{AcqRel, Acquire};
         let mut value = self.0.load(Acquire);
-        while (value & 1 != 0) != enabled {
-            match self
-                .0
-                .compare_exchange_weak(value, value.wrapping_add(1), AcqRel, Acquire)
-            {
+        while value & 7 != preference as u64 {
+            match self.0.compare_exchange_weak(
+                value,
+                ((value & !7).wrapping_add(8)) | preference as u64,
+                AcqRel,
+                Acquire,
+            ) {
                 Ok(_) => return,
                 Err(current) => value = current,
             }
@@ -173,6 +206,26 @@ mod tests {
         assert_ne!(mode.token(), off);
         mode.set_enabled(true);
         assert_ne!(mode.token(), first);
+    }
+
+    #[test]
+    fn preference_changes_invalidate_queued_output_even_when_both_modes_are_paced() {
+        let mode = PlaybackMode::default();
+        mode.set_preference(Preference::Balanced);
+        let balanced = mode.token();
+        assert!(balanced.enabled());
+        mode.set_preference(Preference::Smooth);
+        let smooth = mode.token();
+        assert!(smooth.enabled());
+        assert_ne!(balanced, smooth);
+        mode.set_preference(Preference::Balanced);
+        assert_ne!(mode.token(), balanced);
+        let repeated = mode.token();
+        mode.set_preference(Preference::Balanced);
+        assert_eq!(mode.token(), repeated);
+        mode.set_preference(Preference::UltraLowLatency);
+        assert!(!mode.token().enabled());
+        assert_ne!(mode.token(), repeated);
     }
 
     #[test]

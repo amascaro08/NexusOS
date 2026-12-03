@@ -150,6 +150,7 @@ struct InputGroup {
 struct RenderGroup {
     /// `render/presentMode` (new).
     present_mode: Option<String>,
+    desired_frame_latency: Option<u32>,
     /// `render/upscaleEnabled` (new).
     upscale_enabled: Option<bool>,
     upscale_height: Option<u32>,
@@ -184,6 +185,10 @@ struct NexusGroup {
     wifi_tuning: Option<bool>,
     auto_reconnect: Option<bool>,
     smooth_playback: Option<bool>,
+    adaptive_network: Option<bool>,
+    bitrate_ceiling_kbps: Option<u32>,
+    timestamp_pacing: Option<bool>,
+    pacing_preference: Option<String>,
     auto_submit_stutters: Option<bool>,
     stutter_threshold_ms: Option<u32>,
 }
@@ -217,6 +222,7 @@ impl SettingsFile {
             },
             render: RenderGroup {
                 present_mode: Some(s.present_mode.clone()),
+                desired_frame_latency: Some(s.desired_frame_latency.clamp(1, 2)),
                 upscale_enabled: Some(s.upscale_enabled),
                 upscale_height: Some(normalize_upscale_height(s.upscale_height)),
                 sharpness: Some(s.sharpness),
@@ -246,6 +252,10 @@ impl SettingsFile {
                 wifi_tuning: Some(s.wifi_tuning),
                 auto_reconnect: Some(s.auto_reconnect),
                 smooth_playback: Some(s.smooth_playback),
+                adaptive_network: Some(s.adaptive_network),
+                bitrate_ceiling_kbps: Some(s.bitrate_ceiling_kbps),
+                timestamp_pacing: Some(s.timestamp_pacing),
+                pacing_preference: Some(s.pacing_preference.clone()),
                 auto_submit_stutters: Some(s.auto_submit_stutters),
                 stutter_threshold_ms: Some(s.stutter_threshold_ms),
             },
@@ -285,6 +295,7 @@ impl SettingsFile {
                     .as_deref()
                     .unwrap_or(&d.present_mode),
             ),
+            desired_frame_latency: self.render.desired_frame_latency.unwrap_or(1).clamp(1, 2),
             upscale_enabled: self.render.upscale_enabled.unwrap_or(d.upscale_enabled),
             upscale_height: normalize_upscale_height(
                 self.render.upscale_height.unwrap_or(d.upscale_height),
@@ -325,6 +336,13 @@ impl SettingsFile {
             wifi_tuning: self.nexus.wifi_tuning.unwrap_or(d.wifi_tuning),
             auto_reconnect: self.nexus.auto_reconnect.unwrap_or(d.auto_reconnect),
             smooth_playback: self.nexus.smooth_playback.unwrap_or(d.smooth_playback),
+            adaptive_network: self.nexus.adaptive_network.unwrap_or(d.adaptive_network),
+            bitrate_ceiling_kbps: self.nexus.bitrate_ceiling_kbps.unwrap_or(0).min(30_000),
+            timestamp_pacing: self.nexus.timestamp_pacing.unwrap_or(false),
+            pacing_preference: match self.nexus.pacing_preference.as_deref() {
+                Some(p @ ("ultra" | "balanced" | "smooth" | "adaptive")) => p.into(),
+                _ => "balanced".into(),
+            },
             auto_submit_stutters: self.nexus.auto_submit_stutters.unwrap_or(false),
             stutter_threshold_ms: self
                 .nexus
@@ -613,6 +631,7 @@ mod tests {
             trigger_sensitivity: 0.75,
             vibration_intensity: 0.5,
             present_mode: "fifo".into(),
+            desired_frame_latency: 2,
             upscale_enabled: false,
             upscale_height: 1440,
             sharpness: 1.5,
@@ -638,6 +657,10 @@ mod tests {
             wifi_tuning: false,
             auto_reconnect: false,
             smooth_playback: true,
+            adaptive_network: true,
+            bitrate_ceiling_kbps: 10_000,
+            timestamp_pacing: true,
+            pacing_preference: "smooth".into(),
             auto_submit_stutters: true,
             stutter_threshold_ms: 100,
         };

@@ -1,5 +1,11 @@
 # Stutter reporting
 
+The unreleased Phase One checkpoint keeps the 32 KB JSON cap. If compact JSON and
+omission of older setup attempts are insufficient, float observations are rounded
+to 0.001 units for encoding. All retained samples/events, integer counters and source
+IDs remain exact/included; the source report snapshot is not mutated. The payload
+can still be rejected rather than exceeding the cap for pathological metadata.
+
 Available in v0.1.27. NexusOS keeps bounded local pipeline observations and can
 submit them as **public GitHub Issues** in `amascaro08/NexusOS`, using your GitHub
 account. Automatic submission is off by default. No scheduled review is configured;
@@ -45,7 +51,8 @@ ask Codex to review the repository's reports when you want investigation and fix
    Alternatively leave it off and use **Submit saved stutter report** explicitly.
    Saving a credential alone does not enable automatic uploads.
 
-A saved credential is not validated until an eligible report is submitted. The
+In the current released build a saved credential is not validated until an eligible report is submitted.
+The consolidated Phase One update adds a separate authentication check as described below. The
 status in setup reports session accessibility, storage, permission and upload results. A successful local check does not validate GitHub permissions. The initial
 implementation is tested with a mock HTTP server; live GitHub/keyring and handheld
 operation still need device validation.
@@ -200,3 +207,32 @@ not delivery or Xbox acknowledgement. If compact JSON would exceed 32 KB, only o
 setup attempts are omitted (the omission count increases), preserving the latest attempt,
 input observations and all bounded stutter samples/events. The saved source report and
 separate explicit local setup-history export are unchanged. The cap is not increased.
+
+## Authentication recovery (consolidated Phase One update, unreleased)
+
+The existing local credential check only establishes storage accessibility. **Test GitHub
+sign-in (no upload)** explicitly sends a read-only authentication request; it never creates
+an issue and discards the account response body without retaining profile information.
+GitHub documents that [Get the authenticated user](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)
+needs no extra fine-grained token permissions. Success authenticates the credential;
+it does not establish Issues write permission for this repository.
+
+Eligible submissions now perform that authentication check before recording a POST attempt.
+A rejected authentication does not consume a public-upload attempt. Existing hourly/daily
+POST caps, server cooldowns and uncertain-POST duplicate protection remain unchanged.
+Gameplay defers the check; starting gameplay during a check defers the subsequent POST.
+Manual authentication checks have a 30-second local cooldown and respect server cooldowns.
+
+On HTTP 401, replace the expired, revoked or incorrect reporting token through setup,
+select the NexusOS repository and Issues read/write permission, save it to your chosen
+store, test GitHub sign-in, then submit. This is separate from Microsoft/Xbox sign-in.
+GitHub describes [invalid credentials as HTTP 401](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api).
+On 403/404, check repository access/permissions and any server cooldown. No token should
+be sent in chat, screenshots, logs or reports. Missing/unavailable storage still has an
+explicit local-export fallback. Existing saved OS credentials remove an older device copy;
+explicit device storage retains its documented priority and privacy protections.
+
+Known rejection codes are retained numerically with pending reports so another Submit
+shows actionable guidance instead of hiding the prior error. Correcting setup clears
+that blocked rejection state, but never clears an uncertain or successful POST attempt.
+Old saved state without a rejection field remains readable.

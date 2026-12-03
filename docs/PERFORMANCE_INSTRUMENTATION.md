@@ -1,5 +1,30 @@
 # Performance instrumentation
 
+## Unreleased consolidated checkpoint
+
+Preparation duration uses the controller's accepted-launch origin and has explicit
+ready/optional-token-missing/failed/cancelled outcomes. Per-attempt setup milestones
+retain their own attempt origin. The host separately records accepted launch → first
+**recorded accepted mailbox publication** using the existing bounded observation
+channel. It excludes UI command-queue delay, may overestimate the first publication
+when telemetry is omitted, and does not establish a visible/usable first picture.
+
+Optional timestamp-pacing counters describe decoded-frame scheduling/eviction and
+missed client release deadlines, not compositor deadlines. Experimental recovery
+windows are reported separately from packet-assembly time. Packets arriving after a
+NACK may be reordered originals: their delay and count are neither RTT nor confirmed
+retransmission success. Native RTT, physical refresh, effective AutoNoVsync selection
+and actual presentation feedback remain unavailable where the owning interface does
+not expose them. Requested wgpu queue latency 1/2 is not measured display latency.
+
+Heuristic event bands scale with requested FPS (not claimed source/display FPS).
+The configurable trigger still controls which anomalies create events. Pipeline
+severity is not a claim that an irregularity was perceptible. Hidden streams retain
+callback telemetry; host UI progress counters mirror at the existing one-Hz cadence
+until the stream is shown again. No per-frame redraw is required while hidden.
+
+See [the completion checklist](PHASE_ONE_COMPLETION.md) for limits and acceptance.
+
 ## Current output increment
 
 Five independent callback boundaries are observed:

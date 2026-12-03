@@ -117,6 +117,10 @@ pub struct StreamingConfig {
     pub scale_video_caps_to_1080: bool,
     /// Override the H.264 profile-level-id (home streams want 42e020).
     pub h264_profile_level_id: String,
+    /// Optional receiver recovery policy; not an advertised server capability.
+    pub adaptive_network: bool,
+    /// Optional ceiling retained when a quality tier is reapplied on reconnect.
+    pub bitrate_ceiling_kbps: u32,
 }
 
 impl Default for StreamingConfig {
@@ -162,6 +166,8 @@ impl StreamingConfig {
             resolution_alias: "1080".to_owned(),
             scale_video_caps_to_1080: false,
             h264_profile_level_id: String::new(),
+            adaptive_network: false,
+            bitrate_ceiling_kbps: 0,
         }
     }
 
@@ -177,6 +183,10 @@ impl StreamingConfig {
         self.video_height_hint = profile.height;
         self.max_bitrate_kbps = profile.max_bitrate_kbps;
         self.max_video_bitrate_kbps = profile.max_bitrate_kbps;
+        if self.bitrate_ceiling_kbps > 0 {
+            self.max_bitrate_kbps = self.max_bitrate_kbps.min(self.bitrate_ceiling_kbps);
+            self.max_video_bitrate_kbps = self.max_bitrate_kbps;
+        }
         self.preferred_frame_rate = self.preferred_frame_rate.clamp(1, profile.fps.max(1));
         self.requested_video_max_frame_rate = self.preferred_frame_rate;
         self.resolution_alias = resolution_alias(mode).to_owned();

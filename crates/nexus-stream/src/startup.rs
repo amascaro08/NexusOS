@@ -158,10 +158,96 @@ fn millis(duration: std::time::Duration) -> u64 {
     duration.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
+/// Launch preparation precedes attempt zero: its duration must not be added to an
+/// arbitrary retry's cumulative milestones as if they shared the same origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PreparationOutcome {
+    InProgress,
+    Ready,
+    WithoutOptionalToken,
+    Failed,
+    Cancelled,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preparation {
+    pub elapsed_ms: Option<u64>,
+    pub outcome: PreparationOutcome,
+}
+#[derive(Default)]
+pub struct PreparationTracker {
+    token: u64,
+    current: Option<(Instant, Preparation)>,
+}
+impl PreparationTracker {
+    pub fn begin(&mut self, now: Instant) -> u64 {
+        self.token = self.token.wrapping_add(1);
+        self.current = Some((
+            now,
+            Preparation {
+                elapsed_ms: None,
+                outcome: PreparationOutcome::InProgress,
+            },
+        ));
+        self.token
+    }
+    pub fn finish(&mut self, token: u64, outcome: PreparationOutcome, now: Instant) -> bool {
+        let Some((start, preparation)) = &mut self.current else {
+            return false;
+        };
+        if token != self.token
+            || now < *start
+            || preparation.outcome != PreparationOutcome::InProgress
+        {
+            return false;
+        }
+        preparation.elapsed_ms = Some(millis(now.duration_since(*start)));
+        preparation.outcome = outcome;
+        true
+    }
+    pub fn cancel(&mut self, now: Instant) {
+        self.finish(self.token, PreparationOutcome::Cancelled, now);
+    }
+    pub fn snapshot(&self) -> Option<Preparation> {
+        self.current.map(|(_, preparation)| preparation)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn preparation_has_its_own_origin_and_rejects_stale_or_repeated_completion() {
+        let now = Instant::now();
+        let mut tracker = PreparationTracker::default();
+        assert!(tracker.snapshot().is_none());
+        let old = tracker.begin(now);
+        assert_eq!(tracker.snapshot().unwrap().elapsed_ms, None);
+        tracker.cancel(now + Duration::from_millis(30));
+        assert_eq!(
+            tracker.snapshot().unwrap().outcome,
+            PreparationOutcome::Cancelled
+        );
+        let next = tracker.begin(now + Duration::from_secs(1));
+        assert!(!tracker.finish(old, PreparationOutcome::Ready, now + Duration::from_secs(2)));
+        assert!(!tracker.finish(next, PreparationOutcome::Ready, now));
+        assert!(tracker.finish(
+            next,
+            PreparationOutcome::Ready,
+            now + Duration::from_millis(1200)
+        ));
+        assert_eq!(tracker.snapshot().unwrap().elapsed_ms, Some(200));
+        tracker.cancel(now + Duration::from_secs(3));
+        assert_eq!(
+            tracker.snapshot().unwrap().outcome,
+            PreparationOutcome::Ready
+        );
+        assert!(!tracker.finish(
+            next,
+            PreparationOutcome::Failed,
+            now + Duration::from_secs(3)
+        ));
+    }
     #[test]
     fn cumulative_milestones_are_once_only_and_missing_is_not_zero() {
         let t = Instant::now();

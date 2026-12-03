@@ -38,6 +38,7 @@ enum GuidePage {
     #[default]
     Game,
     QuickSettings,
+    Network,
 }
 
 #[derive(Debug, Default)]
@@ -49,6 +50,7 @@ pub struct Guide {
     quick: bool,
     page: GuidePage,
     marker_notice: bool,
+    network_check: crate::network_check::NetworkCheck,
 }
 
 impl Guide {
@@ -60,6 +62,7 @@ impl Guide {
             GuidePage::Game
         };
         self.marker_notice = false;
+        self.network_check = Default::default();
         self.volume = None;
         self.brightness = None;
     }
@@ -179,7 +182,7 @@ impl Guide {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let w = content.width() - 8.0;
                 ui.horizontal(|ui| {
-                    for (page, label) in [(GuidePage::Game, "Game"), (GuidePage::QuickSettings, "Quick settings")] {
+                    for (page, label) in [(GuidePage::Game, "Game"), (GuidePage::QuickSettings, "Quick settings"), (GuidePage::Network, "Network")] {
                         let r = style::button(ui, label, None, self.page == page, 38.0);
                         if r.clicked() && self.page != page {
                             self.page = page;
@@ -376,6 +379,38 @@ impl Guide {
                 }
 
                 }
+                if self.page == GuidePage::Network {
+                    use crate::network_check::State;
+                    ui.heading("Streaming network check");
+                    ui.label("Observes five fresh stream windows. Uses the current stream only; no download or extra traffic.");
+                    if let Some(s) = stream {
+                        let now = ui.input(|i| i.time);
+                        self.network_check.observe(now, s);
+                        let start = row_button(ui, w, Icon::Gauge, "Start network observation");
+                        if start.clicked() { self.network_check.start(now, s); }
+                        ui.label(match self.network_check.state {
+                            State::Idle => "Connect to a stream with available measurements first.".into(),
+                            State::Observing => format!("Observing: {}/5 fresh windows", self.network_check.samples),
+                            State::Complete => "Observation complete. This is not a bandwidth-capacity or NAT test.".into(),
+                            State::Interrupted => "Stream changed or measurements reset. Start a new observation.".into(),
+                        });
+                        let check = &self.network_check;
+                        ui.label(format!("Packets observed: {} · missing sequence observations: {} · NACK feedback items: {}", check.packets, check.missing, check.nack_items));
+                        ui.label(format!("Max packet assembly: {} · decoder queue omissions: {}", check.assembly_max_ms.map_or("not sampled".into(), |ms| format!("{ms:.1} ms")), check.decoder_drops));
+                        if check.state == State::Complete && check.packets == 0 {
+                            ui.label("No video packets were observed in this check. Link quality cannot be concluded from these windows.");
+                        }
+                        ui.label(if s.stats.round_trip_time_ms.is_finite() && s.stats.round_trip_time_ms > 0.0 {
+                            format!("Transport RTT: {:.1} ms", s.stats.round_trip_time_ms)
+                        } else { "Transport RTT: unavailable".into() });
+                        if check.nack_items > 0 || check.missing > 0 {
+                            ui.label("Packet recovery was observed. Compare a lower bitrate ceiling on the same network; these counters do not identify Wi-Fi as the cause.");
+                        }
+                        if check.decoder_drops > 0 {
+                            ui.label("Local decoder queue pressure was also observed. A decode backlog alone does not establish network congestion.");
+                        }
+                    } else { ui.label("Connect to a stream first, then open this check."); }
+                }
                 let frame = ui.ctx().cumulative_frame_nr();
                 if self.opened_frame.is_none() {
                     self.opened_frame = Some(frame);
@@ -548,6 +583,11 @@ mod tests {
         h.get_by_label("Mark a stutter").click_accesskit();
         h.run_steps(2);
         h.get_by_label("Stutter marked. Your report is ready after you end the stream.");
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        h.get_by_label("Network").click();
+        h.run_steps(3);
+        h.get_by_label("Start network observation");
+        h.get_by_label("Return to game");
         assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
         drop(h);
         assert!(actions.contains(&GuideAction::MarkStutter));

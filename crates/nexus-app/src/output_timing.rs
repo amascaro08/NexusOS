@@ -71,6 +71,10 @@ pub struct StageStats {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OutputStats {
+    /// Host-accepted launch command to first *recorded* accepted mailbox publication.
+    /// Omitted telemetry can make this later than the real first publication. Not
+    /// a usable picture, GPU completion or compositor/display measurement.
+    pub launch_to_first_recorded_publication_ms: Option<u64>,
     pub decoded: StageStats,
     /// Only releases by the optional pacer; bypassed frames do not count here.
     pub paced: StageStats,
@@ -119,6 +123,13 @@ pub(crate) struct OutputTiming {
     omitted: AtomicU64,
     // Only the host locks this. Decode and pacer callbacks never acquire this lock.
     collector: Mutex<Collector>,
+    launch: Mutex<Option<Launch>>,
+}
+
+struct Launch {
+    epoch: u64,
+    at: Instant,
+    first_ms: Option<u64>,
 }
 
 impl Default for OutputTiming {
@@ -129,11 +140,20 @@ impl Default for OutputTiming {
             rx,
             omitted: AtomicU64::new(0),
             collector: Mutex::new(Collector::new(0, Instant::now())),
+            launch: Mutex::new(None),
         }
     }
 }
 
 impl OutputTiming {
+    /// Host-only. Producers continue to use bounded try_send without taking locks.
+    pub fn begin_launch(&self, epoch: u64, at: Instant) {
+        *self.launch.lock() = Some(Launch {
+            epoch,
+            at,
+            first_ms: None,
+        });
+    }
     #[cfg(test)]
     pub fn record(&self, epoch: u64, stage: Stage) {
         self.record_source(epoch, stage, None);
@@ -174,6 +194,7 @@ impl OutputTiming {
 
     pub(crate) fn snapshot_at(&self, epoch: u64, now: Instant) -> OutputStats {
         let mut c = self.collector.lock();
+        let mut launch = self.launch.lock();
         if c.epoch != epoch {
             *c = Collector::new(epoch, now);
         }
@@ -182,9 +203,25 @@ impl OutputTiming {
             let Ok(event) = self.rx.try_recv() else {
                 break;
             };
+            if let Some(launch) = launch.as_mut()
+                && launch.first_ms.is_none()
+                && launch.epoch == event.epoch
+                && matches!(event.stage, Stage::Published)
+                && event.at >= launch.at
+            {
+                launch.first_ms = Some(
+                    event
+                        .at
+                        .duration_since(launch.at)
+                        .as_millis()
+                        .min(u128::from(u64::MAX)) as u64,
+                );
+            }
             c.record(event);
         }
         let mut stats = c.snapshot(now);
+        stats.launch_to_first_recorded_publication_ms =
+            launch.as_ref().and_then(|launch| launch.first_ms);
         stats.omitted = self.omitted.load(Ordering::Relaxed);
         if now >= c.next_log && stats.decoded.silence_ms.is_some() {
             c.next_log = now + WINDOW * 5;
@@ -349,6 +386,7 @@ impl Collector {
                 (clock.known_observations > 0 || clock.missing_source > 0).then_some(clock);
         }
         OutputStats {
+            launch_to_first_recorded_publication_ms: None,
             decoded,
             paced,
             published,
@@ -363,6 +401,50 @@ impl Collector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_recorded_publication_uses_launch_origin_and_survives_stream_end() {
+        let t = Instant::now();
+        let timing = OutputTiming::default();
+        timing.begin_launch(2, t);
+        for (epoch, stage, at) in [
+            (2, Stage::Published, t - Duration::from_millis(1)),
+            (1, Stage::Published, t + Duration::from_millis(10)),
+            (2, Stage::Decoded, t + Duration::from_millis(20)),
+            (2, Stage::Published, t + Duration::from_millis(25)),
+            (2, Stage::Published, t + Duration::from_millis(40)),
+        ] {
+            timing
+                .tx
+                .try_send(Event {
+                    epoch,
+                    stage,
+                    at,
+                    source: None,
+                    duration: None,
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            timing
+                .snapshot_at(2, t + WINDOW)
+                .launch_to_first_recorded_publication_ms,
+            Some(25)
+        );
+        assert_eq!(
+            timing
+                .snapshot_at(3, t + WINDOW * 2)
+                .launch_to_first_recorded_publication_ms,
+            Some(25)
+        );
+        timing.begin_launch(3, t + WINDOW * 3);
+        assert_eq!(
+            timing
+                .snapshot_at(3, t + WINDOW * 3)
+                .launch_to_first_recorded_publication_ms,
+            None
+        );
+    }
 
     #[test]
     fn decoded_bursts_and_even_pacer_releases_are_independent_of_publication() {

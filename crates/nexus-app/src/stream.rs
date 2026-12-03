@@ -288,11 +288,29 @@ pub fn stream_settings(settings: &AppSettings) -> StreamSettings {
             .unwrap_or(60)
             .max(1),
         hud_enabled: settings.hud_enabled,
+        adaptive_network: settings.adaptive_network,
+        bitrate_ceiling_kbps: settings.bitrate_ceiling_kbps,
         home_max_resolution: if settings.remote_play_1080p {
             "p1080".to_owned()
         } else {
             String::new()
         },
+    }
+}
+
+fn playback_preference(settings: &AppSettings) -> crate::frame_pacer::Preference {
+    use crate::frame_pacer::Preference;
+    if settings.timestamp_pacing {
+        match settings.pacing_preference.as_str() {
+            "ultra" => Preference::UltraLowLatency,
+            "smooth" => Preference::Smooth,
+            "adaptive" => Preference::Adaptive,
+            _ => Preference::Balanced,
+        }
+    } else if settings.smooth_playback {
+        Preference::Legacy
+    } else {
+        Preference::Direct
     }
 }
 
@@ -395,6 +413,7 @@ impl AmbientSampler {
 /// What the decode thread's output callback records about frames, read by the host.
 #[derive(Default)]
 struct FrameMeta {
+    interest: VideoInterest,
     /// `videoFrameSerial`.
     serial: AtomicU64,
     available_serial: AtomicU64,
@@ -406,13 +425,39 @@ struct FrameMeta {
     ambient: Arc<AmbientSampler>,
     /// NexusOS: "Smooth playback" is on ([`crate::frame_pacer`]).
     smooth: crate::frame_pacer::PlaybackMode,
+    timestamp_stats: Mutex<crate::timestamp_pacer::Stats>,
     /// Decoded frames omitted when the bounded pacer input was full (app lifetime).
     pacer_input_drops: AtomicU64,
     /// NexusOS: bumped when a stream ends, so paced frames of the old stream are dropped.
     epoch: AtomicU64,
 }
 
+struct VideoInterest(AtomicBool);
+impl Default for VideoInterest {
+    fn default() -> Self {
+        Self(AtomicBool::new(true))
+    }
+}
+impl VideoInterest {
+    fn visible(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+    fn set(&self, visible: bool) {
+        self.0.store(visible, Ordering::Release);
+    }
+}
+
 impl FrameMeta {
+    fn published(&self, snapshot: &RwLock<StreamSnapshot>, repaint: &Repaint) {
+        let serial = self.serial.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.interest.visible() {
+            let mut snapshot = snapshot.write();
+            snapshot.video_frame_serial = serial;
+            snapshot.gpu_video = self.gpu.load(Ordering::Relaxed);
+            drop(snapshot);
+            repaint();
+        }
+    }
     /// Runs on the decoder's output thread before the frame enters the mailbox.
     fn note(&self, frame: &Frame) {
         self.output_timing.record_source(
@@ -502,6 +547,8 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
             .name("nexus-pacer".into())
             .spawn(move || {
                 let mut pacer = crate::frame_pacer::Pacer::default();
+                let mut timestamp = crate::timestamp_pacer::TimestampPacer::default();
+                let mut published_stats = Instant::now();
                 let mut wake: Option<Instant> = None;
                 let mut context = None;
                 loop {
@@ -518,26 +565,49 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
                     };
                     let now = Instant::now();
                     let current = (frames.epoch.load(Ordering::Relaxed), frames.smooth.token());
-                    let before = pacer.dropped();
+                    let before = pacer.dropped() + timestamp.dropped();
                     if context.is_some_and(|old| old != current || !current.1.enabled()) {
                         pacer.reset();
+                        timestamp.reset();
                         context = None;
                     }
                     if let Some((epoch, mode, frame)) = received {
                         if (epoch, mode) == current && mode.enabled() {
                             if context != Some(current) {
                                 pacer.reset();
+                                timestamp.reset();
                                 context = Some(current);
                             }
-                            pacer.push(now, (epoch, mode, frame));
+                            if mode.preference() == crate::frame_pacer::Preference::Legacy {
+                                pacer.push(now, (epoch, mode, frame));
+                            } else {
+                                timestamp.push(
+                                    now,
+                                    frame.source,
+                                    mode.preference(),
+                                    (epoch, mode, frame),
+                                );
+                            }
                         } else {
                             frames.pacer_evictions.fetch_add(1, Ordering::Relaxed);
                         }
                     }
-                    frames
-                        .pacer_evictions
-                        .fetch_add(pacer.dropped() - before, Ordering::Relaxed);
-                    let (due, next) = pacer.poll(now);
+                    let (due, next) =
+                        if current.1.preference() == crate::frame_pacer::Preference::Legacy {
+                            pacer.poll(now)
+                        } else {
+                            timestamp.poll(now)
+                        };
+                    frames.pacer_evictions.fetch_add(
+                        pacer.dropped() + timestamp.dropped() - before,
+                        Ordering::Relaxed,
+                    );
+                    if now.saturating_duration_since(published_stats)
+                        >= Duration::from_millis(PUBLISH_INTERVAL_MS)
+                    {
+                        *frames.timestamp_stats.lock() = timestamp.stats();
+                        published_stats = now;
+                    }
                     if let Some((epoch, mode, frame)) = due {
                         publish_for_mode(&sink, &frames, epoch, mode, frame, true);
                     }
@@ -1028,19 +1098,13 @@ impl HostCore {
         });
         let (writer, reader) = FrameMailbox::open_observed(Some(observer));
         let mailbox_guard = reader.frame_guard();
-        frames.smooth.set_enabled(settings.smooth_playback);
+        frames.smooth.set_preference(playback_preference(&settings));
         let on_frame: FrameCallback = {
             let frames = Arc::clone(&frames);
             let snapshot = Arc::clone(&snapshot);
             let repaint = Arc::clone(&repaint);
             Box::new(move || {
-                let serial = frames.serial.fetch_add(1, Ordering::Relaxed) + 1;
-                {
-                    let mut snapshot = snapshot.write();
-                    snapshot.video_frame_serial = serial;
-                    snapshot.gpu_video = frames.gpu.load(Ordering::Relaxed);
-                }
-                repaint();
+                frames.published(&snapshot, &repaint);
             })
         };
         let decode_thread = Arc::new(DecodeThread::spawn(writer, Some(on_frame), {
@@ -1145,6 +1209,9 @@ impl HostCore {
                     return;
                 }
                 self.watchdog.reset(false);
+                self.frames
+                    .output_timing
+                    .begin_launch(self.frames.epoch.load(Ordering::Relaxed), Instant::now());
                 {
                     let mut s = self.snapshot.write();
                     s.is_home = false;
@@ -1220,6 +1287,23 @@ impl HostCore {
                 }
                 return;
             }
+            StreamCommand::SetVideoVisible(visible) => {
+                self.frames.interest.set(visible);
+                let mut snapshot = self.snapshot.write();
+                let changed = snapshot.video_visible != Some(visible);
+                snapshot.video_visible = Some(visible);
+                if visible {
+                    snapshot.video_frame_serial = self.frames.serial.load(Ordering::Relaxed);
+                    snapshot.decoded_available_serial =
+                        self.frames.available_serial.load(Ordering::Relaxed);
+                    snapshot.gpu_video = self.frames.gpu.load(Ordering::Relaxed);
+                }
+                drop(snapshot);
+                if changed {
+                    (self.repaint)();
+                }
+                return;
+            }
             StreamCommand::SetOutput {
                 height,
                 upscaled,
@@ -1268,7 +1352,9 @@ impl HostCore {
         };
         self.controller.set_settings(stream);
         self.controller.apply_settings();
-        self.frames.smooth.set_enabled(settings.smooth_playback);
+        self.frames
+            .smooth
+            .set_preference(playback_preference(settings));
         self.input
             .send(InputMsg::Settings(controller_settings(settings)));
         self.input
@@ -1342,6 +1428,9 @@ impl HostCore {
             self.handle_command(command);
             self.watchdog = attempts;
             self.watchdog.reset(true);
+            self.frames
+                .output_timing
+                .begin_launch(self.frames.epoch.load(Ordering::Relaxed), Instant::now());
             return;
         }
         if !self.controller.active() || !self.settings.read().auto_reconnect {
@@ -1469,7 +1558,8 @@ impl HostCore {
             .snapshot(self.frames.epoch.load(Ordering::Relaxed));
         let (last, mut mailbox_stats) = self.mailbox_sample.get();
         let now = Instant::now();
-        if now.saturating_duration_since(last) >= Duration::from_secs(1) {
+        let diagnostics_due = now.saturating_duration_since(last) >= Duration::from_secs(1);
+        if diagnostics_due {
             let stats = self.mailbox_guard.stats();
             mailbox_stats = Some(stats);
             self.snapshot.write().input_path = Some(controller.orchestrator().input_path_stats());
@@ -1504,15 +1594,20 @@ impl HostCore {
             snapshot.hud_enabled = controller.hud_enabled();
             snapshot.stats = controller.stats();
             snapshot.startup_history = controller.orchestrator().startup_history();
+            snapshot.startup_preparation = controller.startup_preparation();
             snapshot.native_video = controller.native_video();
             snapshot.pipeline_stats_ready = report.generation > 0;
             snapshot.decode_stats = report.decode;
             snapshot.decoded_size = self.decoder.decoded_resolution();
             snapshot.video_stats = report.video;
-            snapshot.decoded_available_serial =
-                self.frames.available_serial.load(Ordering::Relaxed);
+            if self.frames.interest.visible() || diagnostics_due {
+                snapshot.video_frame_serial = self.frames.serial.load(Ordering::Relaxed);
+                snapshot.decoded_available_serial =
+                    self.frames.available_serial.load(Ordering::Relaxed);
+            }
             snapshot.pacer_input_drops = self.frames.pacer_input_drops.load(Ordering::Relaxed);
             snapshot.pacer_evictions = self.frames.pacer_evictions.load(Ordering::Relaxed);
+            snapshot.timestamp_pacing_stats = *self.frames.timestamp_stats.lock();
             snapshot.output_timing = output_timing;
             snapshot.mailbox_stats = mailbox_stats;
             snapshot.decode_ms_avg = report.decode.decode.avg_ms;
@@ -1893,6 +1988,36 @@ mod tests {
 
     fn harness() -> Harness {
         harness_with(AppSettings::default())
+    }
+
+    #[test]
+    fn hidden_video_keeps_progress_without_frame_repaints_and_resume_needs_no_new_frame() {
+        let mut h = harness();
+        h.core.handle_command(StreamCommand::SetVideoVisible(false));
+        let before = h.repaints.load(Ordering::Relaxed);
+        for _ in 0..120 {
+            h.core
+                .frames
+                .available_serial
+                .fetch_add(1, Ordering::Relaxed);
+            h.core.frames.published(&h.core.snapshot, &h.core.repaint);
+        }
+        assert_eq!(h.core.frames.serial.load(Ordering::Relaxed), 120);
+        assert_eq!(h.repaints.load(Ordering::Relaxed), before);
+        assert_eq!(h.handle.read().video_frame_serial, 0);
+        h.core.sync_snapshot();
+        assert_eq!(
+            h.handle.read().video_frame_serial,
+            0,
+            "hidden counters wait for the existing diagnostics cadence"
+        );
+        h.core.handle_command(StreamCommand::SetVideoVisible(true));
+        assert_eq!(h.handle.read().video_frame_serial, 120);
+        assert_eq!(h.handle.read().decoded_available_serial, 120);
+        let before = h.repaints.load(Ordering::Relaxed);
+        h.core.frames.published(&h.core.snapshot, &h.core.repaint);
+        assert_eq!(h.handle.read().video_frame_serial, 121);
+        assert_eq!(h.repaints.load(Ordering::Relaxed), before + 1);
     }
 
     fn harness_with(settings: AppSettings) -> Harness {

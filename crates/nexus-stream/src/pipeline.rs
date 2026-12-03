@@ -35,7 +35,7 @@ use nexus_proto::streaming_types::StreamingStatsSnapshot;
 use nexus_proto::video_jitter::{AccessUnitTiming, Stats as VideoStats, VideoJitterBuffer};
 use nexus_webrtc::{MediaSink, RtcpSender};
 
-use crate::bitrate::{BitrateController, Interval};
+use crate::bitrate::{AdaptiveBitrate, BitrateController, Interval, NetworkInterval};
 use crate::cadence::{Cadence, CadenceStats};
 use crate::decode_thread::{
     DecodeFeedback, DecodeInputTiming, DecodeLatency, DecodeThread, SubmitOutcome,
@@ -140,6 +140,7 @@ pub struct DecodeStats {
     pub decode_call: DecodeLatency,
     /// Timing samples omitted when the bounded diagnostics channel was full.
     pub timing_samples_dropped: u32,
+    pub recovery_window: Option<nexus_proto::video_jitter::RecoveryWindow>,
     /// Observed per-second rates in the latest bitrate window.
     pub assembled_aus_per_second: f64,
     pub decoded_frames_per_second: f64,
@@ -199,6 +200,7 @@ pub struct NativeMediaPipeline {
     decode_stats: DecodeStats,
 
     bitrate: BitrateController,
+    adaptive_bitrate: Option<AdaptiveBitrate>,
     /// Jitter-buffer counters at the last REMB, for the interval's loss.
     remb_prior: VideoStats,
     want_keyframe: bool,
@@ -259,6 +261,7 @@ impl NativeMediaPipeline {
             stats: StreamingStatsSnapshot::default(),
             decode_stats: DecodeStats::default(),
             bitrate: BitrateController::new(20_000_000),
+            adaptive_bitrate: None,
             remb_prior: VideoStats::default(),
             want_keyframe: false,
             gate_until_idr: false,
@@ -301,6 +304,11 @@ impl NativeMediaPipeline {
     pub fn configure(&mut self, config: &StreamingConfig) {
         self.bitrate
             .set_max(config.max_bitrate_kbps.max(1).saturating_mul(1000));
+        self.adaptive_bitrate = config
+            .adaptive_network
+            .then(|| AdaptiveBitrate::new(config.max_bitrate_kbps.max(1).saturating_mul(1000)));
+        self.video_jitter
+            .set_adaptive_recovery(config.adaptive_network);
     }
 
     /// `reset`: new peer connection, everything starts over.
@@ -331,6 +339,9 @@ impl NativeMediaPipeline {
         self.video_height = 0;
         self.last_remb_ms = None;
         self.bitrate.reset();
+        if self.adaptive_bitrate.is_some() {
+            self.adaptive_bitrate = Some(AdaptiveBitrate::new(self.bitrate.target_bps()));
+        }
         self.remb_prior = VideoStats::default();
         self.last_report_ms = None;
         self.bitrate_window_start_ms = None;
@@ -548,6 +559,7 @@ impl NativeMediaPipeline {
 
         let window_ms = now_ms.saturating_sub(window_start);
         if window_ms >= BITRATE_WINDOW_MS {
+            self.decode_stats.recovery_window = Some(self.video_jitter.recovery_window());
             self.stats.bitrate_kbps = ((self.bitrate_window_bytes * 8) / window_ms) as i32;
             self.stats.frames_per_second =
                 f64::from(self.frames_this_window) * 1000.0 / window_ms as f64;
@@ -665,10 +677,22 @@ impl NativeMediaPipeline {
                 frames_dropped: now.dropped.saturating_sub(prior.dropped),
                 received_bps: (self.stats.bitrate_kbps.max(0) as u32).saturating_mul(1000),
             };
-            let before = self.bitrate.target_bps();
+            let before = self
+                .adaptive_bitrate
+                .as_ref()
+                .map_or(self.bitrate.target_bps(), AdaptiveBitrate::target_bps);
             // A handful of packets says nothing about the link (stream start, a stall):
             // keep the limit as it is.
-            let target = if lost + received >= MIN_LOSS_SAMPLE_PACKETS {
+            let target = if let Some(adaptive) = &mut self.adaptive_bitrate {
+                adaptive.update(NetworkInterval {
+                    packets: received,
+                    lost,
+                    nack_items: now.nacks.saturating_sub(prior.nacks),
+                    frames_dropped: interval.frames_dropped,
+                    received_bps: interval.received_bps,
+                    assembly_ms: self.decode_stats.packet_assembly.avg_ms,
+                })
+            } else if lost + received >= MIN_LOSS_SAMPLE_PACKETS {
                 self.bitrate.update(interval)
             } else {
                 before
@@ -679,12 +703,13 @@ impl NativeMediaPipeline {
                     loss_percent = format_args!("{:.1}", interval.loss * 100.0),
                     frames_dropped = interval.frames_dropped,
                     limit_kbps = target / 1000,
-                    "packet loss: bitrate limit lowered"
+                    decision = ?self.adaptive_bitrate.as_ref().map(AdaptiveBitrate::decision),
+                    "network evidence: bitrate limit lowered"
                 );
-            } else if before < target && !self.bitrate.is_limiting() {
+            } else if before < target && target >= self.bitrate.max_bps() {
                 tracing::info!(target: LOG, limit_kbps = target / 1000, "bitrate limit lifted");
             }
-            self.stats.bitrate_limit_kbps = if self.bitrate.is_limiting() {
+            self.stats.bitrate_limit_kbps = if target < self.bitrate.max_bps() {
                 (target / 1000) as i32
             } else {
                 0
@@ -1410,6 +1435,33 @@ mod tests {
         assert_eq!(h.sender.rembs.lock().len(), 1, "once per second");
         h.pipeline.tick(2000);
         assert_eq!(h.sender.rembs.lock().len(), 2);
+    }
+
+    #[test]
+    fn adaptive_network_is_opt_in_resets_history_and_obeys_the_configured_ceiling() {
+        let mut h = harness(true);
+        assert!(h.pipeline.adaptive_bitrate.is_none());
+        assert_eq!(h.pipeline.video_jitter.recovery_window().hold_ms, 200);
+        h.pipeline.configure(&StreamingConfig {
+            adaptive_network: true,
+            max_bitrate_kbps: 5000,
+            ..Default::default()
+        });
+        h.pipeline.tick(0);
+        for i in 0..100u16 {
+            h.pipeline
+                .push_video_rtp(&rtp_packet(i * 2, 0, false, &[]), u64::from(i));
+        }
+        h.pipeline.tick(1000);
+        assert!(h.pipeline.adaptive_bitrate.as_ref().unwrap().target_bps() < 5_000_000);
+        assert!(h.sender.rembs.lock().iter().all(|bps| *bps <= 5_000_000));
+        h.pipeline.reset();
+        assert_eq!(
+            h.pipeline.adaptive_bitrate.as_ref().unwrap().target_bps(),
+            5_000_000
+        );
+        h.pipeline.configure(&StreamingConfig::default());
+        assert!(h.pipeline.adaptive_bitrate.is_none());
     }
 
     #[test]

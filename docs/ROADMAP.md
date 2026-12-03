@@ -56,6 +56,9 @@ Evidence and measurement boundaries: [STREAMING_AUDIT.md](STREAMING_AUDIT.md).
 
 ### Phase one — streaming performance and reliability
 
+The consolidated completion pass is tracked in [PHASE_ONE_COMPLETION.md](PHASE_ONE_COMPLETION.md),
+including the GitHub reporting authentication fix and explicit hardware-only gates.
+
 v0.1.27 increment: bounded one-Hz stutter observations, retained pre/post-event context,
 configurable thresholds and controller markers; structured, opt-in public GitHub issue
 submission with OS-keyring credentials, gameplay deferral and persistent upload caps.

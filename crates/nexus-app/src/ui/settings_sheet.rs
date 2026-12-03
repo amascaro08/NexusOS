@@ -501,17 +501,32 @@ fn video(ui: &mut Ui, s: &mut AppSettings) -> bool {
         (
             "immediate",
             "Lowest latency",
-            "Show each frame as soon as it is ready (may tear)",
+            "Request AutoNoVsync: Immediate, Mailbox or FIFO fallback; may tear. Restart required",
         ),
         (
             "fifo",
             "Vsync",
-            "Wait for the display refresh (adds up to a frame of delay)",
+            "Request FIFO pacing at refresh boundaries. Restart required",
         ),
     ] {
         let current = crate::settings::normalize_present_mode(&s.present_mode);
         if kit::radio_card(ui, current == value, title, subtitle).clicked() && current != value {
             s.present_mode = value.to_owned();
+            changed = true;
+        }
+    }
+    for frames in [1, 2] {
+        let label = format!("Requested frame latency: {frames}");
+        if kit::radio_card(
+            ui,
+            s.desired_frame_latency == frames,
+            &label,
+            "wgpu queue-depth preference, not measured display latency. Restart required",
+        )
+        .clicked()
+            && s.desired_frame_latency != frames
+        {
+            s.desired_frame_latency = frames;
             changed = true;
         }
     }

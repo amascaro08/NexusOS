@@ -555,6 +555,17 @@ impl App {
 
         // Loader { active: stream.active; sourceComponent: streamSurfaceComponent }.
         let stream_active = self.controllers.stream.with(|s| s.active);
+        let video_visible = !self.nexus.minimised;
+        if self
+            .controllers
+            .stream
+            .with(|s| s.video_visible.unwrap_or(true))
+            != video_visible
+        {
+            self.controllers
+                .stream
+                .send(StreamCommand::SetVideoVisible(video_visible));
+        }
         self.system_gestures
             .update(stream_active, std::time::Instant::now());
         if stream_active && !self.nexus.minimised {

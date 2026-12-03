@@ -68,6 +68,69 @@ pub struct Stats {
     pub lost_packets: u32,
     pub resyncs: u32,
     pub last_frame_bytes: u32,
+    /// Missing packets which subsequently arrived after a NACK, possibly reordered
+    /// originals. This is not proof of a successful server retransmission.
+    pub arrivals_after_nack: u32,
+    pub after_nack_delay_sum_ms: u64,
+    pub after_nack_delay_max_ms: u64,
+}
+
+/// Bounds for incomplete frames only; complete frames never acquire a fixed delay.
+/// The legacy policy remains the default until the adaptive path is validated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecoveryWindow {
+    pub hold_ms: u64,
+    pub renack_ms: u64,
+}
+impl Default for RecoveryWindow {
+    fn default() -> Self {
+        Self {
+            hold_ms: HOLD_MS,
+            renack_ms: RENACK_INTERVAL_MS,
+        }
+    }
+}
+
+/// Bounded recovery-delay estimator. Observations include delayed original packets,
+/// so neither the estimate nor its variance is labelled RTT/network jitter. Unknown
+/// routes start conservatively. Eight samples precede the first change; reductions
+/// then need 32 more samples and move at most 10 ms per observation window.
+#[derive(Default)]
+struct RecoveryEstimator {
+    enabled: bool,
+    samples: u32,
+    mean_ms: f64,
+    deviation_ms: f64,
+    window: RecoveryWindow,
+}
+impl RecoveryEstimator {
+    fn observe(&mut self, delay_ms: u64) {
+        if !self.enabled {
+            return;
+        }
+        self.samples = self.samples.saturating_add(1);
+        let delay = delay_ms.min(240) as f64;
+        if self.samples == 1 {
+            self.mean_ms = delay;
+        }
+        let error = delay - self.mean_ms;
+        self.mean_ms += error / 8.0;
+        self.deviation_ms += (error.abs() - self.deviation_ms) / 8.0;
+        if self.samples < 8 {
+            return;
+        }
+        let target = (self.mean_ms * 2.0 + self.deviation_ms * 4.0 + 20.0)
+            .ceil()
+            .clamp(80.0, 240.0) as u64;
+        if target > self.window.hold_ms {
+            self.window.hold_ms = target;
+        } else if self.samples.is_multiple_of(32) {
+            self.window.hold_ms = self.window.hold_ms.saturating_sub(10).max(target);
+        }
+        // Never repeat more frequently than the existing 40 ms baseline. The
+        // original per-packet five-request cap remains unchanged.
+        self.window.renack_ms = (self.mean_ms.ceil() as u64).clamp(40, 80);
+    }
 }
 
 /// What the caller must do after [`VideoJitterBuffer::receive`].
@@ -99,6 +162,7 @@ struct Missing {
     since_ms: u64,
     last_nack_ms: u64,
     nacks: u8,
+    window: RecoveryWindow,
 }
 
 /// Transport-clock observations for one emitted access unit. Completion means the
@@ -128,9 +192,11 @@ struct Frame {
     first_seen_ms: u64,
     complete_ms: Option<u64>,
     packets: Vec<Packet>,
+    hold_ms: u64,
 }
 
 pub struct VideoJitterBuffer {
+    recovery: RecoveryEstimator,
     frames: VecDeque<Frame>,
     last_timestamp: Option<u32>,
     waiting_keyframe: bool,
@@ -161,6 +227,7 @@ pub struct VideoJitterBuffer {
 impl Default for VideoJitterBuffer {
     fn default() -> Self {
         Self {
+            recovery: RecoveryEstimator::default(),
             frames: VecDeque::with_capacity(MAX_FRAMES),
             last_timestamp: None,
             waiting_keyframe: true,
@@ -289,6 +356,10 @@ impl VideoJitterBuffer {
     }
 
     pub fn reset(&mut self) {
+        self.recovery = RecoveryEstimator {
+            enabled: self.recovery.enabled,
+            ..Default::default()
+        };
         for frame in self.frames.drain(..) {
             // Keep the buffers; the stream restarts but the sizes stay similar.
             for packet in frame.packets {
@@ -314,6 +385,21 @@ impl VideoJitterBuffer {
 
     pub fn stats(&self) -> Stats {
         self.stats
+    }
+
+    /// Applies to newly observed frames/missing packets. Existing deadlines are
+    /// immutable so a preference or estimate change cannot truncate active recovery.
+    pub fn set_adaptive_recovery(&mut self, enabled: bool) {
+        if enabled != self.recovery.enabled {
+            self.recovery = RecoveryEstimator {
+                enabled,
+                ..Default::default()
+            };
+        }
+    }
+
+    pub fn recovery_window(&self) -> RecoveryWindow {
+        self.recovery.window
     }
 
     /// True while dropping everything until a real IDR arrives.
@@ -407,7 +493,17 @@ impl VideoJitterBuffer {
             self.received = 0;
         }
         self.received = self.received.wrapping_add(1);
-        self.missing.retain(|m| m.seq != view.sequence);
+        if let Some(index) = self.missing.iter().position(|m| m.seq == view.sequence) {
+            let missing = self.missing.swap_remove(index);
+            let delay = now_ms.saturating_sub(missing.since_ms);
+            if delay <= missing.window.hold_ms {
+                self.stats.arrivals_after_nack = self.stats.arrivals_after_nack.saturating_add(1);
+                self.stats.after_nack_delay_sum_ms =
+                    self.stats.after_nack_delay_sum_ms.saturating_add(delay);
+                self.stats.after_nack_delay_max_ms = self.stats.after_nack_delay_max_ms.max(delay);
+                self.recovery.observe(delay);
+            }
+        }
         let seq_delta = view.sequence.wrapping_sub(self.max_seq);
         if seq_delta != 0 && seq_delta < 0x8000 {
             if view.sequence < self.max_seq {
@@ -437,6 +533,7 @@ impl VideoJitterBuffer {
                         since_ms: now_ms,
                         last_nack_ms: now_ms,
                         nacks: 1,
+                        window: self.recovery.window,
                     });
                     seq = seq.wrapping_add(1);
                 }
@@ -529,7 +626,7 @@ impl VideoJitterBuffer {
                 emit(&self.access_unit, timing);
                 continue;
             }
-            if now_ms.saturating_sub(front.first_seen_ms) > HOLD_MS {
+            if now_ms.saturating_sub(front.first_seen_ms) > front.hold_ms {
                 tracing::debug!(
                     target: "Video",
                     timestamp = front.timestamp,
@@ -555,11 +652,11 @@ impl VideoJitterBuffer {
             return;
         }
         self.missing
-            .retain(|m| now_ms.saturating_sub(m.since_ms) <= HOLD_MS);
+            .retain(|m| now_ms.saturating_sub(m.since_ms) <= m.window.hold_ms);
         self.renack.clear();
         for m in &mut self.missing {
             if m.nacks < MAX_NACKS_PER_PACKET
-                && now_ms.saturating_sub(m.last_nack_ms) >= RENACK_INTERVAL_MS
+                && now_ms.saturating_sub(m.last_nack_ms) >= m.window.renack_ms
             {
                 m.last_nack_ms = now_ms;
                 m.nacks += 1;
@@ -613,6 +710,7 @@ impl VideoJitterBuffer {
             first_seen_ms: now_ms,
             complete_ms: None,
             packets: Vec::new(),
+            hold_ms: self.recovery.window.hold_ms,
         };
         let mut index = 0;
         while index < self.frames.len() && timestamp_newer(timestamp, self.frames[index].timestamp)
@@ -654,6 +752,138 @@ mod tests {
     }
 
     fn no_nack(_: u16, _: u16) {}
+
+    #[test]
+    fn adaptive_recovery_is_opt_in_bounded_and_reduces_slowly() {
+        let mut e = RecoveryEstimator::default();
+        for _ in 0..100 {
+            e.observe(1);
+        }
+        assert_eq!(e.window, RecoveryWindow::default());
+        e.enabled = true;
+        for _ in 0..31 {
+            e.observe(10);
+        }
+        assert_eq!(e.window.hold_ms, 200);
+        e.observe(10);
+        assert_eq!(e.window.hold_ms, 190);
+        for _ in 0..512 {
+            e.observe(1);
+        }
+        assert_eq!(e.window.hold_ms, 80);
+        for _ in 0..32 {
+            e.observe(240);
+        }
+        assert_eq!(e.window.hold_ms, 240);
+        assert!((40..=80).contains(&e.window.renack_ms));
+    }
+
+    #[test]
+    fn recovery_updates_never_shorten_existing_frame_or_missing_packet_deadlines() {
+        let mut b = VideoJitterBuffer::new();
+        b.set_adaptive_recovery(true);
+        b.receive(
+            &rtp_packet(1, 0, false, &[0x7c, 0x85, 1]),
+            0,
+            |_| {},
+            no_nack,
+        );
+        b.receive(
+            &rtp_packet(3, 0, true, &[0x7c, 0x45, 3]),
+            1,
+            |_| {},
+            no_nack,
+        );
+        for _ in 0..512 {
+            b.recovery.observe(1);
+        }
+        assert_eq!(b.recovery_window().hold_ms, 80);
+        assert_eq!(b.frames[0].hold_ms, 200);
+        assert_eq!(b.missing[0].window.hold_ms, 200);
+        let mut emitted = 0;
+        b.receive(
+            &rtp_packet(2, 0, false, &[0x7c, 0x05, 2]),
+            150,
+            |_| emitted += 1,
+            no_nack,
+        );
+        assert_eq!(
+            emitted, 1,
+            "old recovery window must still admit the repair"
+        );
+        assert_eq!(b.stats().arrivals_after_nack, 1);
+        assert_eq!(b.stats().after_nack_delay_max_ms, 149);
+        let before = b.stats();
+        b.receive(
+            &rtp_packet(2, 0, false, &[0x7c, 0x05, 2]),
+            151,
+            |_| {},
+            no_nack,
+        );
+        assert_eq!(b.stats().arrivals_after_nack, before.arrivals_after_nack);
+        b.reset();
+        assert_eq!(b.recovery_window(), RecoveryWindow::default());
+        assert!(b.recovery.enabled);
+        assert_eq!(b.stats().arrivals_after_nack, 0);
+    }
+
+    #[test]
+    fn adaptive_loss_retains_idr_gate_and_nack_caps_through_timestamp_wrap() {
+        let mut b = VideoJitterBuffer::new();
+        b.set_adaptive_recovery(true);
+        for _ in 0..512 {
+            b.recovery.observe(1);
+        }
+        let mut emitted = Vec::new();
+        b.receive(
+            &rtp_packet(1, u32::MAX - 3000, true, &[0x65, 1]),
+            0,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        b.receive(
+            &rtp_packet(2, u32::MAX - 1500, false, &[0x7c, 0x81, 2]),
+            1,
+            |_| {},
+            no_nack,
+        );
+        b.receive(
+            &rtp_packet(4, u32::MAX - 1500, true, &[0x7c, 0x41, 4]),
+            2,
+            |_| {},
+            no_nack,
+        );
+        // At the exact bound an incomplete reference is still recoverable.
+        b.receive(
+            &rtp_packet(5, 0, true, &[0x61, 5]),
+            81,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        assert_eq!(emitted.len(), 1);
+        let outcome = b.receive(
+            &rtp_packet(6, 1500, true, &[0x61, 6]),
+            82,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        assert!(outcome.want_keyframe);
+        assert!(b.waiting_keyframe());
+        assert_eq!(
+            emitted.len(),
+            1,
+            "dependent compressed frames must be gated"
+        );
+        b.receive(
+            &rtp_packet(7, 3000, true, &[0x65, 7]),
+            83,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        assert_eq!(emitted.len(), 2);
+        assert!(!b.waiting_keyframe());
+        assert!(b.missing.iter().all(|m| m.nacks <= MAX_NACKS_PER_PACKET));
+    }
 
     #[test]
     fn a_full_burst_of_incomplete_frames_cannot_permanently_block_new_video() {

@@ -90,6 +90,14 @@ console; the UI poller takes over navigation. See [ROG_ALLY_CONTROLS.md](ROG_ALL
 
 ## Video path
 
+The unreleased Phase One checkpoint adds independently gated RTP timestamp pacing
+to the existing pacer worker (bounded decoded queue 3, existing input channel 2).
+Legacy pacing/default direct output remain selectable; no compressed references are
+dropped by the scheduler. Adaptive receiver recovery/bitrate runs on existing media
+ticks and REMB intervals, with no additional worker or polling timer. Hidden streams
+retain media/watchdog progress while frame-driven UI repaint requests are suppressed.
+See [completion limits and acceptance](PHASE_ONE_COMPLETION.md).
+
 The decode thread produces NV12 in CPU memory (software decode, or VA-API with
 `av_hwframe_transfer_data`), the UI thread uploads it and converts/upscales on the GPU.
 This is one GPU→CPU→GPU round trip per frame with VA-API; experimental opt-in DMA-BUF export/import also exists with copy fallback; its

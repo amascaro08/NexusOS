@@ -1,13 +1,23 @@
 # Development status
 
+An unreleased consolidated Phase One checkpoint is in development on
+`codex/phase-one-completion`: GitHub reporting authentication recovery, opt-in
+timestamp pacing and adaptive receiver network policies, profile-bounded bitrate
+ceilings, separate launch preparation/publication timing, passive guide network
+checks, requested frame latency 1/2 and reduced hidden-stream UI work. Default media
+behaviour is preserved. This is not the latest downloadable release and Phase One
+is not complete. See [the completion checklist](PHASE_ONE_COMPLETION.md) for exact
+software limitations, external acceptance gates and validation status.
+
 _Last reviewed: 2026-12-02 · version 0.1.42 (hardware baseline: 0.1.24)_
 
 v0.1.42: coherent playback revisions and stream-epoch
 admission prevent old queued Smooth output from replacing newer direct output across
 mode changes. Identical settings preserve scheduling; new contexts clear old cadence
 and backlog. Local validation: 982 Rust tests and nine packaging tests pass, with
-formatting/clippy passing under the existing macOS warnings. Linux CI and original
-Ally transition/reconnect acceptance remain pending. See the v0.1.42 release checklist.
+formatting/clippy passing under the existing macOS warnings. Original Ally
+transition/reconnect acceptance remains pending. v0.1.42 was published after
+pre-merge Linux CI and package validation passed. See its release checklist.
 
 v0.1.41: discard pre-pause decoded pacer backlog when a
 replacement arrives after the existing idle-reset threshold. Reproductions fail before
