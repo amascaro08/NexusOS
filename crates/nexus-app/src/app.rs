@@ -2145,6 +2145,87 @@ mod tests {
     }
 
     #[test]
+    fn profile_matching_modal_blocks_background_and_b_restores_the_selected_row() {
+        use crate::profile_matching::{Context, Intent};
+        use crate::session_profiles::{Operation, Review, Slot};
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        use nexus_proto::input::models::GamepadButtons as B;
+        let base = AppSettings::default();
+        let mut cfg = Review::new(Slot::Home, &base)
+            .unwrap()
+            .commit(&base, false, Operation::Save)
+            .unwrap();
+        cfg.bitrate_ceiling_kbps = 5000;
+        cfg.profile_prompts = true;
+        cfg.profile_bindings
+            .toggle(Context::RemoteAc, Slot::Home)
+            .unwrap();
+        let fixture = Detached::new(cfg.clone());
+        fixture.set_auth_state(AuthState::Authenticated);
+        let mut app = App::detached(
+            fixture.controllers.clone(),
+            SettingsStore::in_memory(cfg.clone()),
+        );
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Profiles);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        h.run_steps(3);
+        h.get_by_label("Review Home Wi-Fi").focus();
+        h.run_steps(2);
+        let ctx = h.ctx.clone();
+        assert!(h.state_mut().prepare_profile_launch(
+            &ctx,
+            Intent::Console {
+                server_id: "A".into(),
+                name: "Xbox".into()
+            },
+            Some(true)
+        ));
+        h.run_steps(3);
+        assert!(h.get_by_label("Cancel connection").is_focused());
+        assert!(
+            h.query_by_label("Apply saved setup and connect").is_none(),
+            "unknown current power cannot silently reuse the captured AC state"
+        );
+        let press = |h: &mut Harness<'_, App>, button: B| {
+            for buttons in [button, B::NONE] {
+                let ctx = h.ctx.clone();
+                let mut raw = std::mem::take(h.input_mut());
+                h.state_mut()
+                    .controller_input(&ctx, &mut raw, &pad_sample(buttons));
+                *h.input_mut() = raw;
+                h.run_steps(2);
+            }
+        };
+        press(&mut h, B::DPAD_DOWN);
+        assert!(
+            h.get_by_label("Use current settings and connect")
+                .is_focused()
+        );
+        press(&mut h, B::RIGHT_SHOULDER);
+        assert_eq!(h.state().nexus.dashboard.tab(), Tab::Settings);
+        press(&mut h, B::B);
+        h.run_steps(3);
+        assert!(h.query_by_label("Cancel connection").is_none());
+        assert!(h.get_by_label("Review Home Wi-Fi").is_focused());
+        assert_eq!(
+            h.state().nexus.dashboard.settings_section,
+            Some(SettingsSection::Profiles)
+        );
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        assert!(!fixture.stream_commands.try_iter().any(|c| matches!(
+            c,
+            StreamCommand::StartCloudStream { .. } | StreamCommand::StartHomeStream { .. }
+        )));
+    }
+
+    #[test]
     fn controller_settings_changes_are_saved() {
         let dir = temp_path("hud");
         let path = dir.join("settings.json");
@@ -2454,6 +2535,38 @@ mod tests {
         h.render()
             .unwrap()
             .save(out.join("session-profile-review.png"))
+            .unwrap();
+        drop(h);
+        reviewed.profile_prompts = true;
+        reviewed
+            .profile_bindings
+            .toggle(
+                crate::profile_matching::Context::RemoteAc,
+                crate::session_profiles::Slot::Home,
+            )
+            .unwrap();
+        *app.controllers.settings.write() = reviewed;
+        assert!(app.prepare_profile_launch(
+            &egui::Context::default(),
+            crate::profile_matching::Intent::Console {
+                server_id: "fixture-console".into(),
+                name: "Fixture Xbox".into()
+            },
+            Some(true)
+        ));
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .wgpu()
+            .build_ui(|ui| {
+                app.profile_launch_window(ui.ctx(), Some(true));
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(6);
+        h.render()
+            .unwrap()
+            .save(out.join("profile-before-connection.png"))
             .unwrap();
     }
 

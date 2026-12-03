@@ -26,6 +26,9 @@ settings automatically; learned profiles and full calibration remain planned.
 [Manual session profiles](docs/SESSION_PROFILES.md) save reviewed home/hotspot/cloud/
 battery setups, with a persistent Previous setup for restoring stream/render requests.
 
+Optional [source/power profile prompts](docs/PROFILE_MATCHING.md) offer remembered
+setups before fresh connections, with explicit acceptance and a current-settings override.
+
 ## What it does
 
 * **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large

@@ -97,6 +97,11 @@ pub enum DashAction {
     RefreshLibrary,
     ApplySettings(AppSettings),
     OpenAdvancedSettings,
+    SetProfilePrompts(bool),
+    BindProfile {
+        review: Box<crate::session_profiles::Review>,
+        context: crate::profile_matching::Context,
+    },
     ResetIntelligence,
     DismissIntelligence,
     ApplyIntelligence,
@@ -153,6 +158,7 @@ pub struct Dashboard {
     /// The last focused widget per tab, restored when coming back.
     focus_memory: std::collections::HashMap<Tab, Id>,
     pending_focus: bool,
+    external_return_focus: Option<Id>,
     /// Category filter on the Cloud Gaming screen.
     pub category: Option<String>,
     pub settings_section: Option<screens::SettingsSection>,
@@ -185,6 +191,7 @@ impl Dashboard {
             bg: Background::default(),
             focus_memory: Default::default(),
             pending_focus: true,
+            external_return_focus: None,
             category: None,
             settings_section: None,
             profile_review: None,
@@ -211,6 +218,16 @@ impl Dashboard {
         self.details = None;
         self.details_return_focus = None;
         self.details_search = None;
+        self.pending_focus = true;
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+    }
+
+    pub fn restore_external_focus(&mut self, ctx: &egui::Context, id: Option<Id>) {
+        self.external_return_focus = id;
         self.pending_focus = true;
         ctx.memory_mut(|m| {
             if let Some(id) = m.focused() {
@@ -428,8 +445,14 @@ impl Dashboard {
             ui.ctx().request_repaint();
         }
         // Restore or establish focus after a screen change.
-        if self.pending_focus && self.wifi.is_none() && !changed_during_layout {
-            let remembered = if self.tab == Tab::Settings
+        if self.pending_focus
+            && self.wifi.is_none()
+            && !changed_during_layout
+            && ui.ctx().memory(|m| m.allows_interaction(ui.layer_id()))
+        {
+            let remembered = if self.external_return_focus.is_some() {
+                self.external_return_focus.take()
+            } else if self.tab == Tab::Settings
                 && self.settings_section == Some(screens::SettingsSection::Profiles)
                 && self.profile_review.is_none()
                 && self.profile_return_focus.is_some()

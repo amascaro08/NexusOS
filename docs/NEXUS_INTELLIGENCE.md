@@ -60,6 +60,13 @@ and a persistent Previous setup backup. It works independently of the adviser an
 stores no network identifiers. See [SESSION_PROFILES.md](SESSION_PROFILES.md).
 These are manual presets, not learned outcomes or automatic network associations.
 
+## Remembered source/power preferences (v0.3.2)
+
+[Profile prompts](PROFILE_MATCHING.md) offer a manually remembered setup before a
+fresh connection using known power/source context. They are optional and require
+confirmation, with a current-settings override. This does not implement learning,
+automatic trial tuning or comparative hardware calibration.
+
 ## Remaining Phase Two work
 
 Automatic adjustments require additional observation/cooldown/rollback acceptance

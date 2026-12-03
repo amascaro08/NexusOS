@@ -156,3 +156,14 @@ publishing them. Write failures retain current settings; concurrent edits trigge
 restoration of the current document and explicit error reporting. No lock spans I/O.
 The dashboard owns review/return-focus state; B and category changes retire old
 focus targets. There is no automatic selection or extra background workload.
+
+## Pre-launch profile prompts (v0.3.2)
+
+`profile_matching.rs` uses four fixed source/power contexts and compatible saved-slot
+bindings. Dashboard launch intents can create a pending in-memory modal before any
+stream/wake command. Cancel preserves the original dashboard route and focus. Apply
+rechecks context/settings/auth/busy state, commits through the existing profile
+transaction, then dispatches the original action once with prompt bypass. Explicit
+current-settings override uses that same original route. Reconnect/sleep recovery
+commands bypass this dashboard-only feature. Power comes from the existing snapshot;
+unknown readings never imply AC or battery. No network identity matching is added.

@@ -200,6 +200,9 @@ struct NexusGroup {
     stutter_threshold_ms: Option<u32>,
     #[serde(deserialize_with = "crate::session_profiles::forgiving")]
     session_profiles: crate::session_profiles::Profiles,
+    profile_prompts: Option<bool>,
+    #[serde(deserialize_with = "crate::profile_matching::forgiving")]
+    profile_bindings: crate::profile_matching::Bindings,
     intelligence_enabled: Option<bool>,
     intelligence_preference: Option<String>,
 }
@@ -271,6 +274,8 @@ impl SettingsFile {
                 auto_submit_stutters: Some(s.auto_submit_stutters),
                 stutter_threshold_ms: Some(s.stutter_threshold_ms),
                 session_profiles: s.session_profiles,
+                profile_prompts: Some(s.profile_prompts),
+                profile_bindings: s.profile_bindings,
                 intelligence_enabled: Some(s.intelligence_enabled),
                 intelligence_preference: Some(s.intelligence_preference.id().into()),
             },
@@ -360,6 +365,8 @@ impl SettingsFile {
                 _ => "balanced".into(),
             },
             session_profiles: self.nexus.session_profiles,
+            profile_prompts: self.nexus.profile_prompts.unwrap_or(false),
+            profile_bindings: self.nexus.profile_bindings,
             intelligence_enabled: self.nexus.intelligence_enabled.unwrap_or(false),
             intelligence_preference: crate::intelligence::Preference::from_id(
                 self.nexus
@@ -705,6 +712,8 @@ mod tests {
             pacing_preference: "smooth".into(),
             auto_submit_stutters: true,
             stutter_threshold_ms: 100,
+            profile_prompts: true,
+            profile_bindings: Default::default(),
             session_profiles: Default::default(),
             intelligence_enabled: true,
             intelligence_preference: crate::intelligence::Preference::Smoothness,

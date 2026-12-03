@@ -20,6 +20,7 @@ pub mod library;
 pub mod network_check;
 pub mod output_timing;
 pub mod presentation;
+pub mod profile_matching;
 pub mod profiles;
 pub mod providers;
 pub mod reporting;
