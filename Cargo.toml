@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["vendor/egui-wgpu"]
 members = [
     "crates/nexus-xbox",
     "crates/nexus-app",
@@ -14,8 +15,11 @@ members = [
 ]
 default-members = ["crates/nexus-app"]
 
+[patch.crates-io]
+egui-wgpu = { path = "vendor/egui-wgpu" }
+
 [workspace.package]
-version = "0.1.42"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.99"

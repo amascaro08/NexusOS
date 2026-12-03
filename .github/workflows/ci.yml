@@ -49,6 +49,8 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/nexusos --smoke --windowed
       - name: Dashboard screenshots
         run: cargo test --locked -p nexus-app render_dashboard_screens -- --ignored
+      - name: Independent display rollback (simulated KScreen, exact Linux binary)
+        run: NEXUSOS_TEST_BINARY="$PWD/target/debug/nexusos" python3 -m unittest discover -s tests/display -v
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dashboard-screenshots

@@ -80,6 +80,8 @@ jobs:
             ./target/release/nexusos --smoke --windowed
       - name: AppImage
         run: bash packaging/appimage/build-appimage.sh target/release/nexusos "${{ steps.version.outputs.version }}" dist
+      - name: Independent display rollback (release binary, simulated KScreen)
+        run: NEXUSOS_TEST_BINARY="$PWD/target/release/nexusos" python3 -m unittest discover -s tests/display -v
       - name: Validate AppImage
         run: |
           app="dist/NexusOS-v${{ steps.version.outputs.version }}-linux-x86_64.AppImage"

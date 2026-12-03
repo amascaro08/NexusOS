@@ -36,6 +36,8 @@ cp "$APPDIR/usr/share/applications/$ID.desktop" "$APPDIR/$ID.desktop"
 cp "$ROOT/assets/icons/nexusos-256.png" "$APPDIR/$ID.png"
 ln -sf "$ID.png" "$APPDIR/.DirIcon"
 install -m 0644 "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/usr/share/licenses/nexusos/"
+mkdir -p "$APPDIR/usr/share/licenses/nexusos/egui-wgpu"
+install -m 0644 "$ROOT/vendor/egui-wgpu/LICENSE-MIT" "$ROOT/vendor/egui-wgpu/LICENSE-APACHE" "$APPDIR/usr/share/licenses/nexusos/egui-wgpu/"
 mkdir -p "$APPDIR/usr/share/nexusos"
 install -m 0755 "$ROOT/packaging/linux/nexusos-install.sh" "$ROOT/packaging/linux/nexusos-session" \
   "$APPDIR/usr/share/nexusos/"

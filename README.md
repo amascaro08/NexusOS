@@ -14,6 +14,11 @@ ASUS ROG Ally on Bazzite.
 
 Stutter reporting is available as an opt-in enhancement: [setup, privacy and limits](docs/STUTTER_REPORTING.md).
 
+v0.2.0 consolidates streaming diagnostics and optional tuning. See the
+[Phase One inventory and limits](docs/PHASE_ONE_COMPLETION.md) and
+[release test/rollback instructions](CHANGELOG.md). Hardware performance gains
+remain to be measured on the original Ally; the stable native path stays available.
+
 ## What it does
 
 * **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large

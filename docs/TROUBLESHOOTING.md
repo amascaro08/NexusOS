@@ -1,5 +1,21 @@
 # Troubleshooting
 
+## v0.2.0 reporting and display checks
+
+For a reporting 401, use the explicit GitHub sign-in test in Diagnostics. Replace
+expired/rejected credentials in the local reporting setup, then retry after the
+shown cooldown. The local secure-storage check is distinct from GitHub accepting
+the credential. Never send the token in a screenshot, issue or diagnostic export.
+The sign-in test creates no issue; actual report submission remains opt-in and
+is deferred during gameplay. Preview/export remains available after a failed upload.
+
+Refresh controls require detected advertised modes in supported KDE Desktop with
+one active output. Unconfirmed changes revert after 15 seconds. If the display
+service itself fails, recover using the OS display tools; the guardian cannot repair
+an unavailable compositor. Automatic switching is unavailable in Gamescope, where
+Bazzite's supported controls should be used. See INSTALLATION.md for application
+rollback if the new build cannot launch.
+
 ## Remote Play works downstairs but fails upstairs on mesh Wi-Fi
 
 Internet access does not prove the Ally can reach the Xbox across mesh nodes. First

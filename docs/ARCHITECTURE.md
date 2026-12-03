@@ -90,12 +90,27 @@ console; the UI poller takes over navigation. See [ROG_ALLY_CONTROLS.md](ROG_ALL
 
 ## Video path
 
+The v0.2.0 Phase One milestone adds independently gated RTP timestamp pacing
+to the existing pacer worker (bounded decoded queue 3, existing input channel 2).
+Legacy pacing/default direct output remain selectable; no compressed references are
+dropped by the scheduler. Adaptive receiver recovery/bitrate runs on existing media
+ticks and REMB intervals, with no additional worker or polling timer. Hidden streams
+retain media/watchdog progress while frame-driven UI repaint requests are suppressed.
+See [completion limits and acceptance](PHASE_ONE_COMPLETION.md).
+
 The decode thread produces NV12 in CPU memory (software decode, or VA-API with
 `av_hwframe_transfer_data`), the UI thread uploads it and converts/upscales on the GPU.
 This is one GPU→CPU→GPU round trip per frame with VA-API; experimental opt-in DMA-BUF export/import also exists with copy fallback; its
 original Ally validation remains pending (see
 [ADR 0003](adr/0003-video-path.md)). The ambient-RGB sampler reads a 48×27 thumbnail from the
 same NV12 buffers at 5 Hz when enabled.
+
+The optional presentation observer runs inside the existing surface owner, resolving
+requests against actual capabilities and recording queue/request boundaries without
+claiming display feedback. A separate KScreen guardian handles supported Desktop
+refresh previews/restoration; unsupported Gamescope switching is refused. Platform
+workers collect sparse read-only load sensors and restore verified thread priorities.
+Fresh RTT queries run asynchronously on the existing WebRTC runtime.
 
 ## Decisions
 
@@ -104,6 +119,7 @@ same NV12 buffers at 5 Hz when enabled.
 * [ADR 0003 — Video path and FFmpeg build](adr/0003-video-path.md)
 * [ADR 0004 — Frontend technology (egui/wgpu)](adr/0004-frontend.md)
 * [ADR 0005 — User-local Bazzite integration](adr/0005-bazzite-session.md)
+* [ADR 0006 — Presentation observation](adr/0006-presentation-observation.md)
 
 ## Output measurement boundaries
 
@@ -114,6 +130,8 @@ Native complete-AU FFmpeg and VideoToolbox output now preserve verified input co
 through fallback, the existing pacer and mailbox. Missing/evicted metadata stays unknown.
 Mailbox acquisition/residence, unread overwrites and CPU GPU-preparation time are
 now observed. Known old-generation output is rejected at mailbox/render admission
-boundaries. Actual GPU submission, compositor presentation and display scanout remain
-unavailable; this does not introduce timestamp-based pacing.
+boundaries. v0.2.0 observes actual root-window GPU queue submissions and present
+requests through the existing surface owner; these include UI work and are not
+uniquely presented video. Compositor presentation and display scanout remain
+unavailable. RTP timestamp pacing is independently optional.
 See [performance instrumentation](PERFORMANCE_INSTRUMENTATION.md).

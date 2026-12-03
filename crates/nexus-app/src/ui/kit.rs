@@ -476,6 +476,8 @@ pub fn radio_card(ui: &mut Ui, selected: bool, title: &str, subtitle: &str) -> R
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, title));
     pointer(&response);
+    // Register offscreen rows too: directional focus must be able to reveal them.
+    focus_ring(ui, &response, rect, CornerRadius::same(12));
     if ui.is_rect_visible(rect) {
         let t = hover_t(ui, response.id, response.hovered());
         let radius = CornerRadius::same(12);
@@ -493,7 +495,6 @@ pub fn radio_card(ui: &mut Ui, selected: bool, title: &str, subtitle: &str) -> R
                 StrokeKind::Inside,
             );
         }
-        focus_ring(ui, &response, rect, radius);
         let left = rect.left() + 20.0;
         if subtitle.is_empty() {
             ui.painter().text(

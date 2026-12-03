@@ -96,6 +96,17 @@ sounds are synthesised at runtime. No Microsoft or Xbox assets are bundled.
 
 ## Rust dependencies
 
+NexusOS vendors the same **egui-wgpu 0.37.0** dependency under
+`vendor/egui-wgpu`, licensed **MIT OR Apache-2.0**, with optional surface/queue
+observer hooks. This preserves egui/wgpu rendering and adapter selection; it exposes
+configuration/capabilities and submission/request boundaries without claiming display
+feedback. The published crate records upstream revision
+`7c0b40402271e8d40cda69f87cf3c2617c2e4382`; its registry checksum was
+`0309cbe1febed48af5b974e4bcc424b35e9664863a4d402697147b57a488c864`.
+Upstream: <https://github.com/emilk/egui>. Licence texts are retained in
+`vendor/egui-wgpu/LICENSE-MIT` and `LICENSE-APACHE`, and included in Linux packages.
+See `vendor/egui-wgpu/NEXUSOS_PATCH.md` for the exact scope and maintenance policy.
+
 Rust crate versions are pinned in `Cargo.lock`. `scripts/rust-licenses.sh` lists every
 crate with its declared licence; release CI attaches that list
 (`RUST_DEPENDENCY_LICENSES.txt`) to each GitHub Release. All dependencies are under

@@ -1,13 +1,25 @@
 # Development status
 
-_Last reviewed: 2026-12-02 · version 0.1.42 (hardware baseline: 0.1.24)_
+_Last reviewed: 2026-12-03 · version 0.2.0_
+
+v0.2.0 is the consolidated Phase One software milestone: native measured network
+inputs, independently gated pacing/recovery/bitrate policies, truthful presentation
+capabilities and boundaries, supported KDE refresh with independent rollback,
+background/priority lifecycle improvements and GitHub report 401 recovery.
+The working native path is preserved. Experiments remain off by default.
+
+[Phase One completion and acceptance](PHASE_ONE_COMPLETION.md) records implemented
+features, unsupported capabilities and owner hardware tests. Gamescope refresh
+switching, actual compositor/display timing and measured Ally performance are not
+claimed. Follow the release checklist before choosing new defaults.
 
 v0.1.42: coherent playback revisions and stream-epoch
 admission prevent old queued Smooth output from replacing newer direct output across
 mode changes. Identical settings preserve scheduling; new contexts clear old cadence
 and backlog. Local validation: 982 Rust tests and nine packaging tests pass, with
-formatting/clippy passing under the existing macOS warnings. Linux CI and original
-Ally transition/reconnect acceptance remain pending. See the v0.1.42 release checklist.
+formatting/clippy passing under the existing macOS warnings. Original Ally
+transition/reconnect acceptance remains pending. v0.1.42 was published after
+pre-merge Linux CI and package validation passed. See its release checklist.
 
 v0.1.41: discard pre-pause decoded pacer backlog when a
 replacement arrives after the existing idle-reset threshold. Reproductions fail before

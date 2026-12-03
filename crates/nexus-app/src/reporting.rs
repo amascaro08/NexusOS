@@ -21,6 +21,7 @@ pub enum Command {
     Wake,
     Configure(String),
     Probe,
+    CheckAuthentication,
     UseSavedOnDevice,
     ConfigureDevice(String),
     Forget,
@@ -36,6 +37,8 @@ struct Pending {
     report: StutterReport,
     attempted: bool,
     blocked: bool,
+    #[serde(default)]
+    rejection: Option<u16>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -285,6 +288,101 @@ fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     std::fs::rename(tmp, path).map_err(|_| "Cannot replace saved report".into())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuthError {
+    Rejected(u16, u64),
+    Unavailable,
+}
+trait ReportService {
+    fn authenticate(&self, runtime: &tokio::runtime::Handle, token: &str) -> Result<(), AuthError>;
+    fn submit(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        token: &str,
+        version: &str,
+        body: &str,
+    ) -> Result<String, UploadError>;
+}
+struct GitHubService;
+impl ReportService for GitHubService {
+    fn authenticate(&self, runtime: &tokio::runtime::Handle, token: &str) -> Result<(), AuthError> {
+        runtime.block_on(check_authentication("https://api.github.com/user", token))
+    }
+    fn submit(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        token: &str,
+        version: &str,
+        body: &str,
+    ) -> Result<String, UploadError> {
+        runtime.block_on(post(API, token, version, body))
+    }
+}
+fn rejection_message(code: u16) -> String {
+    match code {
+        401 => "GitHub did not accept the reporting credential (HTTP 401). Replace an expired, revoked or incorrect token in reporting setup, then test GitHub sign-in. The report remains local; Xbox sign-in is separate.".into(),
+        403 => "GitHub refused this request (HTTP 403). Check NexusOS repository access and Issues read/write permission, and respect any server cooldown. The report remains local.".into(),
+        404 => "GitHub could not access this repository with the reporting credential (HTTP 404). Check the selected repository and token access. The report remains local.".into(),
+        429 => "GitHub is throttling requests (HTTP 429). The report remains local until the server cooldown ends.".into(),
+        _ => format!("GitHub rejected the report (HTTP {code}); it remains local. Check reporting setup and report validity."),
+    }
+}
+async fn check_authentication(endpoint: &str, token: &str) -> Result<(), AuthError> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|_| AuthError::Unavailable)?;
+    let response = client
+        .get(endpoint)
+        .bearer_auth(token)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2026-03-10")
+        .header("User-Agent", "NexusOS-diagnostics")
+        .send()
+        .await
+        .map_err(|_| AuthError::Unavailable)?;
+    let code = response.status().as_u16();
+    if code == 200 {
+        return Ok(());
+    } // Never read/log/store the account response body.
+    if !matches!(code, 401 | 403 | 429) {
+        return Err(AuthError::Unavailable);
+    }
+    let retry = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+    let exhausted = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .is_some_and(|v| v == "0");
+    let reset = exhausted
+        .then(|| {
+            response
+                .headers()
+                .get("x-ratelimit-reset")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .flatten()
+        .unwrap_or(0);
+    let deadline = retry
+        .map(|s| now().saturating_add(s.max(60)))
+        .unwrap_or_else(|| {
+            if code == 429 {
+                now().saturating_add(60)
+            } else {
+                0
+            }
+        })
+        .max(reset);
+    Err(AuthError::Rejected(code, deadline))
+}
+
 fn run(
     rx: Receiver<Command>,
     dir: &Path,
@@ -294,6 +392,38 @@ fn run(
     status: &dyn Fn(String),
     credentials: &dyn Credentials,
 ) {
+    run_with_service(
+        rx,
+        dir,
+        runtime,
+        enabled,
+        streaming,
+        status,
+        ReportBackend {
+            credentials,
+            service: &GitHubService,
+        },
+    );
+}
+
+struct ReportBackend<'a> {
+    credentials: &'a dyn Credentials,
+    service: &'a dyn ReportService,
+}
+
+fn run_with_service(
+    rx: Receiver<Command>,
+    dir: &Path,
+    runtime: &tokio::runtime::Handle,
+    enabled: &AtomicBool,
+    streaming: &AtomicBool,
+    status: &dyn Fn(String),
+    backend: ReportBackend<'_>,
+) {
+    let ReportBackend {
+        credentials,
+        service,
+    } = backend;
     let pending_path = dir.join("latest.json");
     let ledger_path = dir.join("uploads.json");
     let (mut pending, mut ledger) =
@@ -308,6 +438,7 @@ fn run(
             }
         };
     let mut manual = false;
+    let mut next_auth_check = 0;
     loop {
         let may_retry = enabled.load(Ordering::Relaxed)
             && !streaming.load(Ordering::Relaxed)
@@ -330,6 +461,33 @@ fn run(
                 });
                 continue;
             }
+            Ok(Command::CheckAuthentication) => {
+                if streaming.load(Ordering::Relaxed) {
+                    status(
+                        "Finish the stream before checking GitHub sign-in; nothing was uploaded."
+                            .into(),
+                    );
+                    continue;
+                }
+                if now() < next_auth_check || now() < ledger.not_before {
+                    status("Wait for the GitHub check/server cooldown before checking again. Nothing uploaded.".into());
+                    continue;
+                }
+                next_auth_check = now().saturating_add(30);
+                status(match credentials.load() {
+                    Ok(token) if valid_token(&token) => match service.authenticate(runtime, &token) {
+                        Ok(()) => "GitHub accepted this credential. No report uploaded. Issues read/write access to NexusOS is checked when submitting a report.".into(),
+                        Err(AuthError::Rejected(code, deadline)) => {
+                            ledger.not_before = ledger.not_before.max(deadline);
+                            let _ = write(&ledger_path, &ledger);
+                            rejection_message(code)
+                        },
+                        Err(AuthError::Unavailable) => "Could not check GitHub sign-in. Nothing uploaded; check the connection and retry later.".into(),
+                    },
+                    _ => "No accessible valid-format reporting credential. Save one in setup before testing GitHub sign-in.".into(),
+                });
+                continue;
+            }
             Ok(Command::UseSavedOnDevice) => {
                 let result = credentials.load().and_then(|token| {
                     if !valid_token(&token) {
@@ -341,6 +499,7 @@ fn run(
                     && let Some(p) = &mut pending
                 {
                     p.blocked = false;
+                    p.rejection = None;
                     let _ = write(&pending_path, p);
                 }
                 status(result.map_or_else(|e| e, |()| "Credential saved in a private local file for Desktop and Gaming Mode. Upload preference unchanged.".into()));
@@ -368,6 +527,7 @@ fn run(
                 }
                 if let Some(p) = &mut pending {
                     p.blocked = false;
+                    p.rejection = None;
                     let _ = write(&pending_path, p);
                 }
                 status(
@@ -392,6 +552,7 @@ fn run(
                     report: *report,
                     attempted: same.is_some_and(|old| old.attempted),
                     blocked: same.is_some_and(|old| old.blocked),
+                    rejection: same.and_then(|old| old.rejection),
                 };
                 if p.report.markdown().is_err() || write(&pending_path, &p).is_err() {
                     status("Could not save the bounded stutter report; nothing uploaded.".into());
@@ -433,7 +594,7 @@ fn run(
                 status(if p.attempted {
                     "This report was already attempted. Check GitHub or the prior result before submitting another report.".into()
                 } else {
-                    "This report remains local; check GitHub reporting setup and the previous error.".into()
+                    p.rejection.map_or_else(|| "This report remains local; check GitHub reporting setup and the previous error.".into(), rejection_message)
                 });
             }
             continue;
@@ -465,6 +626,31 @@ fn run(
                 continue;
             }
         };
+        // Read-only authentication preflight cannot create an issue or consume a POST attempt.
+        // Discard the response body and keep all account information out of reports/logs.
+        match service.authenticate(runtime, &token) {
+            Ok(()) => {}
+            Err(AuthError::Rejected(code, deadline)) => {
+                p.blocked = code != 429;
+                p.rejection = Some(code);
+                ledger.not_before = ledger.not_before.max(deadline);
+                let _ = write(&pending_path, p);
+                let _ = write(&ledger_path, &ledger);
+                status(rejection_message(code));
+                continue;
+            }
+            Err(AuthError::Unavailable) => {
+                ledger.not_before = ledger.not_before.max(now().saturating_add(60));
+                let _ = write(&ledger_path, &ledger);
+                status("GitHub sign-in check unavailable; report remains local and no upload was attempted.".into());
+                continue;
+            }
+        }
+        if streaming.load(Ordering::Relaxed) {
+            manual = requested;
+            status("Report remains local; upload waits until the stream disconnects.".into());
+            continue;
+        }
         // Persist before POST: a crash or ambiguous timeout must never blindly create
         // the same public issue again. An unsuccessful report remains available locally.
         p.attempted = true;
@@ -474,15 +660,15 @@ fn run(
             continue;
         }
         status("Submitting structured stutter diagnostics to GitHub…".into());
-        let result = runtime.block_on(post(API, &token, &p.report.version, &body));
+        let result = service.submit(runtime, &token, &p.report.version, &body);
         drop(token);
         match result {
             Ok(url) => status(format!("Report submitted: {url}")),
             Err(UploadError::Rejected(code, retry_at)) => {
-                p.attempted = false; p.blocked = code != 429;
+                p.attempted = false; p.blocked = code != 429; p.rejection = Some(code);
                 ledger.not_before = ledger.not_before.max(retry_at);
                 let _ = write(&pending_path, p); let _ = write(&ledger_path, &ledger);
-                status(format!("GitHub rejected upload (HTTP {code}); report remains local. Check credential permissions or retry after the cooldown."));
+                status(rejection_message(code));
             }
             Err(UploadError::Uncertain) => status("Upload result is unknown. Report retained locally and will not be retried automatically; check GitHub before submitting it manually.".into()),
         }
@@ -540,6 +726,323 @@ async fn post(
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct NoNetwork;
+    impl ReportService for NoNetwork {
+        fn authenticate(&self, _: &tokio::runtime::Handle, _: &str) -> Result<(), AuthError> {
+            panic!("Unexpected network authentication in an isolated test")
+        }
+        fn submit(
+            &self,
+            _: &tokio::runtime::Handle,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<String, UploadError> {
+            panic!("Unexpected issue submission in an isolated test")
+        }
+    }
+    fn run(
+        rx: Receiver<Command>,
+        dir: &Path,
+        runtime: &tokio::runtime::Handle,
+        enabled: &AtomicBool,
+        streaming: &AtomicBool,
+        status: &dyn Fn(String),
+        credentials: &dyn Credentials,
+    ) {
+        run_with_service(
+            rx,
+            dir,
+            runtime,
+            enabled,
+            streaming,
+            status,
+            ReportBackend {
+                credentials,
+                service: &NoNetwork,
+            },
+        );
+    }
+
+    struct FakeCredential(parking_lot::Mutex<String>);
+    impl Credentials for FakeCredential {
+        fn load(&self) -> Result<String, String> {
+            Ok(self.0.lock().clone())
+        }
+        fn save(&self, value: &str) -> Result<(), String> {
+            *self.0.lock() = value.to_owned();
+            Ok(())
+        }
+        fn remove(&self) -> Result<(), String> {
+            panic!("not requested")
+        }
+    }
+    #[derive(Default)]
+    struct FakeService {
+        checks: std::sync::atomic::AtomicUsize,
+        posts: std::sync::atomic::AtomicUsize,
+    }
+    impl ReportService for FakeService {
+        fn authenticate(&self, _: &tokio::runtime::Handle, token: &str) -> Result<(), AuthError> {
+            self.checks.fetch_add(1, Ordering::Relaxed);
+            if token.ends_with('a') {
+                Err(AuthError::Rejected(401, 0))
+            } else {
+                Ok(())
+            }
+        }
+        fn submit(
+            &self,
+            _: &tokio::runtime::Handle,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<String, UploadError> {
+            self.posts.fetch_add(1, Ordering::Relaxed);
+            Ok("https://github.com/amascaro08/NexusOS/issues/1".into())
+        }
+    }
+
+    #[test]
+    fn rejected_authentication_never_posts_or_consumes_an_upload_attempt_and_replacement_recovers()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let credentials = FakeCredential(parking_lot::Mutex::new(format!(
+            "github_pat_{}",
+            "a".repeat(40)
+        )));
+        let service = FakeService::default();
+        let messages = parking_lot::Mutex::new(Vec::new());
+        for phase in 0..2 {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            if phase == 0 {
+                let report = fixture_report();
+                tx.send(Command::SubmitReport(Box::new(report.clone())))
+                    .unwrap();
+                tx.send(Command::Capture(Box::new(report))).unwrap();
+                tx.send(Command::Submit).unwrap();
+            } else {
+                tx.send(Command::Configure(format!("github_pat_{}", "b".repeat(40))))
+                    .unwrap();
+                tx.send(Command::Submit).unwrap();
+                tx.send(Command::Submit).unwrap(); // A success must not be blindly repeated.
+            }
+            drop(tx);
+            run_with_service(
+                rx,
+                dir.path(),
+                runtime.handle(),
+                &AtomicBool::new(false),
+                &AtomicBool::new(false),
+                &|s| messages.lock().push(s),
+                ReportBackend {
+                    credentials: &credentials,
+                    service: &service,
+                },
+            );
+            let pending = read::<Pending>(&dir.path().join("latest.json"))
+                .unwrap()
+                .unwrap();
+            let ledger = read::<Ledger>(&dir.path().join("uploads.json"))
+                .unwrap()
+                .unwrap_or_default();
+            if phase == 0 {
+                assert!(!pending.attempted && pending.blocked);
+                assert_eq!(pending.rejection, Some(401));
+                assert!(ledger.attempts.is_empty());
+                assert_eq!(service.posts.load(Ordering::Relaxed), 0);
+            } else {
+                assert!(pending.attempted && !pending.blocked);
+                assert_eq!(pending.rejection, None);
+                assert_eq!(ledger.attempts.len(), 1);
+                assert_eq!(service.posts.load(Ordering::Relaxed), 1);
+            }
+        }
+        assert_eq!(service.checks.load(Ordering::Relaxed), 2);
+        let messages = messages.lock();
+        assert!(messages.iter().any(|m| m.contains("HTTP 401")));
+        assert!(messages.iter().any(|m| m.contains("Report submitted")));
+        assert!(messages.iter().all(|m| !m.contains("github_pat_")));
+    }
+
+    #[test]
+    fn authentication_check_is_explicit_read_only_rate_limited_and_deferred_during_play() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Command::CheckAuthentication).unwrap();
+        drop(tx);
+        let messages = parking_lot::Mutex::new(Vec::new());
+        run(
+            rx,
+            dir.path(),
+            runtime.handle(),
+            &AtomicBool::new(false),
+            &AtomicBool::new(true),
+            &|s| messages.lock().push(s),
+            &NoCredentials,
+        );
+        assert!(
+            messages
+                .lock()
+                .iter()
+                .any(|m| m.contains("Finish the stream"))
+        );
+        let credentials = FakeCredential(parking_lot::Mutex::new(format!(
+            "github_pat_{}",
+            "b".repeat(40)
+        )));
+        let service = FakeService::default();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Command::CheckAuthentication).unwrap();
+        tx.send(Command::CheckAuthentication).unwrap();
+        drop(tx);
+        run_with_service(
+            rx,
+            dir.path(),
+            runtime.handle(),
+            &AtomicBool::new(false),
+            &AtomicBool::new(false),
+            &|s| messages.lock().push(s),
+            ReportBackend {
+                credentials: &credentials,
+                service: &service,
+            },
+        );
+        assert_eq!(service.checks.load(Ordering::Relaxed), 1);
+        assert_eq!(service.posts.load(Ordering::Relaxed), 0);
+        assert!(!dir.path().join("uploads.json").exists());
+        assert!(
+            messages
+                .lock()
+                .iter()
+                .any(|m| m.contains("GitHub accepted"))
+        );
+    }
+
+    #[test]
+    fn gameplay_start_during_authentication_defers_the_post_and_preserves_manual_intent() {
+        struct StartsPlaying {
+            checks: std::sync::atomic::AtomicUsize,
+            posts: std::sync::atomic::AtomicUsize,
+            streaming: std::sync::Arc<AtomicBool>,
+            checked: Sender<()>,
+        }
+        impl ReportService for StartsPlaying {
+            fn authenticate(&self, _: &tokio::runtime::Handle, _: &str) -> Result<(), AuthError> {
+                if self.checks.fetch_add(1, Ordering::Relaxed) == 0 {
+                    self.streaming.store(true, Ordering::Relaxed);
+                    self.checked.send(()).unwrap();
+                }
+                Ok(())
+            }
+            fn submit(
+                &self,
+                _: &tokio::runtime::Handle,
+                _: &str,
+                _: &str,
+                _: &str,
+            ) -> Result<String, UploadError> {
+                assert!(!self.streaming.load(Ordering::Relaxed));
+                self.posts.fetch_add(1, Ordering::Relaxed);
+                Ok("https://github.com/amascaro08/NexusOS/issues/1".into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let streaming = Arc::new(AtomicBool::new(false));
+        let (checked, ready) = crossbeam_channel::bounded(1);
+        let service = Arc::new(StartsPlaying {
+            checks: std::sync::atomic::AtomicUsize::new(0),
+            posts: std::sync::atomic::AtomicUsize::new(0),
+            streaming: streaming.clone(),
+            checked,
+        });
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let path = dir.path().to_owned();
+        let handle = runtime.handle().clone();
+        let backend = service.clone();
+        let active = streaming.clone();
+        let worker = std::thread::spawn(move || {
+            let credentials = FakeCredential(parking_lot::Mutex::new(format!(
+                "github_pat_{}",
+                "b".repeat(40)
+            )));
+            run_with_service(
+                rx,
+                &path,
+                &handle,
+                &AtomicBool::new(false),
+                &active,
+                &|_| {},
+                ReportBackend {
+                    credentials: &credentials,
+                    service: &*backend,
+                },
+            );
+        });
+        tx.send(Command::SubmitReport(Box::new(fixture_report())))
+            .unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (flushed, done) = crossbeam_channel::bounded(1);
+        tx.send(Command::Flush(flushed)).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(service.posts.load(Ordering::Relaxed), 0);
+        streaming.store(false, Ordering::Relaxed);
+        tx.send(Command::Wake).unwrap();
+        let (flushed, done) = crossbeam_channel::bounded(1);
+        tx.send(Command::Flush(flushed)).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        assert_eq!(service.posts.load(Ordering::Relaxed), 1);
+        assert_eq!(service.checks.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn authentication_http_uses_get_and_discards_profile_data_with_specific_401_and_cooldown()
+    {
+        use std::io::{Read, Write};
+        for code in [200, 401, 403, 429, 500] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let endpoint = format!("http://{}/user", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let mut buf = [0; 2048];
+                    let n = stream.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    request.extend_from_slice(&buf[..n]);
+                    assert!(request.len() < 16000);
+                }
+                let request = String::from_utf8(request).unwrap();
+                assert!(request.starts_with("GET /user HTTP/1.1"));
+                let body = "{\"login\":\"must-not-be-retained\"}";
+                let response = format!(
+                    "HTTP/1.1 {code} Test\r\nContent-Length: {}\r\nRetry-After: 120\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+            });
+            let started = now();
+            let result = check_authentication(&endpoint, "test-credential").await;
+            match code {
+                200 => assert_eq!(result, Ok(())),
+                401 | 403 | 429 => assert!(
+                    matches!(result,Err(AuthError::Rejected(actual,deadline)) if actual==code && deadline>=started+120)
+                ),
+                _ => assert_eq!(result, Err(AuthError::Unavailable)),
+            }
+            assert!(!format!("{result:?}").contains("must-not-be-retained"));
+            server.join().unwrap();
+        }
+    }
+
     struct NoCredentials;
     impl Credentials for NoCredentials {
         fn load(&self) -> Result<String, String> {
@@ -572,6 +1075,7 @@ mod tests {
                         report: report.clone(),
                         attempted: true,
                         blocked: false,
+                        rejection: None,
                     },
                 )
                 .unwrap();
@@ -649,6 +1153,7 @@ mod tests {
                 report: old,
                 attempted: false,
                 blocked: false,
+                rejection: None,
             },
         )
         .unwrap();
@@ -938,6 +1443,7 @@ mod tests {
                 report: monitor.finish().unwrap(),
                 attempted: true,
                 blocked: false,
+                rejection: None,
             },
         )
         .unwrap();
@@ -981,6 +1487,7 @@ mod tests {
                 report: monitor.finish().unwrap(),
                 attempted: false,
                 blocked: false,
+                rejection: None,
             },
         )
         .unwrap();
@@ -1014,7 +1521,15 @@ mod tests {
     #[tokio::test]
     async fn issue_post_uses_expected_payload_and_respects_server_backoff() {
         use std::io::{Read, Write};
-        for (code, expected_success) in [(201, true), (429, false), (500, false)] {
+        for (code, expected_success) in [
+            (201, true),
+            (401, false),
+            (403, false),
+            (404, false),
+            (422, false),
+            (429, false),
+            (500, false),
+        ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let endpoint = format!("http://{}/issues", listener.local_addr().unwrap());
             let server = std::thread::spawn(move || {
@@ -1059,9 +1574,9 @@ mod tests {
             )
             .await;
             assert_eq!(result.is_ok(), expected_success);
-            if code == 429 {
+            if matches!(code, 401 | 403 | 404 | 422 | 429) {
                 assert!(
-                    matches!(result, Err(UploadError::Rejected(429, at)) if at >= started + 120)
+                    matches!(result, Err(UploadError::Rejected(actual, at)) if actual == code && at >= started + 120)
                 );
             }
             if code == 500 {

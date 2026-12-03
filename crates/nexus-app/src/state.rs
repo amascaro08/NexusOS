@@ -235,6 +235,7 @@ pub struct StreamSnapshot {
     pub stats: StreamingStatsSnapshot,
     pub pipeline_stats_ready: bool,
     pub startup_history: nexus_stream::startup::History,
+    pub startup_preparation: Option<nexus_stream::startup::Preparation>,
     pub input_source: InputSourceStats,
     pub input_path: Option<nexus_stream::orchestrator::InputPathStats>,
     /// Local request captured at launch; not server acknowledgement.
@@ -250,11 +251,15 @@ pub struct StreamSnapshot {
     /// `videoFrameSerial`: increments on mailbox publication after optional pacing;
     /// not mailbox consumption, GPU rendering or presentation. Zero until first publish.
     pub video_frame_serial: u64,
+    pub video_visible: Option<bool>,
     /// Decoder callback outputs before the optional frame pacer.
     pub decoded_available_serial: u64,
     /// Cumulative bounded-pacer input drops since application start, not frame loss.
     pub pacer_input_drops: u64,
     pub pacer_evictions: u64,
+    pub timestamp_pacing_stats: crate::timestamp_pacer::Stats,
+    pub audio_health: Option<AudioHealth>,
+    pub presentation: Option<crate::presentation::Snapshot>,
     pub output_timing: crate::output_timing::OutputStats,
     pub mailbox_stats: Option<nexus_media::MailboxStats>,
     /// `outputHeight` / `upscaled` as reported by the renderer.
@@ -360,6 +365,9 @@ pub enum StreamCommand {
     },
     ReleaseAll,
     SetInputFocused(bool),
+    /// Suppress per-frame UI work while streaming behind the dashboard. Media,
+    /// watchdog and network work continue; returning mirrors the latest frame.
+    SetVideoVisible(bool),
     /// Reported by the stream view after the renderer ran (`setOutput`). `present_ms` is
     /// the renderer's last present latency (see [`StreamSnapshot::present_ms`]);
     /// `upscaler_label` is the renderer's HUD suffix (see [`StreamSnapshot::upscaler_label`]).
@@ -374,6 +382,15 @@ pub enum StreamCommand {
 }
 
 pub type StreamHandle = Handle<StreamSnapshot, StreamCommand>;
+
+/// App-lifetime atomic audio counters, sampled on the existing one-Hz host gate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioHealth {
+    /// Output samples zero-filled by the callback when its ring ran dry.
+    pub underrun_samples: u64,
+    /// Chunks omitted for ring capacity or device-open failure; not solely overflow.
+    pub dropped_chunks: u64,
+}
 
 /// Where the stream view gets decoded frames: the reader half of the media mailbox.
 /// Only the UI thread locks it, once per frame.
@@ -400,6 +417,9 @@ pub struct AppSettings {
     pub vibration_intensity: f64,
     /// New in the Rust port: "immediate" (default for the stream view) | "fifo".
     pub present_mode: String,
+    /// wgpu request, not a measurement of the compositor's queue depth.
+    pub desired_frame_latency: u32,
+    pub match_stream_refresh: bool,
     /// New in the Rust port: FSR sharpness 0..2 and an upscaler on/off switch.
     pub upscale_enabled: bool,
     /// Local GPU output target height (1080, 1440 or 2160).
@@ -453,6 +473,12 @@ pub struct AppSettings {
     pub auto_reconnect: bool,
     /// Hold one frame back for evenly spaced frames (about one frame of extra delay).
     pub smooth_playback: bool,
+    /// Experimental receiver network policy, applied on the next connection.
+    pub adaptive_network: bool,
+    /// 0 uses the selected profile ceiling; never raises that profile's ceiling.
+    pub bitrate_ceiling_kbps: u32,
+    pub timestamp_pacing: bool,
+    pub pacing_preference: String,
     /// Turn Wi-Fi power saving off while streaming (needs `nexusos --enable-wifi-tuning`).
     pub wifi_tuning: bool,
     /// Explicit opt-in to public, structured GitHub diagnostics after a stream ends.
@@ -477,6 +503,8 @@ impl Default for AppSettings {
             trigger_sensitivity: 0.5,
             vibration_intensity: 1.0,
             present_mode: "immediate".into(),
+            desired_frame_latency: 1,
+            match_stream_refresh: false,
             upscale_enabled: true,
             upscale_height: 1080,
             sharpness: 0.25,
@@ -506,6 +534,10 @@ impl Default for AppSettings {
             stutter_threshold_ms: 50,
             auto_reconnect: true,
             smooth_playback: false,
+            adaptive_network: false,
+            bitrate_ceiling_kbps: 0,
+            timestamp_pacing: false,
+            pacing_preference: "balanced".into(),
         }
     }
 }

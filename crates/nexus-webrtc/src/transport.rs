@@ -81,6 +81,9 @@ pub trait MediaSink: Send {
     fn reset(&mut self);
     /// Latest pipeline statistics, merged into [`Transport::collect_stats`].
     fn stats(&self) -> StreamingStatsSnapshot;
+    /// Selected-pair STUN RTT from a bounded local stats query. Not application
+    /// input latency. None invalidates unavailable/stale observations.
+    fn network_rtt(&mut self, _rtt_ms: Option<f64>, _now_ms: u64) {}
 }
 
 /// Port of `WebRtcBridge`. Object-safe so the orchestrator can hold `Arc<dyn Transport>`.

@@ -1,5 +1,39 @@
 # Performance instrumentation
 
+## v0.2.0 consolidated instrumentation
+
+Preparation duration uses the controller's accepted-launch origin and has explicit
+ready/optional-token-missing/failed/cancelled outcomes. Per-attempt setup milestones
+retain their own attempt origin. The host separately records accepted launch → first
+**recorded accepted mailbox publication** using the existing bounded observation
+channel. It excludes UI command-queue delay, may overestimate the first publication
+when telemetry is omitted, and does not establish a visible/usable first picture.
+
+Optional timestamp-pacing counters describe decoded-frame scheduling/eviction and
+missed client release deadlines, not compositor deadlines. Experimental recovery
+windows are reported separately from packet-assembly time. Packets arriving after a
+NACK may be reordered originals: their delay and count are neither RTT nor confirmed
+retransmission success. Selected-pair STUN RTT is measured asynchronously with response freshness and expiry;
+RFC 3550 packet jitter is distinct from ordered buffer wait. The surface observer
+records concrete configured modes/capabilities and UI queue/request boundaries.
+KScreen reports refresh only on supported Desktop sessions. Actual compositor/display
+feedback remains unavailable. Requested wgpu queue latency 1/2 is not measured display
+latency. The full measured/estimated/unavailable inventory is in the completion guide.
+
+Heuristic event bands scale with requested FPS (not claimed source/display FPS).
+The configurable trigger still controls which anomalies create events. Pipeline
+severity is not a claim that an irregularity was perceptible. Hidden streams retain
+callback telemetry; host UI progress counters mirror at the existing one-Hz cadence
+until the stream is shown again. No per-frame redraw is required while hidden.
+
+Audio health is sampled from existing atomic output counters once per diagnostics
+window: output samples zero-filled on underrun and input chunks omitted for capacity
+or device-open failure. These are app-lifetime counts and can include startup; they
+do not establish audio latency, A/V drift or a cause for a contemporaneous video gap.
+Counter sampling does not take the audio-output mutex or change the realtime callback.
+
+See [the completion checklist](PHASE_ONE_COMPLETION.md) for limits and acceptance.
+
 ## Current output increment
 
 Five independent callback boundaries are observed:
@@ -49,17 +83,20 @@ limit. The latest summary is not historical per-event output evidence. No new id
 Older cached reports remain readable. Existing confidence/attribution rules are
 unchanged: a cadence gap alone does not prove Wi-Fi, GPU or display failure.
 
-## Remaining stage coverage
+## Stage coverage and limits
 
 - RTP timing/assembly/ordered release and paired decoder input queue/call timing exist.
 - Native FFmpeg complete-AU and VideoToolbox paths preserve verified input association.
   Arbitrary byte-stream parsing or a backend that omits metadata remains unknown.
 - Mailbox acquisition, exact unread overwrites and CPU GPU-preparation work are observed.
-  Separate texture-import/upload timings and actual render submission cadence remain
-  future work; existing render-completion age is an upper-bound estimate.
+  CPU preparation spans import/upload work as a combined boundary. The presentation
+  observer adds actual root-window queue submission/request cadence, including UI;
+  it cannot identify unique displayed video. Render-completion age is an upper-bound
+  estimate, not scanout timing.
 - Actual presentation/displayed FPS and compositor feedback are **unavailable**.
-- Adaptive pacing/jitter/bitrate changes depend on trustworthy observations and
-  deterministic impairment comparisons; this increment does not change those policies.
+- Optional v0.2.0 pacing/jitter/bitrate policies have deterministic impairment and
+  timing comparisons; defaults preserve existing behaviour. See the completion
+  inventory for measured network inputs and policy bounds.
 
 ## Hardware comparison
 

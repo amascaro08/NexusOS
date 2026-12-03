@@ -64,6 +64,7 @@ use parking_lot::Mutex;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::startup::{History, Outcome, Stage, Tracker};
 use crate::{Error, Result};
@@ -453,7 +454,7 @@ impl Shared {
         message.configure_device_capabilities(
             profile.width,
             profile.height,
-            profile.max_bitrate_kbps,
+            state.config.max_bitrate_kbps,
             state.config.preferred_frame_rate,
         );
         state.message = Some(message);
@@ -1579,6 +1580,9 @@ pub struct StreamSettings {
     /// `resolution_profile`; empty = no limit. A 1080p handheld gains nothing from a
     /// 1440p console stream but pays for it in bandwidth and stutter.
     pub home_max_resolution: String,
+    pub adaptive_network: bool,
+    pub recovery_preference: String,
+    pub bitrate_ceiling_kbps: u32,
 }
 
 impl Default for StreamSettings {
@@ -1591,6 +1595,9 @@ impl Default for StreamSettings {
             preferred_frame_rate: 60,
             hud_enabled: false,
             home_max_resolution: String::new(),
+            adaptive_network: false,
+            recovery_preference: "balanced".into(),
+            bitrate_ceiling_kbps: 0,
         }
     }
 }
@@ -1609,6 +1616,7 @@ struct ControllerState {
     stats: StreamingStatsSnapshot,
     stream_ended: bool,
     lpt_task: Option<JoinHandle<()>>,
+    preparation: crate::startup::PreparationTracker,
     /// NexusOS: the session is Remote Play to the user's console.
     home: bool,
 }
@@ -1677,6 +1685,7 @@ impl StreamController {
                 stats: StreamingStatsSnapshot::default(),
                 stream_ended: false,
                 lpt_task: None,
+                preparation: Default::default(),
             })),
             events: Mutex::new(events),
         };
@@ -1838,6 +1847,13 @@ impl StreamController {
         config.video_height_hint = profile.height;
         config.max_bitrate_kbps = profile.max_bitrate_kbps;
         config.max_video_bitrate_kbps = profile.max_bitrate_kbps;
+        if settings.bitrate_ceiling_kbps > 0 {
+            config.max_bitrate_kbps = config.max_bitrate_kbps.min(settings.bitrate_ceiling_kbps);
+            config.max_video_bitrate_kbps = config.max_bitrate_kbps;
+        }
+        config.adaptive_network = settings.adaptive_network;
+        config.recovery_preference = settings.recovery_preference.clone();
+        config.bitrate_ceiling_kbps = settings.bitrate_ceiling_kbps;
         self.orchestrator.set_config(config);
     }
 
@@ -1957,7 +1973,7 @@ impl StreamController {
     /// `GET /v6/servers/home`). Home sessions skip the cloud `/connect` (LPT) step: the
     /// xHome gsToken authorises the session on its own.
     pub fn start_home_stream(&self, server_id: &str, console_name: &str) {
-        {
+        let preparation_token = {
             let mut state = self.state.lock();
             if state.active {
                 tracing::warn!(
@@ -1974,7 +1990,8 @@ impl StreamController {
             state.stats = StreamingStatsSnapshot::default();
             state.active = true;
             state.home = true;
-        }
+            state.preparation.begin(Instant::now())
+        };
 
         self.orchestrator.clear_startup_history();
         self.refresh_preferences();
@@ -1984,6 +2001,11 @@ impl StreamController {
         let mut state = self.state.lock();
         state.input_active = false;
         if self.orchestrator.home_api().is_none() {
+            state.preparation.finish(
+                preparation_token,
+                crate::startup::PreparationOutcome::Failed,
+                Instant::now(),
+            );
             Self::set_error(
                 &mut state,
                 "Remote Play is not available for this account (no xHome token)".to_owned(),
@@ -2011,8 +2033,11 @@ impl StreamController {
                 },
                 None => String::new(),
             };
-            if !shared_state.lock().active {
-                return;
+            {
+                let mut state = shared_state.lock();
+                let outcome = if token.is_empty() { crate::startup::PreparationOutcome::WithoutOptionalToken }
+                    else { crate::startup::PreparationOutcome::Ready };
+                if !state.active || !state.preparation.finish(preparation_token, outcome, Instant::now()) { return; }
             }
             orchestrator.connect_stream(StreamKind::Home, &server_id, &token);
         });
@@ -2025,7 +2050,7 @@ impl StreamController {
     }
 
     pub fn start_cloud_stream(&self, title_id: &str, title_name: &str, hero_image: &str) {
-        {
+        let preparation_token = {
             let mut state = self.state.lock();
             if state.active {
                 tracing::warn!(
@@ -2042,7 +2067,8 @@ impl StreamController {
             state.wait_seconds = 0;
             state.stats = StreamingStatsSnapshot::default();
             state.active = true;
-        }
+            state.preparation.begin(Instant::now())
+        };
 
         self.orchestrator.clear_startup_history();
         self.refresh_preferences();
@@ -2055,6 +2081,11 @@ impl StreamController {
         Self::set_lifecycle(&mut state, StreamLifecycleState::StartingSession);
 
         let Some(auth) = self.auth.clone() else {
+            state.preparation.finish(
+                preparation_token,
+                crate::startup::PreparationOutcome::Failed,
+                Instant::now(),
+            );
             Self::set_error(&mut state, "Authentication service unavailable".to_owned());
             Self::set_lifecycle(&mut state, StreamLifecycleState::Failed);
             return;
@@ -2067,7 +2098,16 @@ impl StreamController {
             let result = auth.fetch_lpt_for_cloud_connect().await;
             {
                 let mut state = shared_state.lock();
-                if !state.active {
+                let outcome = if result.is_ok() {
+                    crate::startup::PreparationOutcome::Ready
+                } else {
+                    crate::startup::PreparationOutcome::Failed
+                };
+                if !state.active
+                    || !state
+                        .preparation
+                        .finish(preparation_token, outcome, Instant::now())
+                {
                     return;
                 }
                 match &result {
@@ -2096,6 +2136,7 @@ impl StreamController {
             }
             state.input_active = false;
             replace_task(&mut state.lpt_task, None);
+            state.preparation.cancel(Instant::now());
         }
         self.orchestrator.cancel_pending_connect();
         self.orchestrator.set_diagnostics_polling_enabled(false);
@@ -2105,6 +2146,12 @@ impl StreamController {
         state.active = false;
         Self::set_lifecycle(&mut state, StreamLifecycleState::Disconnected);
         state.stream_ended = true;
+    }
+}
+
+impl StreamController {
+    pub fn startup_preparation(&self) -> Option<crate::startup::Preparation> {
+        self.state.lock().preparation.snapshot()
     }
 }
 
@@ -2536,6 +2583,37 @@ mod tests {
             controller.state.lock().home = home;
             controller.refresh_preferences();
             assert_eq!(controller.orchestrator().preferences().resolution, expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bitrate_ceiling_survives_channel_install_and_never_upgrades_quality_tiers() {
+        for (profile, requested, expected) in [
+            ("p720", 30_000, 10_000),
+            ("p1440", 5_000, 5_000),
+            ("p1080", 0, 20_000),
+        ] {
+            let controller = StreamController::new(
+                None,
+                None,
+                Arc::new(FakeTransport::new()) as Arc<dyn Transport>,
+                StreamSettings {
+                    resolution_profile: profile.into(),
+                    bitrate_ceiling_kbps: requested,
+                    adaptive_network: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                controller.orchestrator().config().max_bitrate_kbps,
+                expected
+            );
+            let mut state = controller.orchestrator.shared.state.lock();
+            controller.orchestrator.shared.install_channels(&mut state);
+            assert_eq!(state.config.max_bitrate_kbps, expected);
+            assert_eq!(state.config.max_video_bitrate_kbps, expected);
+            assert!(state.config.adaptive_network);
         }
     }
 

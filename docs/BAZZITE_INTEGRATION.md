@@ -1,5 +1,20 @@
 # Bazzite integration
 
+## v0.2.0 display capability boundary
+
+Settings → Display detects advertised KScreen modes only in supported KDE Desktop
+sessions with one active output. It preserves resolution and uses a 15-second
+confirmation preview plus a separate rollback guardian. Stream end, app exit or
+parent failure closes the guardian channel and restores the previous known mode,
+provided the user/display service has not changed it externally. Whole-OS/display
+service failure remains outside this guarantee. Detection/change operations run on
+the platform worker. No root helper or custom modeline is introduced.
+
+Gamescope's private global refresh override has no verified query/restoration
+contract for the previous override. NexusOS therefore does not expose automatic
+refresh switching there; use supported Bazzite controls. VRR capability reporting
+is not a VRR toggle. Review PHASE_ONE_COMPLETION.md for hardware acceptance.
+
 NexusOS integrates in three stages. Stages A and B are ordinary application installs;
 Stage C is optional and explicitly opt-in. The core session/application install is **user-local**. Optional explicitly enabled
 Wi-Fi and controller helpers can install narrow system helpers/rules; these are

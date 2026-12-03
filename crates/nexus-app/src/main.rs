@@ -85,6 +85,8 @@ struct Cli {
     /// Store a reporting token using hidden terminal input for Desktop/Gaming Mode.
     #[arg(long)]
     configure_github_reporting: bool,
+    #[arg(long, hide = true)]
+    display_refresh_guardian: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -114,6 +116,15 @@ fn main() -> ExitCode {
         );
     }
     let cli = Cli::parse();
+    if cli.display_refresh_guardian {
+        return match nexus_platform::refresh::guardian_main() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Display recovery: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if cli.configure_github_reporting {
         return match nexus_app::reporting::configure_device_interactively() {
             Ok(()) => {
@@ -191,9 +202,15 @@ fn main() -> ExitCode {
         present_mode_from_name(&store.settings().present_mode)
             .unwrap_or(wgpu::PresentMode::AutoNoVsync)
     });
-    tracing::info!(target: LOG, "present mode {present_mode:?}");
+    tracing::info!(target: LOG, requested_mode = ?present_mode,
+        requested_frame_latency = store.settings().desired_frame_latency.clamp(1, 2),
+        "Presentation requests; effective compositor mode is unavailable");
     let fullscreen = !cli.windowed && store.settings().fullscreen;
-    let options = native_options(present_mode, fullscreen);
+    let options = native_options(
+        present_mode,
+        fullscreen,
+        store.settings().desired_frame_latency,
+    );
 
     let code = if cli.smoke {
         run_smoke(options)
@@ -316,7 +333,11 @@ fn adapter_rank(info: &wgpu::AdapterInfo, low_power: bool) -> (u8, bool) {
 
 /// `ApplicationWindow { width: 1360; height: 900; minimumWidth: 900; minimumHeight: 560 }`
 /// with the wgpu renderer and the chosen present mode.
-fn native_options(present_mode: wgpu::PresentMode, fullscreen: bool) -> eframe::NativeOptions {
+fn native_options(
+    present_mode: wgpu::PresentMode,
+    fullscreen: bool,
+    desired_frame_latency: u32,
+) -> eframe::NativeOptions {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.device_descriptor = Arc::new(device_descriptor);
     // Video super resolution shares its output with wgpu's D3D12 device, so a VSR build
@@ -382,9 +403,10 @@ fn native_options(present_mode: wgpu::PresentMode, fullscreen: bool) -> eframe::
             .with_fullscreen(fullscreen),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: egui_wgpu::WgpuConfiguration {
+            surface_observer: Some(nexus_app::presentation::monitor().clone()),
             surface: egui_wgpu::SurfaceConfig {
                 present_mode,
-                desired_maximum_frame_latency: Some(1),
+                desired_maximum_frame_latency: Some(desired_frame_latency.clamp(1, 2)),
             },
             wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(setup),
             ..Default::default()
@@ -749,7 +771,7 @@ mod tests {
 
     #[test]
     fn native_options_follow_main_qml() {
-        let options = native_options(wgpu::PresentMode::Fifo, false);
+        let options = native_options(wgpu::PresentMode::Fifo, false, 1);
         assert_eq!(options.viewport.inner_size, Some(egui::vec2(1360.0, 900.0)));
         assert_eq!(
             options.viewport.min_inner_size,
@@ -761,5 +783,14 @@ mod tests {
             wgpu::PresentMode::Fifo
         );
         assert!(matches!(options.renderer, eframe::Renderer::Wgpu));
+        for (requested, expected) in [(0, 1), (1, 1), (2, 2), (u32::MAX, 2)] {
+            assert_eq!(
+                native_options(wgpu::PresentMode::Fifo, false, requested)
+                    .wgpu_options
+                    .surface
+                    .desired_maximum_frame_latency,
+                Some(expected)
+            );
+        }
     }
 }

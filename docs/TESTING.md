@@ -1,5 +1,23 @@
 # Testing
 
+## v0.2.0 Phase One acceptance
+
+Use the current CHANGELOG checklist and PHASE_ONE_COMPLETION.md inventory. Compare
+against v0.1.42 with unchanged profile/network, then enable one experiment at a time.
+Capture startup milestones, actual source resolution, marked pause reports, stage
+p95/p99, available load/power/audio counters, configured presentation mode and
+reconnection time. Record visible pauses and session duration separately. Do not
+interpret UI submission/request FPS as displayed video FPS or FSR output as source
+resolution. No original Ally performance gain is established by automated tests.
+
+Linux CI and release builds run five additional real guardian-process tests with
+`NEXUSOS_TEST_BINARY` explicitly pointing to that build:
+`python3 -m unittest discover -s tests/display -v`. They use simulated KScreen in a
+temporary directory, require no credentials/display/root, and include real timeout,
+partial command input, parent SIGKILL and stale-plan/partial-apply recovery. A skip
+on macOS is not success. Physical refresh acceptance requires a single-output KDE
+Desktop session, advertised modes and a tested automatic rollback before confirming.
+
 ## Automated (CI on every push)
 
 | Area | Where | What |

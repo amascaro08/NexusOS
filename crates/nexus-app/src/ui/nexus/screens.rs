@@ -1033,6 +1033,7 @@ fn console_card(
 pub enum SettingsSection {
     Network,
     Streaming,
+    Display,
     Controller,
     System,
     GamingMode,
@@ -1041,9 +1042,10 @@ pub enum SettingsSection {
     Diagnostics,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Network,
         Self::Streaming,
+        Self::Display,
         Self::Controller,
         Self::System,
         Self::GamingMode,
@@ -1055,6 +1057,7 @@ impl SettingsSection {
         match self {
             Self::Network => "Network",
             Self::Streaming => "Streaming",
+            Self::Display => "Display",
             Self::Controller => "Controller",
             Self::System => "Power & appearance",
             Self::GamingMode => "Gaming Mode",
@@ -1067,6 +1070,7 @@ impl SettingsSection {
         match self {
             Self::Network => "Wi-Fi connections and saved networks",
             Self::Streaming => "Picture quality, decoding and playback",
+            Self::Display => "Supported refresh modes and automatic restoration",
             Self::Controller => "Buttons, paddles and guide shortcuts",
             Self::System => "Streaming power limits, sounds and fullscreen",
             Self::GamingMode => "Start NexusOS in Bazzite Gaming Mode",
@@ -1079,6 +1083,7 @@ impl SettingsSection {
         match self {
             Self::Network => Icon::Globe,
             Self::Streaming => Icon::Monitor,
+            Self::Display => Icon::Monitor,
             Self::Controller => Icon::Gamepad,
             Self::System => Icon::Sparkle,
             Self::GamingMode => Icon::Home,
@@ -1195,7 +1200,7 @@ pub fn settings(
             }
             info(
                 ui,
-                "Shows hardware-decoded frames without copying them through system memory: lower latency and battery use. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
+                "Attempts to show hardware-decoded frames without copying them through system memory. Intended to reduce transfers; latency and battery gains need device testing. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
             );
             if toggle_row(
                 ui,
@@ -1227,6 +1232,78 @@ pub fn settings(
                 ui,
                 "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.",
             );
+            if toggle_row(
+                ui,
+                "RTP timestamp pacing (experimental)",
+                s.timestamp_pacing,
+            )
+            .clicked()
+            {
+                s.timestamp_pacing = !s.timestamp_pacing;
+                changed = true;
+            }
+            if s.timestamp_pacing {
+                for (id, label, detail) in [
+                    (
+                        "ultra",
+                        "Ultra Low Latency",
+                        "Release decoded frames immediately, with no extra pacing queue.",
+                    ),
+                    (
+                        "balanced",
+                        "Balanced pacing",
+                        "Map media timestamps to release deadlines, with at most one frame of extra holding.",
+                    ),
+                    (
+                        "smooth",
+                        "Smooth pacing",
+                        "Allow up to two frames of extra holding for a steadier release cadence.",
+                    ),
+                    (
+                        "adaptive",
+                        "Adaptive pacing",
+                        "Adjust between zero and two frames with observation windows and cooldowns.",
+                    ),
+                ] {
+                    if option_row(ui, label, detail, s.pacing_preference == id).clicked()
+                        && s.pacing_preference != id
+                    {
+                        s.pacing_preference = id.into();
+                        changed = true;
+                    }
+                }
+            }
+            info(
+                ui,
+                "Timestamp pacing overrides Smooth playback while enabled. Frames without verified timestamps use bounded arrival timing. Changes clear old queued output; actual display timing depends on the compositor.",
+            );
+            if toggle_row(
+                ui,
+                "Adaptive network recovery (experimental)",
+                s.adaptive_network,
+            )
+            .clicked()
+            {
+                s.adaptive_network = !s.adaptive_network;
+                changed = true;
+            }
+            info(
+                ui,
+                "Uses repeated packet loss, recovery requests and assembly delays to adjust the bitrate ceiling. Learns bounded incomplete-frame recovery windows from packets arriving after NACK. Includes stability windows and cooldowns. Off by default; applies on the next connection.",
+            );
+            for (kbps, label) in [
+                (0, "Profile bitrate ceiling"),
+                (5_000, "Bitrate ceiling: 5 Mbps"),
+                (10_000, "Bitrate ceiling: 10 Mbps"),
+                (15_000, "Bitrate ceiling: 15 Mbps"),
+                (20_000, "Bitrate ceiling: 20 Mbps"),
+                (30_000, "Bitrate ceiling: 30 Mbps"),
+            ] {
+                if option_row(ui, label, "Applies on the next connection; limited by the selected profile and Xbox service.", s.bitrate_ceiling_kbps == kbps).clicked() && s.bitrate_ceiling_kbps != kbps {
+                    s.bitrate_ceiling_kbps = kbps;
+                    changed = true;
+                }
+            }
             if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
                 s.wifi_tuning = !s.wifi_tuning;
                 changed = true;
@@ -1337,6 +1414,89 @@ pub fn settings(
                 ui,
                 "In Desktop Mode Steam applies its desktop controller layout to apps it didn't start, so buttons act wrongly. With this on, NexusOS asks Steam to start it (needs the NexusOS Steam shortcut).",
             );
+        }
+        if selected == SettingsSection::Display {
+            if let Some(platform) = cx.platform {
+                let refresh = &platform.refresh;
+                if refresh.available {
+                    if row_button(ui, "Detect supported refresh rates", Icon::Refresh).clicked() {
+                        actions.push(DashAction::Platform(
+                            nexus_platform::status::PlatformCommand::QueryRefresh,
+                        ));
+                    }
+                    if let Some(display) = &refresh.display {
+                        info(
+                            ui,
+                            &format!(
+                                "{}×{} · {:.3} Hz (reported by KScreen)",
+                                display.current.width,
+                                display.current.height,
+                                f64::from(display.current.millihz) / 1000.0
+                            ),
+                        );
+                        if display.vrr_capable == Some(true) {
+                            info(
+                                ui,
+                                "VRR capability reported. NexusOS leaves VRR policy unchanged.",
+                            );
+                        }
+                        if !refresh.guard_active {
+                            for hz in [40, 60, 120] {
+                                if display.choose(hz, false).is_some()
+                                    && row_button(ui, &format!("Preview {hz} Hz"), Icon::Monitor)
+                                        .clicked()
+                                {
+                                    actions.push(DashAction::Platform(
+                                        nexus_platform::status::PlatformCommand::PreviewRefresh {
+                                            hz,
+                                            match_stream: false,
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if refresh.preview
+                        && row_button(ui, "Keep refresh for this session", Icon::Check).clicked()
+                    {
+                        actions.push(DashAction::Platform(
+                            nexus_platform::status::PlatformCommand::ConfirmRefresh,
+                        ));
+                    }
+                    if refresh.guard_active
+                        && row_button(ui, "Restore previous refresh", Icon::Refresh).clicked()
+                    {
+                        actions.push(DashAction::Platform(
+                            nexus_platform::status::PlatformCommand::RestoreRefresh,
+                        ));
+                    }
+                    if (refresh.display.is_some() || s.match_stream_refresh)
+                        && toggle_row(
+                            ui,
+                            "Match stream refresh (preview on connection)",
+                            s.match_stream_refresh,
+                        )
+                        .clicked()
+                    {
+                        s.match_stream_refresh = !s.match_stream_refresh;
+                        changed = true;
+                    }
+                    info(
+                        ui,
+                        "Uses a supported integer multiple at the current resolution, preferring the lowest rate to limit display work. Confirm in the guide within 15 seconds. Previous refresh returns when the stream ends or NexusOS exits, including a main-app crash.",
+                    );
+                    if !refresh.message.is_empty() {
+                        info(ui, &refresh.message);
+                    }
+                } else {
+                    info(
+                        ui,
+                        "Refresh switching is unavailable in this session: a supported restorable display interface was not detected. Use system display settings. NexusOS does not write Gamescope's global private refresh override.",
+                    );
+                }
+            } else {
+                info(ui, "Display capability information is unavailable.");
+            }
         }
         if selected == SettingsSection::System {
             if let Some(platform) = cx.platform {

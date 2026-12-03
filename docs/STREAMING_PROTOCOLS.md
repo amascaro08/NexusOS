@@ -1,5 +1,19 @@
 # Xbox service protocols used by NexusOS
 
+## v0.2.0 measured network inputs
+
+The existing native transport samples selected/nominated/successful ICE-pair STUN
+RTT asynchronously, with a single outstanding query, timeout, one-second collection
+limit and 30-second response freshness. Arbitrary candidate pairs and stale counters
+are not treated as fresh latency. RFC 3550 RTP interarrival jitter is separate from
+ordered assembly wait. Packets arriving after NACK can be reordered originals;
+these observations do not prove retransmission success. Optional recovery/bitrate
+policies consume only available evidence and preserve profile/server ceilings.
+
+Native service-provided ICE traversal remains the working path. No unsupported
+TURN endpoint, credential, entitlement override or proprietary relay is added.
+Network-specific learning/profile persistence belongs to Phase Two.
+
 Microsoft does not publish an API for third-party Xbox Cloud Gaming or Remote Play
 clients. NexusOS uses the same **unofficial** endpoints as the Xbox web client, Greenlight,
 XStreaming and OpenXCloud. They can change without notice; when they do, NexusOS shows an

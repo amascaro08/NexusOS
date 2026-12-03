@@ -314,6 +314,23 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             startup_text(s),
         ),
         (
+            "Launch preparation · separate from attempt clocks",
+            s.startup_preparation.map_or("Unavailable".into(), |p| {
+                format!(
+                    "{:?} · {}",
+                    p.outcome,
+                    p.elapsed_ms
+                        .map_or("not completed".into(), |ms| format!("{ms} ms"))
+                )
+            }),
+        ),
+        (
+            "Launch → first recorded mailbox publication · not display",
+            s.output_timing
+                .launch_to_first_recorded_publication_ms
+                .map_or("Unavailable".into(), |ms| format!("{ms} ms")),
+        ),
+        (
             "Startup resolution request · not a guarantee",
             size_text(s.requested_size),
         ),
@@ -335,7 +352,7 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             },
         ),
         (
-            "Bitrate limit (packet loss)",
+            "Receiver bitrate ceiling · below selected maximum",
             if limit > 0 {
                 format!("{:.1} Mbps", f64::from(limit) / 1000.0)
             } else {
@@ -388,6 +405,40 @@ fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
             }),
         ),
         ("Video packets lost", v.lost_packets.to_string()),
+        (
+            "Keyframe requests / observed wait ms · not displayed freeze",
+            format!(
+                "{} / {} total / {} current",
+                d.keyframe_requests, d.keyframe_wait_total_ms, d.keyframe_wait_current_ms
+            ),
+        ),
+        (
+            "Configured wgpu surface · not scanout",
+            s.presentation.map_or("Unavailable".into(), |p| {
+                format!(
+                    "{:?} · latency {:?} · supported mask {}",
+                    p.configured, p.configured_frame_latency, p.supported_mask
+                )
+            }),
+        ),
+        (
+            "UI queue submissions / present requests · not displayed video",
+            s.presentation.map_or("Unavailable".into(), |p| {
+                format!("{} / {}", p.ui_queue_submissions, p.ui_present_requests)
+            }),
+        ),
+        (
+            "RTP interarrival jitter · not buffer wait",
+            v.network_jitter_us.map_or("Unavailable".into(), |us| {
+                format!("{:.3} ms", f64::from(us) / 1000.0)
+            }),
+        ),
+        (
+            "Audio zero-filled samples / omitted chunks · app lifetime",
+            s.audio_health.map_or("Unavailable".into(), |audio| {
+                format!("{} / {}", audio.underrun_samples, audio.dropped_chunks)
+            }),
+        ),
         ("Incomplete video frames dropped", v.dropped.to_string()),
         (
             "Latest input-window max gap · ~1s",

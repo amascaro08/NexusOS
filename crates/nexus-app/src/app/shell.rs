@@ -52,6 +52,7 @@ pub struct NexusShell {
     was_streaming: bool,
     /// The stream was connected at the last tick (to raise thread priority once connected).
     was_connected: bool,
+    was_display_preview: bool,
     /// Retrying library / console loads that failed (offline at start): when to try next
     /// and the current back-off.
     load_retry: Option<(Instant, std::time::Duration)>,
@@ -113,6 +114,7 @@ impl NexusShell {
             log_path: None,
             was_streaming: false,
             was_connected: false,
+            was_display_preview: false,
             load_retry: None,
             was_online: true,
             zoom_for: None,
@@ -221,6 +223,18 @@ impl App {
                     platform.send(PlatformCommand::WifiStreaming);
                 } else if !streaming {
                     platform.send(PlatformCommand::RestoreWifi);
+                    platform.send(PlatformCommand::RestoreThreadPriority);
+                }
+                if streaming
+                    && settings.match_stream_refresh
+                    && platform.with(|p| p.refresh.available)
+                {
+                    platform.send(PlatformCommand::PreviewRefresh {
+                        hz: settings.preferred_frame_rate.clamp(20, 120) as u32,
+                        match_stream: true,
+                    });
+                } else if !streaming {
+                    platform.send(PlatformCommand::RestoreRefresh);
                 }
             }
             if !streaming {
@@ -238,6 +252,16 @@ impl App {
             platform.send(PlatformCommand::BoostStreamThreads);
         }
         self.nexus.was_connected = connected;
+        let preview = self
+            .nexus
+            .platform
+            .as_ref()
+            .is_some_and(|p| p.with(|s| s.refresh.preview));
+        if preview && !self.nexus.was_display_preview && streaming {
+            self.nexus.guide.focus_quick_settings();
+            self.set_guide(ctx, true);
+        }
+        self.nexus.was_display_preview = preview;
 
         self.handle_sleep(ctx, &settings, streaming);
         self.retry_failed_loads(ctx);
@@ -1064,6 +1088,8 @@ impl App {
                 .send(StreamCommand::SetHudEnabled(!stream.hud_enabled)),
             GuideAction::SetVolume(v) => self.platform_send(PlatformCommand::SetVolume(v)),
             GuideAction::SetBrightness(v) => self.platform_send(PlatformCommand::SetBrightness(v)),
+            GuideAction::ConfirmRefresh => self.platform_send(PlatformCommand::ConfirmRefresh),
+            GuideAction::RestoreRefresh => self.platform_send(PlatformCommand::RestoreRefresh),
             GuideAction::SetPowerProfile(p) => self.platform_send(PlatformCommand::SetProfile(p)),
             GuideAction::CycleStreamProfile => {
                 use crate::profiles::StreamProfile;
@@ -1309,9 +1335,24 @@ impl App {
             report.section("Structured stutter report (local)", body);
         }
         let stream = self.controllers.stream.read().clone();
+        report.section("Receiver network recovery observations", format!(
+            "incomplete-frame window: {:?}\npackets arriving after NACK (not confirmed retransmissions): {}\nafter-NACK delay sum/max ms: {}/{}",
+            stream.decode_stats.recovery_window, stream.video_stats.arrivals_after_nack,
+            stream.video_stats.after_nack_delay_sum_ms, stream.video_stats.after_nack_delay_max_ms));
+        report.section(
+            "Timestamp pacer callbacks (not display timing)",
+            format!("{:?}", stream.timestamp_pacing_stats),
+        );
+        report.section(
+            "Audio counters (app lifetime; not A/V synchronisation)",
+            format!("{:?}", stream.audio_health),
+        );
         if let Ok(history) = serde_json::to_string_pretty(&stream.startup_history) {
             report.section("Connection setup history (not first picture)", history);
         }
+        report.section("Launch observations (separate timing origins; not first displayed picture)", format!(
+            "preparation: {:?}\nlaunch to first recorded accepted mailbox publication ms: {:?}\ncallback telemetry omissions (app lifetime): {}",
+            stream.startup_preparation, stream.output_timing.launch_to_first_recorded_publication_ms, stream.output_timing.omitted));
         report.section(
             "Controller input observations (not Xbox acknowledgements)",
             format!(
@@ -1410,6 +1451,9 @@ impl App {
             ui.label(status);
             if reporting_button(ui, "Check saved credential").clicked()
                 && let Some(r) = &self.nexus.reporter { r.send(crate::reporting::Command::Probe); }
+            if reporting_button(ui, "Test GitHub sign-in (no upload)").clicked()
+                && let Some(r) = &self.nexus.reporter { r.send(crate::reporting::Command::CheckAuthentication); }
+            ui.small("The local credential check only checks storage. Test GitHub sign-in checks authentication without posting a report; it cannot confirm Issues write permission.");
             ui.small("If the desktop wallet cannot unlock in Gaming Mode, you can explicitly keep a copy in a local file readable only by your Linux user. It is not encrypted. It is never included in logs, reports or builds. Use the same NexusOS installation in both modes.");
             if reporting_button(ui, "Use saved token in Gaming Mode").clicked()
                 && let Some(r) = &self.nexus.reporter { r.send(crate::reporting::Command::UseSavedOnDevice); }
@@ -1445,9 +1489,9 @@ impl App {
                     self.apply_settings(settings);
                     if let Some(r) = &self.nexus.reporter { r.send(crate::reporting::Command::Forget); }
                 }
-                close = reporting_button(ui, "Close reporting setup").clicked();
             });
             });
+            close = reporting_button(ui, "Close reporting setup").clicked();
         });
         if close || modal.should_close() {
             self.nexus.report_setup = false;
@@ -1829,6 +1873,7 @@ mod zoom_tests {
         h.get_by_label("Save credential");
         h.get_by_label("Use saved token in Gaming Mode");
         h.get_by_label("Check saved credential");
+        h.get_by_label("Test GitHub sign-in (no upload)");
         if let Ok(dir) = std::env::var("NEXUSOS_SHOT_DIR") {
             std::fs::create_dir_all(&dir).unwrap();
             h.render()

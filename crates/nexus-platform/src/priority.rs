@@ -48,7 +48,8 @@ pub fn stream_thread_ids(names: &[&str], main: bool) -> Vec<(u64, String)> {
     out
 }
 
-/// Raises the streaming threads' priority. Returns how many were raised. Blocking (a few
+/// Raises the streaming threads' priority. Returns how many were verified at the
+/// requested nice level or better. A D-Bus acknowledgement alone is not verification. Blocking (a few
 /// D-Bus calls): call from a background thread.
 #[cfg(target_os = "linux")]
 pub fn boost_stream_threads() -> usize {
@@ -75,13 +76,25 @@ pub fn boost_stream_threads() -> usize {
     let mut raised = 0;
     let mut failed = Vec::new();
     for (tid, name) in &threads {
+        if effective_nice(*tid).is_some_and(|nice| nice <= NICE) {
+            raised += 1;
+            continue;
+        }
         match proxy.call_method("MakeThreadHighPriority", &(*tid, NICE)) {
-            Ok(_) => raised += 1,
+            Ok(_) => match effective_nice(*tid) {
+                Some(nice) if nice <= NICE => raised += 1,
+                Some(nice) => {
+                    failed.push(format!("{name}: request accepted, effective nice {nice}"))
+                }
+                None => failed.push(format!(
+                    "{name}: request accepted, effective priority unavailable"
+                )),
+            },
             Err(e) => failed.push(format!("{name}: {e}")),
         }
     }
     if failed.is_empty() {
-        tracing::info!(target: "Platform", "raised the priority of {raised} streaming threads");
+        tracing::info!(target: "Platform", "verified {raised} streaming threads at the requested nice level or better");
     } else {
         tracing::info!(
             target: "Platform",
@@ -90,6 +103,91 @@ pub fn boost_stream_threads() -> usize {
         );
     }
     raised
+}
+
+#[derive(Default)]
+pub struct PriorityGuard {
+    #[cfg(target_os = "linux")]
+    previous: Vec<PreviousPriority>,
+}
+#[cfg(target_os = "linux")]
+struct PreviousPriority {
+    tid: u64,
+    start: u64,
+    original: i32,
+    applied: i32,
+}
+#[cfg(target_os = "linux")]
+fn thread_start(tid: u64) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")).ok()?;
+    // /proc stat field 22, after the parenthesised comm and field 3 (state).
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
+}
+impl PriorityGuard {
+    pub fn apply(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            if !self.previous.is_empty() {
+                return;
+            }
+            let before: Vec<_> = stream_thread_ids(&STREAM_THREADS, true)
+                .into_iter()
+                .filter_map(|(tid, _)| Some((tid, thread_start(tid)?, effective_nice(tid)?)))
+                .collect();
+            boost_stream_threads();
+            for (tid, start, original) in before {
+                if thread_start(tid) == Some(start)
+                    && let Some(applied) = effective_nice(tid)
+                    && applied < original
+                    && applied <= NICE
+                {
+                    self.previous.push(PreviousPriority {
+                        tid,
+                        start,
+                        original,
+                        applied,
+                    });
+                }
+            }
+        }
+    }
+    pub fn restore(&mut self) {
+        #[cfg(target_os = "linux")]
+        for old in self.previous.drain(..) {
+            if thread_start(old.tid) == Some(old.start)
+                && effective_nice(old.tid) == Some(old.applied)
+                && let Ok(tid) = u32::try_from(old.tid)
+            {
+                // SAFETY: verified current-process thread identity and unchanged
+                // applied level. Increasing nice relinquishes priority; no root.
+                if unsafe { libc::setpriority(libc::PRIO_PROCESS, tid, old.original) } != 0 {
+                    tracing::info!(target: "Platform", "stream thread nice restoration was not accepted");
+                }
+            }
+        }
+    }
+}
+impl Drop for PriorityGuard {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn effective_nice(tid: u64) -> Option<i32> {
+    let tid = u32::try_from(tid).ok()?;
+    // Linux getpriority accepts a thread ID with PRIO_PROCESS. -1 is also a valid
+    // nice level, so its thread-local errno must be cleared/checked separately.
+    unsafe {
+        *libc::__errno_location() = 0;
+        let nice = libc::getpriority(libc::PRIO_PROCESS, tid);
+        (*libc::__errno_location() == 0).then_some(nice)
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -110,6 +208,13 @@ pub fn status() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn priority_verification_reads_own_thread_and_rejects_invalid_ids() {
+        assert!((-20..=19).contains(&effective_nice(u64::from(std::process::id())).unwrap()));
+        assert_eq!(effective_nice(u64::MAX), None);
+    }
 
     #[test]
     fn finds_named_threads_and_main() {

@@ -13,6 +13,9 @@ pub trait ConfigurableMediaSink: MediaSink {
 pub(crate) struct PlainSink(pub(crate) Box<dyn MediaSink>);
 
 impl MediaSink for PlainSink {
+    fn network_rtt(&mut self, rtt_ms: Option<f64>, now_ms: u64) {
+        self.0.network_rtt(rtt_ms, now_ms);
+    }
     fn on_video_rtp(&mut self, packet: &[u8], now_ms: u64) {
         self.0.on_video_rtp(packet, now_ms);
     }
