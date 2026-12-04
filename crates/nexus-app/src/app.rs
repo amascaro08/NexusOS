@@ -2672,6 +2672,117 @@ mod tests {
         assert_eq!(panic_message(&String::from("bang")), "bang");
     }
 
+    // Synthetic telemetry exercises the real System panel without touching hardware.
+    fn battery_fixture() -> (
+        nexus_platform::power::BatteryStatus,
+        nexus_platform::discharge::Observation,
+    ) {
+        let battery = nexus_platform::power::BatteryStatus {
+            percent: 50,
+            state: nexus_platform::power::ChargeState::Discharging,
+            power_watts: Some(10.0),
+            ac_online: Some(false),
+            remaining_energy_wh: Some(20.0),
+        };
+        let mut tracker = nexus_platform::discharge::Tracker::default();
+        let mut observation = Default::default();
+        for sample in 0..13 {
+            observation = tracker.observe(f64::from(sample) * 5.0, Some(&battery));
+        }
+        (battery, observation)
+    }
+
+    #[test]
+    fn battery_panel_reset_is_keyboard_accessible_and_only_resets_measurements() {
+        let (battery, observation) = battery_fixture();
+        let mut actions = Vec::new();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                ui.set_width(860.0);
+                crate::ui::nexus::screens::battery_measurements(
+                    ui,
+                    Some(&battery),
+                    observation,
+                    true,
+                    &mut actions,
+                );
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(2);
+        h.get_by_label("Estimated remaining use at recent draw: 2 h 0 min");
+        h.get_by_label("Reset battery measurement").focus();
+        h.key_press_modifiers(Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+        drop(h);
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            actions[0],
+            crate::ui::nexus::DashAction::Platform(
+                nexus_platform::status::PlatformCommand::ResetBatteryObservation
+            )
+        ));
+    }
+
+    #[test]
+    fn battery_panel_withdraws_cached_estimates_and_preserves_unavailable_evidence() {
+        use nexus_platform::discharge::State;
+        let (battery, observation) = battery_fixture();
+        for case in 0..4 {
+            let mut b = battery.clone();
+            let mut o = observation;
+            let fresh = case != 0;
+            match case {
+                1 => {
+                    b.ac_online = Some(true);
+                    b.state = nexus_platform::power::ChargeState::Charging;
+                }
+                2 => {
+                    b.remaining_energy_wh = None;
+                    o.state = State::MissingEnergy;
+                    o.remaining_minutes = None;
+                }
+                3 => {
+                    o.state = State::Variable;
+                    o.remaining_minutes = None;
+                }
+                _ => {}
+            }
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .build_ui(|ui| {
+                    crate::ui::nexus::screens::battery_measurements(
+                        ui,
+                        Some(&b),
+                        o,
+                        fresh,
+                        &mut Vec::new(),
+                    )
+                });
+            h.run_steps(2);
+            assert!(
+                h.query_by_label_contains("Estimated remaining use at recent draw:")
+                    .is_none()
+            );
+            if case <= 1 {
+                assert!(
+                    h.query_by_label_contains("Latest battery discharge sensor:")
+                        .is_none()
+                );
+                assert!(
+                    h.query_by_label_contains("Recent battery discharge:")
+                        .is_none()
+                );
+            } else {
+                h.get_by_label_contains("Recent battery discharge:");
+            }
+        }
+    }
+
     /// Renders the NexusOS dashboard screens to `target/screens/*.png` for visual review.
     /// `cargo test -p nexus-app render_dashboard_screens -- --ignored`
     #[test]
@@ -2681,6 +2792,48 @@ mod tests {
         use crate::ui::nexus::Tab;
         let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens");
         std::fs::create_dir_all(&out).unwrap();
+        // Synthetic states of the actual System battery panel, not hardware results.
+        for case in ["stable", "variable", "charging", "stale", "no-energy"] {
+            let (mut battery, mut observation) = battery_fixture();
+            match case {
+                "variable" => {
+                    observation.state = nexus_platform::discharge::State::Variable;
+                    observation.max_watts = Some(16.0);
+                    observation.remaining_minutes = None;
+                }
+                "charging" => {
+                    battery.ac_online = Some(true);
+                    battery.state = nexus_platform::power::ChargeState::Charging;
+                }
+                "no-energy" => {
+                    battery.remaining_energy_wh = None;
+                    observation.state = nexus_platform::discharge::State::MissingEnergy;
+                    observation.remaining_minutes = None;
+                }
+                _ => {}
+            }
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .wgpu()
+                .build_ui(|ui| {
+                    ui.add_space(24.0);
+                    ui.set_width(860.0);
+                    crate::ui::nexus::screens::battery_measurements(
+                        ui,
+                        Some(&battery),
+                        observation,
+                        case != "stale",
+                        &mut Vec::new(),
+                    );
+                });
+            h.run_steps(3);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("battery-{case}.png")))
+                .unwrap();
+        }
         let (fixture, mut app) = detached(AuthState::Authenticated);
         *fixture.library.write() = smoke_library();
         {

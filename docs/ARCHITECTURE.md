@@ -198,3 +198,11 @@ conditions confirmation prevent incompatible or unconfirmed numerical comparison
 Saved rows have stable explicit egui scopes so adding/removing baseline controls
 does not move return focus. The existing history modal owns nested Back and input
 isolation. No new worker, probe, dependency, settings field or report payload is added.
+
+## Passive battery observations
+
+`nexus-platform::discharge` uses a fixed 13-sample tracker on the existing platform
+worker. Freshness and synchronous invalidation prevent cached estimates surviving
+workload transitions. UI-only sensor energy, observation and timestamps are skipped
+in serialization; history/comparison/report schemas are unchanged. See
+[BATTERY_MEASUREMENTS.md](BATTERY_MEASUREMENTS.md) for gates and limitations.

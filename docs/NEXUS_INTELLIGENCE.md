@@ -132,3 +132,10 @@ reviewing a recommendation, disconnect, apply, reconnect and compare the same ga
 under the same conditions. Undo after disconnecting if it worsens results; mark a
 pause and export diagnostics. An unchanged or no-change result is valid. Check that
 new manual settings suppress stale Apply/Undo, and that disabling clears advice.
+
+## Passive battery measurements (v0.3.6)
+
+System settings now offer [local battery observations](BATTERY_MEASUREMENTS.md),
+independently of advice. They are not saved into observation comparisons or used to
+automatically tune settings. Sensor support, estimate accuracy and efficiency gains
+require original Ally measurements. Learned efficiency optimisation remains planned.

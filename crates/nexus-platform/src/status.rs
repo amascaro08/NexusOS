@@ -24,6 +24,11 @@ const POLL: Duration = Duration::from_secs(5);
 pub struct StatusSnapshot {
     pub system: SystemInfo,
     pub battery: Option<BatteryStatus>,
+    /// Local UI-only observation; do not extend existing exported telemetry.
+    #[serde(skip)]
+    pub battery_discharge: crate::discharge::Observation,
+    #[serde(skip)]
+    pub battery_sampled_at: Option<std::time::Instant>,
     pub network: Option<NetworkStatus>,
     /// Raw association details stay local; exported history contains no identifiers.
     #[serde(skip)]
@@ -44,6 +49,7 @@ pub struct StatusSnapshot {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlatformCommand {
     Refresh,
+    ResetBatteryObservation,
     SetVolume(f32),
     SetMuted(bool),
     SetBrightness(f32),
@@ -68,7 +74,42 @@ pub enum PlatformCommand {
     RestoreThreadPriority,
 }
 
+fn resets_battery(command: &PlatformCommand) -> bool {
+    matches!(
+        command,
+        PlatformCommand::ResetBatteryObservation
+            | PlatformCommand::SetProfile(_)
+            | PlatformCommand::RestoreProfile
+            | PlatformCommand::SetTdp(_)
+            | PlatformCommand::RestoreTdp
+            | PlatformCommand::SetBrightness(_)
+            | PlatformCommand::PreviewRefresh { .. }
+            | PlatformCommand::RestoreRefresh
+            | PlatformCommand::SetVolume(_)
+            | PlatformCommand::SetMuted(_)
+    )
+}
+
+fn publish_battery(
+    snapshot: &mut StatusSnapshot,
+    invalidated: &std::sync::atomic::AtomicBool,
+    reset: bool,
+    battery: Option<BatteryStatus>,
+    observation: crate::discharge::Observation,
+    sampled_at: std::time::Instant,
+) {
+    if reset || !invalidated.load(std::sync::atomic::Ordering::Acquire) {
+        snapshot.battery = battery;
+        snapshot.battery_discharge = observation;
+        snapshot.battery_sampled_at = Some(sampled_at);
+        if reset {
+            invalidated.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 pub struct PlatformMonitor {
+    battery_invalidated: Arc<std::sync::atomic::AtomicBool>,
     snapshot: Arc<RwLock<StatusSnapshot>>,
     tx: Option<Sender<PlatformCommand>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -83,6 +124,8 @@ impl PlatformMonitor {
         let snapshot = Arc::new(RwLock::new(StatusSnapshot {
             system,
             battery: power::read_battery(&root),
+            battery_discharge: Default::default(),
+            battery_sampled_at: None,
             network: network::read_network(&root),
             wifi_link: None,
             wifi_history: Default::default(),
@@ -98,6 +141,8 @@ impl PlatformMonitor {
             mixer,
             last_error: String::new(),
         }));
+        let battery_invalidated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let invalidated = Arc::clone(&battery_invalidated);
         let (tx, rx) = mpsc::channel();
         let shared = Arc::clone(&snapshot);
         let thread = std::thread::Builder::new()
@@ -116,54 +161,81 @@ impl PlatformMonitor {
                 let mut last_wifi_observation: Option<std::time::Instant> = None;
                 let mut load_observer = crate::load::Observer::default();
                 let mut last_load: Option<std::time::Instant> = None;
-                let mut refresh = |shared: &RwLock<StatusSnapshot>| {
-                    let load = if last_load.is_none_or(|at| at.elapsed() >= POLL) {
-                        last_load = Some(std::time::Instant::now());
-                        Some(load_observer.sample(&root))
-                    } else {
-                        None
-                    };
-                    let battery = power::read_battery(&root);
-                    let network = network::read_network(&root);
-                    let volume = audio::get_volume(mixer);
-                    let backlight = display::read_backlight(&root);
-                    let profiles = perf::read_profiles();
-                    let tdp = perf::read_tdp();
-                    let observation = if last_wifi_observation.is_none_or(|at| at.elapsed() >= POLL)
-                    {
-                        last_wifi_observation = Some(std::time::Instant::now());
-                        nm.as_ref().map(|nm| nm.link())
-                    } else {
-                        None
-                    };
-                    let mut s = shared.write();
-                    if let Some(load) = load {
-                        s.load = load;
-                    }
-                    if let Some(Ok(link)) = &observation {
-                        let before = s.wifi_history.clone();
-                        s.wifi_history = observer
-                            .observe(started.elapsed().as_secs(), link.as_ref())
-                            .clone();
-                        if s.wifi_history != before {
-                            tracing::info!(target: LOG,
+                let mut discharge = crate::discharge::Tracker::default();
+                let mut refresh =
+                    |shared: &RwLock<StatusSnapshot>, reset_battery: bool, battery_only: bool| {
+                        if reset_battery {
+                            discharge.reset();
+                        }
+                        let battery = power::read_battery(&root);
+                        let battery_sampled_at = std::time::Instant::now();
+                        let battery_discharge =
+                            discharge.observe(started.elapsed().as_secs_f64(), battery.as_ref());
+                        if battery_only {
+                            let mut s = shared.write();
+                            publish_battery(
+                                &mut s,
+                                &invalidated,
+                                true,
+                                battery,
+                                battery_discharge,
+                                battery_sampled_at,
+                            );
+                            return;
+                        }
+                        let load = if last_load.is_none_or(|at| at.elapsed() >= POLL) {
+                            last_load = Some(std::time::Instant::now());
+                            Some(load_observer.sample(&root))
+                        } else {
+                            None
+                        };
+                        let network = network::read_network(&root);
+                        let volume = audio::get_volume(mixer);
+                        let backlight = display::read_backlight(&root);
+                        let profiles = perf::read_profiles();
+                        let tdp = perf::read_tdp();
+                        let observation =
+                            if last_wifi_observation.is_none_or(|at| at.elapsed() >= POLL) {
+                                last_wifi_observation = Some(std::time::Instant::now());
+                                nm.as_ref().map(|nm| nm.link())
+                            } else {
+                                None
+                            };
+                        let mut s = shared.write();
+                        if let Some(load) = load {
+                            s.load = load;
+                        }
+                        if let Some(Ok(link)) = &observation {
+                            let before = s.wifi_history.clone();
+                            s.wifi_history = observer
+                                .observe(started.elapsed().as_secs(), link.as_ref())
+                                .clone();
+                            if s.wifi_history != before {
+                                tracing::info!(target: LOG,
                                 ap_changes = s.wifi_history.access_point_changes,
                                 ipv4_changes = s.wifi_history.ipv4_changes,
                                 interruptions = s.wifi_history.interruptions,
                                 "Wi-Fi association observation changed (sampled every 5 s)");
+                            }
+                            s.wifi_link = link.clone();
+                        } else if observation.is_some() {
+                            s.wifi_link = None; // D-Bus failure is unknown, not a link-loss event.
                         }
-                        s.wifi_link = link.clone();
-                    } else if observation.is_some() {
-                        s.wifi_link = None; // D-Bus failure is unknown, not a link-loss event.
-                    }
-                    s.tdp = tdp;
-                    s.battery = battery;
-                    s.network = network;
-                    s.volume = volume;
-                    s.backlight = backlight;
-                    s.profiles = profiles;
-                };
-                refresh(&shared);
+                        s.tdp = tdp;
+                        publish_battery(
+                            &mut s,
+                            &invalidated,
+                            reset_battery,
+                            battery,
+                            battery_discharge,
+                            battery_sampled_at,
+                        );
+                        s.network = network;
+                        s.volume = volume;
+                        s.backlight = backlight;
+                        s.profiles = profiles;
+                    };
+                refresh(&shared, false, false);
                 on_change();
                 loop {
                     let command = match rx.recv_timeout(POLL) {
@@ -171,8 +243,11 @@ impl PlatformMonitor {
                         Err(RecvTimeoutError::Timeout) => None,
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
+                    let reset_battery = command.as_ref().is_some_and(resets_battery);
+                    let battery_only = command == Some(PlatformCommand::ResetBatteryObservation);
                     let error = match command {
                         None | Some(PlatformCommand::Refresh) => refresh_control.poll().err(),
+                        Some(PlatformCommand::ResetBatteryObservation) => None,
                         Some(PlatformCommand::QueryRefresh) => refresh_control.query().err(),
                         Some(PlatformCommand::PreviewRefresh { hz, match_stream }) => {
                             refresh_control.preview(hz, match_stream).err()
@@ -215,12 +290,14 @@ impl PlatformMonitor {
                             None
                         }
                     };
-                    refresh(&shared);
+                    refresh(&shared, reset_battery, battery_only);
                     shared.write().refresh = refresh_control.status.clone();
                     if let Some(e) = &error {
                         tracing::warn!(target: LOG, "platform control failed: {e}");
                     }
-                    shared.write().last_error = error.unwrap_or_default();
+                    if !battery_only {
+                        shared.write().last_error = error.unwrap_or_default();
+                    }
                     on_change();
                 }
                 guard.restore();
@@ -231,6 +308,7 @@ impl PlatformMonitor {
             })
             .ok();
         Self {
+            battery_invalidated,
             snapshot,
             tx: Some(tx),
             thread,
@@ -246,6 +324,14 @@ impl PlatformMonitor {
     }
 
     pub fn send(&self, command: PlatformCommand) {
+        if resets_battery(&command) {
+            // An in-flight full refresh must not republish an old estimate after reset.
+            self.battery_invalidated
+                .store(true, std::sync::atomic::Ordering::Release);
+            let mut snapshot = self.snapshot.write();
+            snapshot.battery_discharge = Default::default();
+            snapshot.battery_sampled_at = None;
+        }
         if let Some(tx) = &self.tx {
             let _ = tx.send(command);
         }
@@ -272,6 +358,125 @@ mod tests {
     use super::*;
     use crate::testutil::write;
 
+    #[test]
+    fn reset_blocks_in_flight_battery_publication_and_does_not_extend_serialized_telemetry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = SysRoot::new(dir.path());
+        let snapshot = StatusSnapshot {
+            system: detect::detect(&root),
+            battery: None,
+            battery_discharge: Default::default(),
+            battery_sampled_at: None,
+            network: None,
+            wifi_link: None,
+            wifi_history: Default::default(),
+            volume: None,
+            backlight: None,
+            refresh: Default::default(),
+            profiles: None,
+            load: Default::default(),
+            tdp: None,
+            mixer: MixerBackend::None,
+            last_error: "keep control error".into(),
+        };
+        let monitor = PlatformMonitor {
+            snapshot: Arc::new(RwLock::new(snapshot)),
+            battery_invalidated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            tx: None,
+            thread: None,
+        };
+        let b = BatteryStatus {
+            percent: 50,
+            state: power::ChargeState::Discharging,
+            power_watts: Some(10.0),
+            ac_online: Some(false),
+            remaining_energy_wh: Some(20.0),
+        };
+        let ready = crate::discharge::Observation {
+            state: crate::discharge::State::Estimate,
+            samples: 13,
+            seconds: 60.0,
+            mean_watts: Some(10.0),
+            min_watts: Some(10.0),
+            max_watts: Some(10.0),
+            remaining_minutes: Some(120),
+        };
+        publish_battery(
+            &mut monitor.snapshot.write(),
+            &monitor.battery_invalidated,
+            false,
+            Some(b.clone()),
+            ready,
+            std::time::Instant::now(),
+        );
+        monitor.send(PlatformCommand::ResetBatteryObservation);
+        assert!(
+            monitor
+                .snapshot()
+                .battery_discharge
+                .remaining_minutes
+                .is_none()
+        );
+        assert!(monitor.snapshot().battery_sampled_at.is_none());
+        publish_battery(
+            &mut monitor.snapshot.write(),
+            &monitor.battery_invalidated,
+            false,
+            Some(b.clone()),
+            ready,
+            std::time::Instant::now(),
+        );
+        assert!(
+            monitor
+                .snapshot()
+                .battery_discharge
+                .remaining_minutes
+                .is_none(),
+            "an older in-flight refresh cannot republish an estimate"
+        );
+        publish_battery(
+            &mut monitor.snapshot.write(),
+            &monitor.battery_invalidated,
+            true,
+            Some(b),
+            crate::discharge::Observation {
+                state: crate::discharge::State::Collecting,
+                samples: 1,
+                ..Default::default()
+            },
+            std::time::Instant::now(),
+        );
+        assert_eq!(monitor.snapshot().battery_discharge.samples, 1);
+        assert!(monitor.snapshot().battery_sampled_at.is_some());
+        assert_eq!(monitor.snapshot().last_error, "keep control error");
+        let value = serde_json::to_value(monitor.snapshot()).unwrap();
+        assert!(value.get("battery_discharge").is_none());
+        assert!(value.get("battery_sampled_at").is_none());
+        assert!(value["battery"].get("remaining_energy_wh").is_none());
+    }
+    #[test]
+    fn context_changes_reset_estimates_but_read_only_queries_do_not() {
+        for cmd in [
+            PlatformCommand::ResetBatteryObservation,
+            PlatformCommand::SetTdp(7),
+            PlatformCommand::RestoreTdp,
+            PlatformCommand::SetProfile("power-saver".into()),
+            PlatformCommand::RestoreProfile,
+            PlatformCommand::SetBrightness(0.5),
+            PlatformCommand::PreviewRefresh {
+                hz: 60,
+                match_stream: false,
+            },
+            PlatformCommand::RestoreRefresh,
+            PlatformCommand::SetVolume(0.5),
+            PlatformCommand::SetMuted(true),
+        ] {
+            assert!(resets_battery(&cmd));
+        }
+        assert!(!resets_battery(&PlatformCommand::Refresh));
+        assert!(!resets_battery(&PlatformCommand::QueryRefresh));
+        assert!(!resets_battery(&PlatformCommand::ConfirmRefresh));
+    }
     #[test]
     fn monitor_publishes_fixture_battery() {
         let dir = tempfile::tempdir().unwrap();

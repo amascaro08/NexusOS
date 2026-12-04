@@ -232,3 +232,12 @@ of GPU/compositor work already submitted or proof of an owner incident's cause.
 Physical tests: toggle Smooth off/on during moving video, apply unrelated
 settings, reconnect quickly and compare with v0.1.41; save logs around regressions. No
 real Xbox account, sleeps or timing-dependent race is required for the new simulations.
+
+## Battery measurement acceptance (v0.3.6)
+
+Deterministic platform tests cover weighting, bounded collection, fast refreshes,
+variable draw, missing/invalid power and energy, clock/gap discontinuities, reset
+publication guards and serialization privacy. UI tests verify estimate withdrawal
+and keyboard-accessible measurement reset. Native screenshot fixtures cover stable,
+variable, charging, stale and missing-energy states; these are synthetic. Follow
+[BATTERY_MEASUREMENTS.md](BATTERY_MEASUREMENTS.md) for actual original Ally tests.

@@ -1,6 +1,12 @@
 # Development status
 
-_Last reviewed: 2026-12-04 · version 0.3.5_
+_Last reviewed: 2026-12-04 · version 0.3.6_
+
+v0.3.6 adds passive battery discharge measurements and conditional remaining-use
+estimates in System settings, reusing the existing poll. Freshness, stable workload,
+known discharge and reported energy gate predictions. No automatic tuning or extra
+telemetry export is introduced. [Use and limits](BATTERY_MEASUREMENTS.md). Actual
+original Ally sensor support, accuracy and efficiency gains remain unverified.
 
 v0.3.5 adds read-only saved-observation comparisons. Source/power/decoded-size/cadence
 guards and explicit conditions confirmation protect interpretation of normalised

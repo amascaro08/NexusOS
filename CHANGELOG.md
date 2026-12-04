@@ -2,6 +2,44 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.6 — 2026-12-04
+
+Add **passive battery discharge measurements** to Settings → System, providing a
+measurement baseline for future efficiency work. [Use and limits](docs/BATTERY_MEASUREMENTS.md).
+
+- Show fresh discharge sensor W, reported remaining energy and a bounded 13-reading,
+  time-weighted recent mean/range. Reuse the existing platform polling worker.
+- Estimate remaining use only after at least 60 seconds of stable, known unplugged
+  discharge with usable reported energy. Variable draw, missing evidence, charging
+  and stale telemetry withhold estimates. Never substitute percentage/design capacity.
+- Reset the observation on stream/power/display/audio/sleep transitions. Controller
+  Reset battery measurement clears only measurement history; no hardware tuning.
+- Keep all new measurements in local bounded memory, outside saved comparisons and
+  exported reports. No new dependency, worker, timer, privilege or setting is added.
+
+### Test on the ROG Ally
+
+1. Unplug, keep workload/brightness/refresh/audio steady and open Settings → System.
+   After at least 70 seconds check sample progress, discharge W and recent range.
+   Supported energy sensors should also allow an explicitly estimated remaining-use value.
+2. During streaming, use Guide → Home → Settings → System **without disconnecting**.
+   Disconnecting changes workload and resets the measurement window.
+3. Plug in: the next reading must hide remaining-use estimates and not label charging
+   watts as discharge. Unplug and allow a new window. Reset using the controller;
+   also check brightness/power/volume changes and suspend/resume clear old estimates.
+4. Variable draw or unsupported energy/AC readings may correctly prevent estimates.
+   Confirm normal home/hotspot Remote Play, Cloud Gaming, guide and controls remain usable.
+   Record actual Wh/percentage loss and elapsed time separately for future comparisons.
+
+### Risks and rollback
+
+These are sensor observations and conservative estimates, not verified remaining
+battery runtime, automatic tuning or measured battery savings. Kernel readings may
+be cached/averaged; external setting changes are not all observable. Original Ally
+sensor support and accuracy await hardware tests. APU TDP is not total device draw.
+New measurements are not persisted or uploaded and saved formats remain unchanged.
+Roll back with Settings → Updates → Choose another build → v0.3.5.
+
 ## 0.3.5 — 2026-12-04
 
 Continue Phase Two with **read-only saved observation comparisons**.

@@ -1027,6 +1027,118 @@ fn console_card(
     }
 }
 
+pub(crate) fn battery_measurements(
+    ui: &mut Ui,
+    battery: Option<&nexus_platform::power::BatteryStatus>,
+    observation: nexus_platform::discharge::Observation,
+    fresh: bool,
+    actions: &mut Vec<DashAction>,
+) {
+    use nexus_platform::power::ChargeState;
+    ui.heading("Battery measurements");
+    let Some(battery) = battery else {
+        info(ui, "Battery telemetry is unavailable.");
+        return;
+    };
+    let eligible = battery.ac_online == Some(false)
+        && battery.state == ChargeState::Discharging
+        && battery
+            .power_watts
+            .is_some_and(|w| w.is_finite() && (0.1..=1000.0).contains(&w));
+    let observation = if eligible {
+        observation
+    } else {
+        nexus_platform::discharge::Observation {
+            state: if battery.ac_online == Some(true) {
+                nexus_platform::discharge::State::ExternalPower
+            } else if battery.ac_online != Some(false) || battery.state != ChargeState::Discharging
+            {
+                nexus_platform::discharge::State::NotDischarging
+            } else {
+                nexus_platform::discharge::State::MissingPower
+            },
+            ..Default::default()
+        }
+    };
+    let state = match battery.state {
+        ChargeState::Charging => "Charging",
+        ChargeState::Discharging => "Discharging",
+        ChargeState::Full => "Full",
+        ChargeState::NotCharging => "Not charging",
+        ChargeState::Unknown => "Unknown",
+    };
+    info(
+        ui,
+        &format!("Last observed battery: {}% · {state}", battery.percent),
+    );
+    if !fresh {
+        info(
+            ui,
+            "Waiting for a fresh battery reading. Cached discharge and runtime estimates are hidden.",
+        );
+    } else {
+        if battery.ac_online == Some(false)
+            && battery.state == ChargeState::Discharging
+            && let Some(watts) = battery
+                .power_watts
+                .filter(|w| w.is_finite() && (0.1..=1000.0).contains(w))
+        {
+            info(
+                ui,
+                &format!("Latest battery discharge sensor: {watts:.1} W"),
+            );
+        }
+        if let Some(wh) = battery.remaining_energy_wh {
+            info(ui, &format!("Reported remaining energy: {wh:.1} Wh"));
+        }
+        info(ui, observation.explanation());
+        if let (Some(mean), Some(min), Some(max)) = (
+            observation.mean_watts,
+            observation.min_watts,
+            observation.max_watts,
+        ) {
+            info(
+                ui,
+                &format!(
+                    "Recent battery discharge: {mean:.1} W · range {min:.1}–{max:.1} W · {:.0} s / {} samples",
+                    observation.seconds, observation.samples
+                ),
+            );
+        } else if observation.state == nexus_platform::discharge::State::Collecting {
+            info(
+                ui,
+                &format!(
+                    "Measurement progress: {}/13 fresh samples · {:.0}/60 seconds",
+                    observation.samples,
+                    observation.seconds.min(60.0)
+                ),
+            );
+        }
+        if observation.state == nexus_platform::discharge::State::Estimate
+            && let Some(minutes) = observation.remaining_minutes
+        {
+            let duration = if minutes == 0 {
+                "less than 1 minute".into()
+            } else {
+                format!("{} h {} min", minutes / 60, minutes % 60)
+            };
+            info(
+                ui,
+                &format!("Estimated remaining use at recent draw: {duration}"),
+            );
+        }
+        info(
+            ui,
+            "Battery draw covers the battery-powered device; it is separate from the APU power limit. These samples are not stored in observation comparisons or uploaded.",
+        );
+    }
+    if row_button(ui, "Reset battery measurement", Icon::Refresh).clicked() {
+        actions.push(DashAction::Platform(
+            nexus_platform::status::PlatformCommand::ResetBatteryObservation,
+        ));
+    }
+}
+
 fn profile_settings(
     ui: &mut Ui,
     dash: &mut Dashboard,
@@ -1851,6 +1963,15 @@ pub fn settings(
         }
         if selected == SettingsSection::System {
             if let Some(platform) = cx.platform {
+                battery_measurements(
+                    ui,
+                    platform.battery.as_ref(),
+                    platform.battery_discharge,
+                    platform
+                        .battery_sampled_at
+                        .is_some_and(|at| at.elapsed() <= std::time::Duration::from_secs(15)),
+                    actions,
+                );
                 if let Some(profiles) = &platform.profiles {
                     info(
                         ui,

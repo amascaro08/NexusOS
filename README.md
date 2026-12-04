@@ -104,3 +104,7 @@ Save logs from Settings › About & diagnostics when reporting problems. Current
 GPL-3.0-only. NexusOS builds on the native xCloud engine of
 [OpenXCloud](https://github.com/shyim/openxcloud) (GPL-3.0-only); see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Passive [battery measurements](docs/BATTERY_MEASUREMENTS.md) in Settings → System show
+recent discharge and conditional remaining-use estimates. Hardware accuracy and battery
+savings remain to be measured; no automatic power changes are made.
