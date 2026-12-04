@@ -2009,6 +2009,185 @@ mod tests {
         )));
     }
 
+    fn saved_comparison_fixture(candidate_cloud: bool) -> (Detached, App, AppSettings) {
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        let mut cfg = AppSettings {
+            intelligence_enabled: true,
+            ..Default::default()
+        };
+        let mut observed = StreamSnapshot {
+            active: true,
+            is_home: true,
+            pipeline_stats_ready: true,
+            decoded_size: Some((1280, 720)),
+            lifecycle: StreamLifecycleState::Connected,
+            ..Default::default()
+        };
+        for pass in 0..2 {
+            for n in 0..=30 {
+                observed.video_frame_serial += 60;
+                observed.decoded_available_serial += 60;
+                app.nexus
+                    .observations
+                    .observe(f64::from(n), &observed, &cfg, Some(true));
+            }
+            app.nexus.observations.idle();
+            let entry = app.nexus.observations.latest.unwrap();
+            app.nexus.observations.save(entry, false).unwrap();
+            if pass == 0 {
+                cfg.bitrate_ceiling_kbps = 5000;
+                observed.is_home = !candidate_cloud;
+            }
+        }
+        *fixture.controllers.settings.write() = cfg.clone();
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Intelligence);
+        (fixture, app, cfg)
+    }
+    #[test]
+    fn saved_observation_comparison_controller_confirmation_b_and_read_only_guards() {
+        use nexus_proto::input::models::GamepadButtons as B;
+        let (fixture, app, cfg) = saved_comparison_fixture(false);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        h.run_steps(3);
+        let baseline = "Review saved observation 1 · Remote Play · AC · 30 s";
+        let candidate = "Review saved observation 2 · Remote Play · AC · 30 s";
+        h.get_by_label(baseline).focus();
+        h.run_steps(2);
+        h.get_by_label(baseline).click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Use this record as comparison baseline")
+            .click_accesskit();
+        h.run_steps(6);
+        assert!(
+            h.get_by_label(baseline).is_focused(),
+            "adding the clear-baseline row cannot shift the saved row identity"
+        );
+        h.get_by_label(candidate).focus();
+        h.run_steps(2);
+        h.get_by_label(candidate).click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Compare with selected baseline")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(h.get_by_label("Back to saved observation").is_focused());
+        assert!(h.query_by_label_contains("NACKs/min:").is_none());
+        assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+        for buttons in [B::NONE, B::DPAD_DOWN, B::NONE] {
+            let ctx = h.ctx.clone();
+            let mut raw = std::mem::take(h.input_mut());
+            h.state_mut()
+                .controller_input(&ctx, &mut raw, &pad_sample(buttons));
+            *h.input_mut() = raw;
+            h.run_steps(2);
+        }
+        assert!(
+            h.get_by_label("Confirm matching test conditions")
+                .is_focused()
+        );
+        h.get_by_label("Confirm matching test conditions")
+            .click_accesskit();
+        h.run_steps(2);
+        h.get_by_label_contains("NACKs/min:");
+        h.get_by_label("Show baseline setup").click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Show comparison setup").click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Show observed differences")
+            .click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Withdraw conditions confirmation")
+            .click_accesskit();
+        h.run_steps(2);
+        assert!(h.query_by_label_contains("NACKs/min:").is_none());
+        for _ in 0..2 {
+            for buttons in [B::NONE, B::B, B::NONE] {
+                let ctx = h.ctx.clone();
+                let mut raw = std::mem::take(h.input_mut());
+                h.state_mut()
+                    .controller_input(&ctx, &mut raw, &pad_sample(buttons));
+                *h.input_mut() = raw;
+                h.run_steps(2);
+            }
+        }
+        h.run_steps(4);
+        assert!(h.get_by_label(candidate).is_focused());
+        h.get_by_label("Clear comparison baseline")
+            .click_accesskit();
+        h.run_steps(4);
+        assert!(h.query_by_label("Clear comparison baseline").is_none());
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        assert_eq!(h.state().nexus.observations.entries().count(), 2);
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+    }
+    #[test]
+    fn comparison_ui_refuses_incompatible_sources_without_a_confirmation_button() {
+        let (fixture, mut app, cfg) = saved_comparison_fixture(true);
+        let before = app.nexus.observations.entry(0).unwrap();
+        app.nexus.observations.pin(0, before, false).unwrap();
+        app.open_observation_review(&egui::Context::default(), Some(1), false);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        h.run_steps(3);
+        h.get_by_label("Compare with selected baseline")
+            .click_accesskit();
+        h.run_steps(3);
+        h.get_by_label_contains("Sources differ.");
+        assert!(
+            h.query_by_label("Confirm matching test conditions")
+                .is_none()
+        );
+        assert!(h.query_by_label_contains("NACKs/min:").is_none());
+        h.get_by_label("Show baseline setup").click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Baseline requested setup");
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+    }
+    #[test]
+    fn comparison_ui_hides_confirmed_results_when_either_selection_changes() {
+        let (fixture, mut app, cfg) = saved_comparison_fixture(false);
+        let before = app.nexus.observations.entry(0).unwrap();
+        app.nexus.observations.pin(0, before, false).unwrap();
+        app.open_observation_review(&egui::Context::default(), Some(1), false);
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        h.run_steps(3);
+        h.get_by_label("Compare with selected baseline")
+            .click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Confirm matching test conditions")
+            .click_accesskit();
+        h.run_steps(2);
+        h.get_by_label_contains("NACKs/min:");
+        h.state_mut()
+            .nexus
+            .observations
+            .clear_baseline(false)
+            .unwrap();
+        h.run_steps(2);
+        h.get_by_label("History or baseline changed. Select the records again.");
+        assert!(h.query_by_label_contains("NACKs/min:").is_none());
+        assert!(
+            h.query_by_label("Confirm matching test conditions")
+                .is_none()
+        );
+        assert_eq!(*fixture.controllers.settings.read(), cfg);
+        assert!(fixture.stream_commands.try_iter().next().is_none());
+    }
     #[test]
     fn intelligence_advice_is_controller_accessible_accepts_and_undoes_after_disconnect() {
         use crate::ui::nexus::{Tab, screens::SettingsSection};
@@ -2667,6 +2846,55 @@ mod tests {
             .click_accesskit();
         h.run_steps(3);
         drop(h);
+        for incompatible in [false, true] {
+            let (_, mut compared, _) = saved_comparison_fixture(incompatible);
+            let baseline = compared.nexus.observations.entry(0).unwrap();
+            compared.nexus.observations.pin(0, baseline, false).unwrap();
+            compared.open_observation_review(&egui::Context::default(), Some(1), false);
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .wgpu()
+                .build_ui(|ui| {
+                    compared.observation_history_window(ui.ctx());
+                    crate::ui::focus_nav::end_frame(ui.ctx());
+                });
+            h.run_steps(5);
+            h.get_by_label("Compare with selected baseline")
+                .click_accesskit();
+            h.run_steps(4);
+            if incompatible {
+                h.render()
+                    .unwrap()
+                    .save(out.join("comparison-incompatible.png"))
+                    .unwrap();
+            } else {
+                h.render()
+                    .unwrap()
+                    .save(out.join("comparison-confirmation.png"))
+                    .unwrap();
+                h.get_by_label("Confirm matching test conditions")
+                    .click_accesskit();
+                h.run_steps(4);
+                h.render()
+                    .unwrap()
+                    .save(out.join("comparison-differences.png"))
+                    .unwrap();
+                h.get_by_label("Show baseline setup").click_accesskit();
+                h.run_steps(3);
+                h.render()
+                    .unwrap()
+                    .save(out.join("comparison-baseline-setup.png"))
+                    .unwrap();
+                h.get_by_label("Show comparison setup").click_accesskit();
+                h.run_steps(3);
+                h.render()
+                    .unwrap()
+                    .save(out.join("comparison-candidate-setup.png"))
+                    .unwrap();
+            }
+        }
         let baseline = AppSettings::default();
         let mut reviewed =
             crate::session_profiles::Review::new(crate::session_profiles::Slot::Home, &baseline)

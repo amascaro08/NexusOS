@@ -94,6 +94,10 @@ v0.3.4 strengthens adviser evidence with real observation/cooldown durations, re
 stale advice, and persists Previous setup before explicit acceptance. Apply/Undo
 retain their actions after failed persistence and reject pending wake/recovery.
 Automatic trial evaluation and comparative calibration remain planned.
+v0.3.5 adds read-only saved-observation comparisons with explicit matching-condition
+confirmation, context/cadence guards, normalised rates and stale-selection rejection:
+[OBSERVATION_COMPARISONS.md](OBSERVATION_COMPARISONS.md). No automatic ranking or
+settings changes use these comparisons.
 
 
 - [ ] Local deterministic optimiser with Responsiveness/Balanced/Smoothness, explicit

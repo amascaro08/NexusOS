@@ -1,5 +1,16 @@
 # Testing
 
+## Saved observation comparisons (v0.3.5)
+
+Follow OBSERVATION_COMPARISONS.md and the release checklist. Deterministic tests cover
+normalised duration rates, explicit confirmation/withdrawal, compatibility gates,
+exact cadence/duration boundaries, invalid and missing data, stale and identical
+replacement/reselection, read-only file behaviour and non-persistent selection.
+Controller tests verify stable row focus, D-pad confirmation, both setup pages,
+nested B, clear selection, incompatible-source refusal and stale result suppression.
+Native screenshot fixtures cover confirmation, results, both setups and refusal.
+These fixtures are simulated evidence, not original Ally performance measurements.
+
 ## Guarded adviser acceptance (v0.3.4)
 
 Follow NEXUS_INTELLIGENCE.md and the current release checklist. Deterministic tests

@@ -98,6 +98,9 @@ impl Presentation {
     }
 }
 impl Values {
+    pub(crate) fn requested_frame_rate(self) -> i32 {
+        self.frame_rate
+    }
     pub fn capture(s: &AppSettings) -> Result<Self, &'static str> {
         let values = Self {
             quality: Quality::parse(&s.stream_profile)?,

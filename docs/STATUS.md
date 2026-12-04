@@ -1,6 +1,12 @@
 # Development status
 
-_Last reviewed: 2026-12-04 · version 0.3.4_
+_Last reviewed: 2026-12-04 · version 0.3.5_
+
+v0.3.5 adds read-only saved-observation comparisons. Source/power/decoded-size/cadence
+guards and explicit conditions confirmation protect interpretation of normalised
+telemetry; stale selections hide cached results. No new collection, file schema,
+automatic ranking or tuning is introduced. See
+[OBSERVATION_COMPARISONS.md](OBSERVATION_COMPARISONS.md). Ally acceptance remains pending.
 
 v0.3.4 strengthens the optional adviser: real observation/cooldown time gates, stale
 advice retraction and persist-before-apply/undo. Accepted advice saves a validated

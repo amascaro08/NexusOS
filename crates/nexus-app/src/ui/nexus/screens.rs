@@ -1449,7 +1449,7 @@ pub fn settings(
             ui.heading("Local observation history");
             info(
                 ui,
-                "Keep up to eight session observations on this device. Review before saving; nothing is uploaded or used for automatic tuning.",
+                "Keep up to eight session observations on this device. Save both runs before choosing a comparison baseline. Nothing is uploaded or used for automatic tuning.",
             );
             if !cx.observations.persistent() {
                 info(
@@ -1480,13 +1480,38 @@ pub fn settings(
                         "With advice enabled, allow at least 30 fresh windows and 30 seconds in one uninterrupted observation segment, then disconnect. Gaps, counter resets, source or setup changes start a new segment.",
                     );
                 }
-                for (index, entry) in cx.observations.entries().rev() {
-                    if row_button(
+                if let Some((index, entry)) = cx.observations.baseline() {
+                    info(
                         ui,
-                        &format!("Review saved observation {} · {}", index + 1, entry.label()),
-                        Icon::Sparkle,
-                    )
-                    .clicked()
+                        &format!(
+                            "Comparison baseline {} (cleared on restart) · {}",
+                            index + 1,
+                            entry.label()
+                        ),
+                    );
+                    if row_button(ui, "Clear comparison baseline", Icon::Refresh).clicked() {
+                        actions.push(DashAction::ClearObservationBaseline);
+                    }
+                }
+                for (index, entry) in cx.observations.entries().rev() {
+                    if ui
+                        .scope_builder(
+                            egui::UiBuilder::new()
+                                .scope_id(egui::Id::unique("saved-observation-row").with(index)),
+                            |ui| {
+                                row_button(
+                                    ui,
+                                    &format!(
+                                        "Review saved observation {} · {}",
+                                        index + 1,
+                                        entry.label()
+                                    ),
+                                    Icon::Sparkle,
+                                )
+                            },
+                        )
+                        .inner
+                        .clicked()
                     {
                         actions.push(DashAction::ReviewObservation(Some(index)));
                     }
