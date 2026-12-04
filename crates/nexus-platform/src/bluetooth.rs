@@ -299,6 +299,14 @@ mod imp {
         }
         inspect(&conn)
     }
+    fn action_kind(action: &Action) -> u8 {
+        match action {
+            Action::Connect(_) => 0,
+            Action::Disconnect(_) => 1,
+            Action::Pair(_) => 2,
+            _ => 3,
+        }
+    }
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -319,14 +327,6 @@ mod imp {
             assert!(agent.request_confirmation(device.clone(), 123456).is_err());
             assert!(agent.request_pin_code(device.clone()).is_err());
             assert!(agent.request_passkey(device).is_err());
-        }
-    }
-    fn action_kind(action: &Action) -> u8 {
-        match action {
-            Action::Connect(_) => 0,
-            Action::Disconnect(_) => 1,
-            Action::Pair(_) => 2,
-            _ => 3,
         }
     }
 }

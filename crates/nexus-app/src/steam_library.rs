@@ -344,6 +344,54 @@ pub fn validate(game: &Installed) -> bool {
     manifest(&game.manifest).is_some_and(|current| current.app_id == game.app_id)
 }
 
+#[derive(Debug, Clone)]
+pub enum Launcher {
+    Native(PathBuf),
+    Flatpak(PathBuf),
+}
+pub fn launcher(home: &Path) -> Option<Launcher> {
+    if !crate::local_game::available() {
+        return None;
+    }
+    if let Some(path) = nexus_platform::which("steam") {
+        return Some(Launcher::Native(path));
+    }
+    home.join(".var/app/com.valvesoftware.Steam/data/Steam")
+        .is_dir()
+        .then(|| nexus_platform::which("flatpak"))
+        .flatten()
+        .map(Launcher::Flatpak)
+}
+pub fn launch(game: &Installed, launcher: &Launcher) -> Result<std::process::Child, String> {
+    if !validate(game) {
+        return Err(
+            "Steam's installation changed or its library is unavailable. Refresh installed apps."
+                .into(),
+        );
+    }
+    let uri = format!("steam://rungameid/{}", game.app_id);
+    let mut command = match launcher {
+        Launcher::Native(program) => std::process::Command::new(program),
+        Launcher::Flatpak(program) => {
+            let mut command = std::process::Command::new(program);
+            command.args(["run", "com.valvesoftware.Steam"]);
+            command
+        }
+    };
+    command
+        .arg(uri)
+        .env_remove("SteamAppId")
+        .env_remove("SteamGameId")
+        .env_remove("SteamClientLaunch")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            "Could not start the installed Steam runtime. Open Steam to check its setup.".into()
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,52 +541,4 @@ mod tests {
         assert_eq!(catalog.games.len(), MAX_GAMES);
         assert!(catalog.truncated);
     }
-}
-
-#[derive(Debug, Clone)]
-pub enum Launcher {
-    Native(PathBuf),
-    Flatpak(PathBuf),
-}
-pub fn launcher(home: &Path) -> Option<Launcher> {
-    if !crate::local_game::available() {
-        return None;
-    }
-    if let Some(path) = nexus_platform::which("steam") {
-        return Some(Launcher::Native(path));
-    }
-    home.join(".var/app/com.valvesoftware.Steam/data/Steam")
-        .is_dir()
-        .then(|| nexus_platform::which("flatpak"))
-        .flatten()
-        .map(Launcher::Flatpak)
-}
-pub fn launch(game: &Installed, launcher: &Launcher) -> Result<std::process::Child, String> {
-    if !validate(game) {
-        return Err(
-            "Steam's installation changed or its library is unavailable. Refresh installed apps."
-                .into(),
-        );
-    }
-    let uri = format!("steam://rungameid/{}", game.app_id);
-    let mut command = match launcher {
-        Launcher::Native(program) => std::process::Command::new(program),
-        Launcher::Flatpak(program) => {
-            let mut command = std::process::Command::new(program);
-            command.args(["run", "com.valvesoftware.Steam"]);
-            command
-        }
-    };
-    command
-        .arg(uri)
-        .env_remove("SteamAppId")
-        .env_remove("SteamGameId")
-        .env_remove("SteamClientLaunch")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| {
-            "Could not start the installed Steam runtime. Open Steam to check its setup.".into()
-        })
 }

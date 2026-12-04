@@ -3110,6 +3110,35 @@ mod tests {
                 .save(out.join(format!("battery-{case}.png")))
                 .unwrap();
         }
+        let mut power_settings = AppSettings {
+            power_mode: crate::power_policy::Mode::Adaptive,
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .wgpu()
+            .build_ui(|ui| {
+                ui.set_max_width(900.0);
+                crate::ui::nexus::screens::power_modes(
+                    ui,
+                    &mut power_settings,
+                    Some(nexus_platform::perf::TdpLimits {
+                        min: 7,
+                        max: 30,
+                        current: 15,
+                    }),
+                    false,
+                    "",
+                );
+            });
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(out.join("power-modes.png"))
+            .unwrap();
+        drop(h);
         let (fixture, mut app) = detached(AuthState::Authenticated);
         *fixture.library.write() = smoke_library();
         {

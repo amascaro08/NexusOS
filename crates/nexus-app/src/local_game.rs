@@ -157,10 +157,11 @@ pub fn begin(app_id: u32, repaint: crate::state::Repaint) -> Result<u64, String>
                 let started = Instant::now();
                 let mut observation = Observation::default();
                 loop {
-                    if {
+                    let finished = {
                         let status = STATUS.lock();
                         status.generation != generation || !status.active()
-                    } {
+                    };
+                    if finished {
                         break;
                     }
                     let mut windows = conn

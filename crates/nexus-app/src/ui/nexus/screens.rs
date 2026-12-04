@@ -2540,59 +2540,6 @@ pub fn settings(
             }
         }
         if selected == SettingsSection::Updates {
-            ui.heading("Bazzite system deployments");
-            info(
-                ui,
-                "Separate from NexusOS application updates. Read-only status uses the host's supported rpm-ostree interface; it does not download, deploy or rebase the OS.",
-            );
-            ui.add_enabled_ui(!cx.gaming_active && !cx.maintenance.busy, |ui| {
-                if row_button(ui, "Inspect Bazzite deployments", Icon::Refresh).clicked() {
-                    actions.push(DashAction::Maintenance(
-                        crate::maintenance::Command::InspectSystemUpdates,
-                    ));
-                }
-            });
-            if !cx.maintenance.system_updates_message.is_empty() {
-                info(ui, &cx.maintenance.system_updates_message);
-            }
-            if let Some(status) = &cx.maintenance.system_updates {
-                for deployment in &status.deployments {
-                    info(
-                        ui,
-                        &format!(
-                            "{} · {}{}{}",
-                            deployment
-                                .version
-                                .as_deref()
-                                .unwrap_or("Version unavailable"),
-                            if deployment.booted {
-                                "running"
-                            } else {
-                                "saved deployment"
-                            },
-                            if deployment.staged {
-                                " · staged for restart"
-                            } else {
-                                ""
-                            },
-                            if deployment.pinned { " · pinned" } else { "" }
-                        ),
-                    );
-                }
-                if let Some(version) = &status.cached_update {
-                    info(
-                        ui,
-                        &format!(
-                            "Cached update metadata: {version}. Its age and current remote availability are unknown."
-                        ),
-                    );
-                }
-            }
-            info(
-                ui,
-                "For system upgrades or rollback use Bazzite's installed updater. Saved deployments can be selected from the supported boot recovery menu. NexusOS does not switch OS channels or automatically restart the device.",
-            );
-            ui.separator();
             ui.heading("NexusOS application updates");
 
             info(ui, &update_text(cx.update, cx.app_version));
@@ -2695,6 +2642,59 @@ pub fn settings(
             info(
                 ui,
                 "Updates come from the project's GitHub releases and are only installed when you choose; each download is checked against the release's SHA-256 checksum.",
+            );
+            ui.separator();
+            ui.heading("Bazzite system deployments");
+            info(
+                ui,
+                "Separate from NexusOS application updates. Read-only status uses the host's supported rpm-ostree interface; it does not download, deploy or rebase the OS.",
+            );
+            ui.add_enabled_ui(!cx.gaming_active && !cx.maintenance.busy, |ui| {
+                if row_button(ui, "Inspect Bazzite deployments", Icon::Refresh).clicked() {
+                    actions.push(DashAction::Maintenance(
+                        crate::maintenance::Command::InspectSystemUpdates,
+                    ));
+                }
+            });
+            if !cx.maintenance.system_updates_message.is_empty() {
+                info(ui, &cx.maintenance.system_updates_message);
+            }
+            if let Some(status) = &cx.maintenance.system_updates {
+                for deployment in &status.deployments {
+                    info(
+                        ui,
+                        &format!(
+                            "{} · {}{}{}",
+                            deployment
+                                .version
+                                .as_deref()
+                                .unwrap_or("Version unavailable"),
+                            if deployment.booted {
+                                "running"
+                            } else {
+                                "saved deployment"
+                            },
+                            if deployment.staged {
+                                " · staged for restart"
+                            } else {
+                                ""
+                            },
+                            if deployment.pinned { " · pinned" } else { "" }
+                        ),
+                    );
+                }
+                if let Some(version) = &status.cached_update {
+                    info(
+                        ui,
+                        &format!(
+                            "Cached update metadata: {version}. Its age and current remote availability are unknown."
+                        ),
+                    );
+                }
+            }
+            info(
+                ui,
+                "For system upgrades or rollback use Bazzite's installed updater. Saved deployments can be selected from the supported boot recovery menu. NexusOS does not switch OS channels or automatically restart the device.",
             );
         }
         if selected == SettingsSection::Account {
