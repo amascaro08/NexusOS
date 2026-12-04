@@ -25,6 +25,7 @@ pub mod ally_hid;
 pub mod audio;
 pub mod color;
 pub mod detect;
+pub mod discharge;
 pub mod display;
 pub mod hhd;
 pub mod hw_buttons;

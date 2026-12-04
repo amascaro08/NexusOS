@@ -272,6 +272,7 @@ impl App {
                 } else if !streaming {
                     platform.send(PlatformCommand::RestoreRefresh);
                 }
+                platform.send(PlatformCommand::ResetBatteryObservation);
             }
             if !streaming {
                 self.nexus.guide_open = false;
@@ -445,6 +446,9 @@ impl App {
         while let Some(event) = self.nexus.sleep.as_ref().and_then(|w| w.poll()) {
             match event {
                 nexus_platform::sleep::SleepEvent::Suspending => {
+                    if let Some(platform) = &self.nexus.platform {
+                        platform.send(PlatformCommand::ResetBatteryObservation);
+                    }
                     self.nexus.observations.discard_pending();
                     self.nexus.intelligence.invalidate_observation();
                     self.nexus.observation_review = None;
@@ -462,6 +466,9 @@ impl App {
                     }
                 }
                 nexus_platform::sleep::SleepEvent::Resumed => {
+                    if let Some(platform) = &self.nexus.platform {
+                        platform.send(PlatformCommand::ResetBatteryObservation);
+                    }
                     if let Some((_, woke)) = &mut self.nexus.resume {
                         *woke = Some(Instant::now());
                     }

@@ -117,6 +117,9 @@ targets. Battery life is a primary acceptance measure, alongside smoothness and 
 responsiveness. Optimise dashboard idle, connection setup, streaming and recovery;
 do not limit this work to a lower-resolution preset.
 
+- [x] Add passive bounded discharge observations and conditional remaining-use estimates
+  in System settings (v0.3.6). No automatic tuning or measured gain;
+  [sensor/estimate limits](BATTERY_MEASUREMENTS.md).
 - [ ] Establish repeatable original Ally measurements: battery discharge watts/Wh,
   average and peak CPU/GPU load, temperatures, fan behaviour and frame timing. Separate
   battery power from APU TDP: a 7 W TDP setting does not mean 7 W total device draw.
