@@ -11,6 +11,11 @@ use std::sync::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     InspectStorage,
+    InspectSystemUpdates,
+    Bluetooth(nexus_platform::bluetooth::Action),
+    RefreshSteam,
+    LaunchSteam(u32),
+    ReturnFromSteam,
     ReviewArtworkCleanup,
     ConfirmArtworkCleanup(u64),
     CancelCleanup,
@@ -35,6 +40,16 @@ pub struct Review {
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub busy: bool,
+    pub system_updates: Option<Arc<nexus_platform::system_updates::Status>>,
+    pub system_updates_message: String,
+    pub bluetooth: Option<Arc<nexus_platform::bluetooth::Snapshot>>,
+    pub bluetooth_message: String,
+    pub steam: Option<Arc<crate::steam_library::Catalog>>,
+    pub steam_loaded: bool,
+    pub steam_launcher: bool,
+    pub last_steam: Option<(u32, String)>,
+    pub steam_request: u64,
+    pub steam_error: String,
     pub message: String,
     pub storage: Option<Arc<Storage>>,
     pub review: Option<Review>,
@@ -62,6 +77,7 @@ impl Maintenance {
             epoch: Arc::clone(&epoch),
             plan: None,
             token: 0,
+            repaint: repaint.clone(),
         };
         let spawned = std::thread::Builder::new()
             .name("nexus-maintenance".into())
@@ -112,6 +128,7 @@ struct Worker {
     epoch: Arc<AtomicU64>,
     plan: Option<(u64, u64, Plan)>,
     token: u64,
+    repaint: crate::state::Repaint,
 }
 impl Worker {
     fn inspect(&mut self, review: bool) -> Result<String, String> {
@@ -133,7 +150,9 @@ impl Worker {
         };
         self.snapshot.write().storage = Some(Arc::new(storage));
         if review {
-            if self.streaming.load(Ordering::Acquire) || self.epoch.load(Ordering::Acquire) != epoch
+            if self.streaming.load(Ordering::Acquire)
+                || crate::local_game::status().active()
+                || self.epoch.load(Ordering::Acquire) != epoch
             {
                 return Err("Disconnect before reviewing cleanup.".into());
             }
@@ -161,6 +180,132 @@ impl Worker {
     }
     fn apply(&mut self, command: Command) -> Result<String, String> {
         match command {
+            Command::InspectSystemUpdates => {
+                if self.streaming.load(Ordering::Acquire) || crate::local_game::status().active() {
+                    return Err(
+                        "Finish the current game before inspecting system deployments.".into(),
+                    );
+                }
+                match nexus_platform::system_updates::inspect() {
+                    Ok(status) => {
+                        self.snapshot.write().system_updates = Some(Arc::new(status));
+                        self.snapshot.write().system_updates_message = "Read-only deployment status refreshed. This does not check the internet for updates.".into();
+                        Ok("System deployments inspected.".into())
+                    }
+                    Err(error) => {
+                        let mut snapshot = self.snapshot.write();
+                        snapshot.system_updates = None;
+                        snapshot.system_updates_message = error.clone();
+                        Err(error)
+                    }
+                }
+            }
+            Command::Bluetooth(action) => {
+                let result = nexus_platform::bluetooth::run(action, || {
+                    !self.streaming.load(Ordering::Acquire) && !crate::local_game::status().active()
+                });
+                match result {
+                    Ok(devices) => {
+                        self.snapshot.write().bluetooth = Some(Arc::new(devices));
+                        self.snapshot.write().bluetooth_message = "Bluetooth refreshed. Pairing does not automatically trust or connect a device.".into();
+                        Ok("Bluetooth operation completed.".into())
+                    }
+                    Err(error) => {
+                        let mut snapshot = self.snapshot.write();
+                        snapshot.bluetooth = None;
+                        snapshot.bluetooth_message = error.clone();
+                        Err(error)
+                    }
+                }
+            }
+            Command::RefreshSteam => {
+                if self.streaming.load(Ordering::Acquire) || crate::local_game::status().active() {
+                    return Err("Disconnect before scanning installed Steam apps.".into());
+                }
+                let home = self.home.as_ref().ok_or("Home directory is unavailable")?;
+                let catalog = crate::steam_library::scan(home);
+                let mut snapshot = self.snapshot.write();
+                snapshot.steam_launcher = crate::steam_library::launcher(home).is_some();
+                snapshot.steam = Some(Arc::new(catalog));
+                snapshot.steam_loaded = true;
+                Ok("Steam manifests inspected locally. Steam must verify installation, ownership and compatibility when launching.".into())
+            }
+            Command::ReturnFromSteam => {
+                crate::local_game::return_to_shell();
+                Ok("Returned to NexusOS; the local game may still be running.".into())
+            }
+            Command::LaunchSteam(app_id) => {
+                if self.streaming.load(Ordering::Acquire) {
+                    return Err(
+                        "Disconnect the current stream before launching a local app.".into(),
+                    );
+                }
+                let catalog = self
+                    .snapshot
+                    .read()
+                    .steam
+                    .clone()
+                    .ok_or("Refresh installed Steam apps first")?;
+                let game = catalog
+                    .games
+                    .iter()
+                    .find(|g| g.app_id == app_id)
+                    .ok_or("This app is no longer in the installed Steam list")?;
+                let home = self.home.as_ref().ok_or("Home directory is unavailable")?;
+                let launcher = crate::steam_library::launcher(home)
+                    .ok_or("Supported Steam launch is unavailable in this session")?;
+                if !crate::steam_library::validate(game) {
+                    return Err("Steam installation changed. Refresh installed apps.".into());
+                }
+                let next_request = self
+                    .snapshot
+                    .read()
+                    .steam_request
+                    .checked_add(1)
+                    .ok_or("Restart NexusOS before another local launch")?;
+                self.epoch.fetch_add(1, Ordering::AcqRel);
+                self.plan = None;
+                self.snapshot.write().review = None;
+                let generation = crate::local_game::begin(app_id, self.repaint.clone())?;
+                let child = match crate::steam_library::launch(game, &launcher) {
+                    Ok(child) => child,
+                    Err(error) => {
+                        crate::local_game::cancel(generation);
+                        return Err(error);
+                    }
+                };
+                let request = {
+                    let mut snapshot = self.snapshot.write();
+                    snapshot.steam_request = next_request;
+                    snapshot.last_steam = Some((app_id, game.card.name.clone()));
+                    snapshot.steam_error.clear();
+                    snapshot.steam_request
+                };
+                let slot = Arc::new(parking_lot::Mutex::new(Some(child)));
+                let reaper = Arc::clone(&slot);
+                let shared = Arc::clone(&self.snapshot);
+                let repaint = self.repaint.clone();
+                let spawned = std::thread::Builder::new().name("nexus-steam-launcher".into()).spawn(move || {
+                    let child = reaper.lock().take();
+                    if let Some(mut child) = child && !child.wait().is_ok_and(|status| status.success()) {
+                        crate::local_game::cancel(generation);
+                        let mut snapshot = shared.write();
+                        if snapshot.steam_request == request { snapshot.steam_error = "Steam's launch command failed. Open Steam to resolve login, updates or compatibility prompts.".into(); }
+                        drop(snapshot); repaint();
+                    }
+                });
+                if spawned.is_err() {
+                    if let Some(mut child) = slot.lock().take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                    crate::local_game::cancel(generation);
+                    return Err(
+                        "Could not monitor the Steam launcher; Steam may still open.".into(),
+                    );
+                }
+                Ok("Launch request sent to Steam. In NexusOS Gaming Mode hold View + Menu for 2 seconds, then release, to return; 5 seconds returns to Steam. A request is not proof the game started.".into())
+            }
             Command::InspectStorage => self.inspect(false),
             Command::ReviewArtworkCleanup => self.inspect(true),
             Command::CancelCleanup => {
@@ -169,8 +314,8 @@ impl Worker {
                 Ok("Cleanup cancelled; nothing deleted.".into())
             }
             Command::ConfirmArtworkCleanup(token) => {
-                if self.streaming.load(Ordering::Acquire) {
-                    return Err("Disconnect before deleting artwork.".into());
+                if self.streaming.load(Ordering::Acquire) || crate::local_game::status().active() {
+                    return Err("Finish the current game before deleting artwork.".into());
                 }
                 let Some((reviewed, epoch, plan)) = self.plan.take() else {
                     return Err("Cleanup review expired. Review again.".into());
@@ -181,6 +326,7 @@ impl Worker {
                 }
                 let result = plan.execute(|| {
                     !self.streaming.load(Ordering::Acquire)
+                        && !crate::local_game::status().active()
                         && self.epoch.load(Ordering::Acquire) == epoch
                 })?;
                 self.inspect(false)?;
@@ -246,6 +392,7 @@ mod tests {
             epoch: Arc::default(),
             plan: None,
             token: 0,
+            repaint: crate::state::noop_repaint(),
         }
     }
     fn image(dir: &Path) -> PathBuf {

@@ -60,6 +60,8 @@ impl Tab {
 /// Everything the dashboard reads in one frame.
 pub struct DashCtx<'a> {
     pub library: &'a LibrarySnapshot,
+    pub authenticated: bool,
+    pub gaming_active: bool,
     pub user: &'a UserData,
     pub consoles: &'a ConsoleSnapshot,
     pub platform: Option<&'a StatusSnapshot>,
@@ -119,6 +121,7 @@ pub enum DashAction {
     Platform(PlatformCommand),
     Maintenance(crate::maintenance::Command),
     SignOut,
+    SignIn,
     ExportDiagnostics,
     ConfigureReporting,
     PreviewStutterReport,
@@ -170,11 +173,13 @@ pub struct Dashboard {
     pub category: Option<String>,
     pub settings_section: Option<screens::SettingsSection>,
     pub cleanup_review: bool,
+    pub bluetooth_forget: Option<String>,
     pub profile_review: Option<crate::session_profiles::Review>,
     profile_return_focus: Option<Id>,
     profile_enter_focus: bool,
     /// Library sort/filter.
     pub library_filter: screens::LibraryFilterKind,
+    pub steam_tools: bool,
     /// A console the user asked to wake and then connect to.
     pub pending_connect: Option<String>,
     pub toast: Option<(String, f64)>,
@@ -203,10 +208,12 @@ impl Dashboard {
             category: None,
             settings_section: None,
             cleanup_review: false,
+            bluetooth_forget: None,
             profile_review: None,
             profile_return_focus: None,
             profile_enter_focus: false,
             library_filter: screens::LibraryFilterKind::All,
+            steam_tools: false,
             pending_connect: None,
             toast: None,
         }
@@ -221,6 +228,7 @@ impl Dashboard {
             self.focus_memory.insert(self.tab, id);
         }
         self.tab = tab;
+        self.bluetooth_forget = None;
         self.cleanup_review = false;
         self.profile_review = None;
         self.profile_return_focus = None;
@@ -302,7 +310,13 @@ impl Dashboard {
                 self.search = Some(s);
             }
             DashNav::Back => {
+                if self.bluetooth_forget.take().is_some() {
+                    self.pending_focus = true;
+                    ctx.request_repaint();
+                    return;
+                }
                 if self.cleanup_review {
+                    self.bluetooth_forget = None;
                     self.cleanup_review = false;
                     self.pending_focus = true;
                     return;
@@ -349,6 +363,7 @@ impl Dashboard {
             self.focus_memory.insert(Tab::Settings, id);
         }
         self.settings_section = Some(section);
+        self.bluetooth_forget = None;
         self.cleanup_review = false;
         self.profile_review = None;
         self.profile_return_focus = None;
@@ -421,12 +436,30 @@ impl Dashboard {
             self.details.clone(),
             self.profile_review.as_ref().map(|r| r.slot),
             self.cleanup_review,
+            self.bluetooth_forget.clone(),
         );
         // The Wi-Fi overlay covers the screen; drawing the page under it would let the
         // D-pad move focus onto controls that can't be seen.
         if self.overlay_open() {
         } else if let Some(title_id) = self.details.clone() {
-            match cx.library.item_by_id(&title_id) {
+            let card = cx
+                .library
+                .item_by_id(&title_id)
+                .filter(|_| cx.authenticated)
+                .or_else(|| {
+                    cx.maintenance
+                        .steam
+                        .as_ref()
+                        .filter(|_| cx.settings.local_steam_enabled)
+                        .and_then(|catalog| {
+                            catalog
+                                .games
+                                .iter()
+                                .find(|game| game.card.title_id == title_id)
+                                .map(|game| &game.card)
+                        })
+                });
+            match card {
                 Some(card) => {
                     let card = card.clone();
                     screens::details(&mut child, self, cx, &card, &mut actions);
@@ -452,6 +485,7 @@ impl Dashboard {
                 self.details.clone(),
                 self.profile_review.as_ref().map(|r| r.slot),
                 self.cleanup_review,
+                self.bluetooth_forget.clone(),
             );
         if changed_during_layout {
             self.pending_focus = true;
@@ -511,7 +545,17 @@ impl Dashboard {
             let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(area));
             let user = cx.user;
             let fav = |id: &str| user.is_favorite(id);
-            match search.show(&mut overlay, &cx.library.all_items, cx.artwork, &fav) {
+            let mut cards: Vec<&LibraryCard> = if cx.authenticated {
+                cx.library.all_items.iter().collect()
+            } else {
+                Vec::new()
+            };
+            if cx.settings.local_steam_enabled
+                && let Some(steam) = &cx.maintenance.steam
+            {
+                cards.extend(steam.games.iter().map(|game| &game.card));
+            }
+            match search.show(&mut overlay, &cards, cx.artwork, &fav) {
                 search::SearchOut::None => {}
                 search::SearchOut::Close => {
                     self.search = None;
@@ -641,11 +685,13 @@ impl Dashboard {
             .consoles
             .profile
             .as_ref()
+            .filter(|_| cx.authenticated)
             .map(|p| p.gamertag.clone())
             .unwrap_or_default();
         let avatar_c = pos2(left + 20.0, cy);
         style::avatar_placeholder(ui, avatar_c, 20.0, &gamertag);
         if let Some(p) = &cx.consoles.profile
+            && cx.authenticated
             && !p.gamerpic_url.is_empty()
         {
             let r = Rect::from_center_size(avatar_c, egui::Vec2::splat(40.0));
@@ -661,7 +707,9 @@ impl Dashboard {
         let name_rect = crate::ui::widgets::paint_elided(
             ui,
             pos2(left + 50.0, cy - 10.0),
-            if gamertag.is_empty() {
+            if !cx.authenticated {
+                "Offline"
+            } else if gamertag.is_empty() {
                 "NexusOS"
             } else {
                 &gamertag

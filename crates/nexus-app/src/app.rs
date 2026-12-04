@@ -157,6 +157,7 @@ pub struct App {
     save_error_logged: bool,
     /// The route drawn last frame, to log screen changes once.
     last_route: Option<Route>,
+    guest: bool,
     /// Favourites and play history (`user_data.json`; in memory when detached).
     user_data: UserDataStore,
     /// The title streaming right now and when its play time was last booked.
@@ -363,6 +364,7 @@ impl App {
             stream_was_active: false,
             save_error_logged: false,
             last_route: None,
+            guest: false,
             user_data: UserDataStore::in_memory(UserData::default()),
             playing: None,
             nexus,
@@ -448,7 +450,21 @@ impl App {
 
     /// The route the shell draws this frame.
     pub fn route(&self) -> Route {
-        route_for(self.controllers.session.with(|s| s.state))
+        if self.guest {
+            Route::Library
+        } else {
+            route_for(self.controllers.session.with(|s| s.state))
+        }
+    }
+
+    fn browse_offline(&mut self, ctx: &egui::Context) {
+        self.guest = true;
+        self.controllers.session.send(SessionCommand::CancelSignIn);
+        self.nexus
+            .dashboard
+            .set_tab(ctx, crate::ui::nexus::Tab::Home);
+        self.pad_nav.suspend();
+        ctx.request_repaint();
     }
 
     /// `onPlayRequested`: starts the cloud stream of `card`.
@@ -630,12 +646,29 @@ impl App {
                         .then(|| s.status_text.clone())
                 });
                 loading_screen(ui, note.as_deref());
+                let rect = egui::Rect::from_center_size(
+                    ui.max_rect().center() + vec2(0.0, 125.0),
+                    vec2(360.0, 48.0),
+                );
+                let mut local = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                if crate::ui::kit::Button::new("Browse NexusOS offline")
+                    .height(46.0)
+                    .min_width(350.0)
+                    .show(&mut local)
+                    .clicked()
+                {
+                    self.browse_offline(&ctx);
+                }
             }
-            Route::SignIn => self.sign_in.show(
-                ui,
-                &self.controllers.session,
-                self.controllers.streaming_available,
-            ),
+            Route::SignIn => {
+                if self.sign_in.show_with_offline(
+                    ui,
+                    &self.controllers.session,
+                    self.controllers.streaming_available,
+                ) {
+                    self.browse_offline(&ctx);
+                }
+            }
             Route::DeviceCode => self.device_code.show(ui, &self.controllers.session),
             Route::Library => self.show_dashboard(ui),
         }
@@ -718,7 +751,11 @@ impl App {
         // A stream reads the controller itself (unless the guide or the dashboard is on
         // top of it); an unfocused window must not react.
         let stream_owns_pad = self.stream_owns_controller();
-        if stream_owns_pad || !raw_input.focused || !sample.connected {
+        if stream_owns_pad
+            || crate::local_game::status().captures_input()
+            || !raw_input.focused
+            || !sample.connected
+        {
             self.pad_nav.suspend();
             return;
         }
@@ -778,6 +815,7 @@ impl App {
                 .send(LibraryCommand::Refresh { force: true });
         }
         if out.sign_out {
+            self.guest = false;
             self.controllers.session.send(SessionCommand::SignOut);
             self.settings_open = false;
         }
@@ -839,7 +877,8 @@ impl eframe::App for App {
         // Inside gamescope NexusOS is the only visible app, but without Steam nothing
         // gives its X11 window input focus, so it never reports "focused" and the
         // controller (gated on focus) would be ignored. Treat it as focused there.
-        if self.in_gamescope {
+        let local_game = crate::local_game::status().captures_input();
+        if self.in_gamescope && !local_game {
             raw_input.focused = true;
             let id = raw_input.viewport_id;
             if let Some(v) = raw_input.viewports.get_mut(&id) {
@@ -850,6 +889,7 @@ impl eframe::App for App {
         self.keyboard_navigation(ctx, raw_input);
         if let Some(poller) = &self.pad_poller {
             poller.set_paused(self.stream_owns_controller());
+            poller.set_quiet(local_game || !raw_input.focused);
             let sample = poller.sample();
             self.controller_input(ctx, raw_input, &sample);
         }
@@ -1540,6 +1580,27 @@ mod tests {
             let missing = focus_nav::unreachable_by_controller(&h);
             assert!(missing.is_empty(), "{name}: not registered: {missing:#?}");
         }
+    }
+
+    #[test]
+    fn offline_browsing_preserves_credentials_and_survives_late_account_results() {
+        let (fixture, mut app) = detached(AuthState::Authenticating);
+        app.browse_offline(&egui::Context::default());
+        assert_eq!(app.route(), Route::Library);
+        assert_eq!(
+            drain(&fixture.session_commands),
+            [SessionCommand::CancelSignIn]
+        );
+        fixture.set_auth_state(AuthState::Authenticated);
+        assert_eq!(app.route(), Route::Library);
+        assert!(
+            app.guest,
+            "late account restoration cannot exit the offline choice"
+        );
+        fixture.set_auth_state(AuthState::Error);
+        assert_eq!(app.route(), Route::Library);
+        app.guest = false;
+        assert_eq!(app.route(), Route::SignIn);
     }
 
     #[test]

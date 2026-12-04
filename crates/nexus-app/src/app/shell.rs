@@ -33,6 +33,7 @@ pub struct NexusShell {
     pub platform: Option<PlatformMonitor>,
     pub adaptive_power: crate::power_policy::Adaptive,
     last_power_status: String,
+    last_steam_request: u64,
     power_health: crate::power_policy::Health,
     power_tick_at: Option<Instant>,
     power_overlay: bool,
@@ -109,6 +110,7 @@ impl NexusShell {
             platform: None,
             adaptive_power: Default::default(),
             last_power_status: String::new(),
+            last_steam_request: 0,
             power_health: Default::default(),
             power_tick_at: None,
             power_overlay: false,
@@ -252,6 +254,16 @@ impl App {
         self.pad_nav
             .set_system_config(crate::stream::system_button_config(&settings));
         self.apply_zoom(ctx, &settings);
+        let local = self.nexus.maintenance.read();
+        if local.steam_request > self.nexus.last_steam_request {
+            self.nexus.last_steam_request = local.steam_request;
+            if let Some((id, _)) = &local.last_steam {
+                self.user_data
+                    .handle()
+                    .write()
+                    .record_launch(&format!("steam:{id}"), crate::user_data::now_secs());
+            }
+        }
         self.stutter_tick(ctx, &settings);
 
         // Focus-move sound.
@@ -844,6 +856,12 @@ impl App {
             let user = user_handle.read();
             let cx = DashCtx {
                 library,
+                gaming_active: stream.active || crate::local_game::status().active(),
+                authenticated: !self.guest
+                    && self
+                        .controllers
+                        .session
+                        .with(|s| s.state == crate::state::AuthState::Authenticated),
                 user: &user,
                 consoles: &consoles,
                 platform: platform.as_ref(),
@@ -871,7 +889,15 @@ impl App {
             self.nexus.dashboard.show(ui, &cx)
         });
         // My Xbox needs data: load it the first time the tab is shown.
-        if self.nexus.dashboard.tab() == Tab::MyXbox && !consoles.loaded_once && !consoles.loading {
+        if !self.guest
+            && self
+                .controllers
+                .session
+                .with(|s| s.state == crate::state::AuthState::Authenticated)
+            && self.nexus.dashboard.tab() == Tab::MyXbox
+            && !consoles.loaded_once
+            && !consoles.loading
+        {
             self.nexus.consoles.send(ConsoleCommand::Refresh);
         }
         for action in actions {
@@ -1288,6 +1314,25 @@ impl App {
             }
         }
         let now = ctx.input(|i| i.time);
+        if is_launch
+            && (self.guest
+                || !self
+                    .controllers
+                    .session
+                    .with(|s| s.state == crate::state::AuthState::Authenticated))
+        {
+            self.nexus
+                .dashboard
+                .show_toast("Sign in with Microsoft to use Xbox streaming.", now);
+            return;
+        }
+        if is_launch && crate::local_game::status().active() {
+            self.nexus.dashboard.show_toast(
+                "Close the local Steam game before starting an Xbox stream.",
+                now,
+            );
+            return;
+        }
         match action {
             DashAction::Play(card) => {
                 if self.controllers.stream.with(|s| s.active) {
@@ -1449,7 +1494,12 @@ impl App {
                     p.send(command);
                 }
             }
+            DashAction::SignIn => {
+                self.guest = false;
+                self.pad_nav.suspend();
+            }
             DashAction::SignOut => {
+                self.guest = false;
                 self.nexus.intelligence.invalidate_observation();
                 self.nexus.profile_launch = None;
                 self.clear_pending_connection();
@@ -1536,7 +1586,10 @@ impl App {
                     u.install();
                 }
             }
-            DashAction::RestartForUpdate if self.controllers.stream.with(|s| s.active) => {
+            DashAction::RestartForUpdate
+                if self.controllers.stream.with(|s| s.active)
+                    || crate::local_game::status().active() =>
+            {
                 self.nexus
                     .dashboard
                     .show_toast("Finish your game first, then restart to update.", now);

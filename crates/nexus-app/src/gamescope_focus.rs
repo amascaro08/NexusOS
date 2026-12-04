@@ -14,6 +14,19 @@
 /// convention for a frontend that replaces Steam).
 pub const APP_ID: u32 = 769;
 
+static LOCAL_TARGET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(APP_ID);
+static FOCUS_REVISION: parking_lot::Mutex<u64> = parking_lot::Mutex::new(0);
+static FOCUS_CHANGED: parking_lot::Condvar = parking_lot::Condvar::new();
+/// Only an explicitly launched and observed local Steam window changes this target.
+pub fn local_target(app_id: Option<u32>) {
+    let mut revision = FOCUS_REVISION.lock();
+    let target = app_id.filter(|id| *id != 0).unwrap_or(APP_ID);
+    if LOCAL_TARGET.swap(target, std::sync::atomic::Ordering::AcqRel) != target {
+        *revision = revision.wrapping_add(1);
+        FOCUS_CHANGED.notify_all();
+    }
+}
+
 /// Whether this process should manage gamescope focus itself.
 pub fn wanted() -> bool {
     cfg!(target_os = "linux")
@@ -70,10 +83,12 @@ fn keep(window: u32) -> Result<(), String> {
     let started = std::time::Instant::now();
     let mut first = true;
     loop {
+        let revision = *FOCUS_REVISION.lock();
+        let target = LOCAL_TARGET.load(std::sync::atomic::Ordering::Acquire);
         let wanted = [
             (window, steam_game, APP_ID),
-            (window, input_focus, 1),
-            (root, baselayer, APP_ID),
+            (window, input_focus, u32::from(target == APP_ID)),
+            (root, baselayer, target),
         ];
         let mut fixed = false;
         for (w, prop, value) in wanted {
@@ -87,7 +102,7 @@ fn keep(window: u32) -> Result<(), String> {
             if first {
                 tracing::info!(target: "Shell", "gamescope: NexusOS announced as the focused app (window {window:#x})");
             } else {
-                tracing::info!(target: "Shell", "gamescope: focus properties were reset; set them again");
+                tracing::info!(target: "Shell", "gamescope: focus target updated or restored");
             }
         }
         first = false;
@@ -96,7 +111,10 @@ fn keep(window: u32) -> Result<(), String> {
         } else {
             3
         };
-        std::thread::sleep(std::time::Duration::from_secs(pause));
+        let mut current = FOCUS_REVISION.lock();
+        if *current == revision {
+            FOCUS_CHANGED.wait_for(&mut current, std::time::Duration::from_secs(pause));
+        }
     }
 }
 

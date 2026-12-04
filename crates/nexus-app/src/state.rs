@@ -460,6 +460,8 @@ pub struct AppSettings {
     pub stream_tdp_watts: u32,
     /// Explicit streaming efficiency policy; existing manual behaviour is the default.
     pub power_mode: crate::power_policy::Mode,
+    /// Experimental installed Steam provider; no scans until explicitly enabled.
+    pub local_steam_enabled: bool,
     /// Before the system sleeps, end the stream cleanly; after waking, reconnect.
     pub sleep_reconnect: bool,
     /// Experimental: show VA-API frames without copying them through system memory.
@@ -532,6 +534,7 @@ impl Default for AppSettings {
             fullscreen: true,
             stream_tdp_watts: 0,
             power_mode: Default::default(),
+            local_steam_enabled: false,
             sleep_reconnect: true,
             zero_copy_video: false,
             update_check: true,

@@ -93,6 +93,25 @@ fn status_line(ui: &mut Ui, text: &str, color: Color32) {
 // ----------------------------------------------------------------------------- home
 
 pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    if !cx.authenticated {
+        page(ui, "offline-home", |ui| {
+            ui.heading("NexusOS offline");
+            info(
+                ui,
+                "Local library and system settings are available without a Microsoft sign-in. Xbox streaming still requires your authenticated account.",
+            );
+            if row_button(ui, "Installed Steam apps", Icon::Library).clicked() {
+                dash.set_tab(ui.ctx(), Tab::Library);
+            }
+            if row_button(ui, "System settings", Icon::Settings).clicked() {
+                dash.set_tab(ui.ctx(), Tab::Settings);
+            }
+            if row_button(ui, "Sign in with Microsoft", Icon::External).clicked() {
+                actions.push(DashAction::SignIn);
+            }
+        });
+        return;
+    }
     let lib = cx.library;
     page(ui, "home", |ui| {
         ui.add_space(8.0);
@@ -373,6 +392,18 @@ fn categories(all: &[LibraryCard]) -> Vec<(String, usize)> {
 }
 
 pub fn cloud(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    if !cx.authenticated {
+        page(ui, "xbox-sign-in-required", |ui| {
+            info(
+                ui,
+                "Sign in with Microsoft to use Xbox streaming. Local Steam apps and system settings remain available offline.",
+            );
+            if row_button(ui, "Sign in with Microsoft", Icon::External).clicked() {
+                actions.push(DashAction::SignIn);
+            }
+        });
+        return;
+    }
     let lib = cx.library;
     page(ui, "cloud", |ui| {
         ui.add_space(8.0);
@@ -603,45 +634,159 @@ pub enum LibraryFilterKind {
 
 pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
     let lib = cx.library;
+    let steam = cx.maintenance.steam.as_deref();
+    let catalogs = crate::providers::Catalogs { cloud: lib, steam };
+    let mut available: Vec<&LibraryCard> = if cx.authenticated {
+        lib.all_items.iter().collect()
+    } else {
+        Vec::new()
+    };
+    if cx.settings.local_steam_enabled
+        && let Some(steam) = steam
+    {
+        available.extend(
+            steam
+                .games
+                .iter()
+                .filter(|game| dash.steam_tools || !crate::steam_library::runtime_hint(game))
+                .map(|game| &game.card),
+        );
+    }
     page(ui, "library", |ui| {
         ui.add_space(8.0);
-        // Providers: today only Xbox Cloud Gaming has a real catalogue. The library model
-        // (`crate::providers`) is provider-agnostic so others can be added later.
-        for provider in crate::providers::providers() {
-            ui.label(
-                egui::RichText::new(format!(
+        for provider in crate::providers::registered(
+            cx.settings.local_steam_enabled,
+            cx.maintenance.steam_launcher,
+        ) {
+            if provider.id() == "xcloud" && !cx.authenticated {
+                continue;
+            }
+            info(
+                ui,
+                &format!(
                     "{} · {}",
                     provider.name(),
-                    provider.summary(lib, cx.user)
-                ))
-                .color(TEXT_DIM)
-                .size(15.0),
+                    provider.summary(&catalogs, cx.user)
+                ),
             );
+        }
+        if !cx.settings.local_steam_enabled {
+            if row_button(
+                ui,
+                "Enable installed Steam library (experimental)",
+                Icon::Library,
+            )
+            .clicked()
+            {
+                let mut settings = cx.settings.clone();
+                settings.local_steam_enabled = true;
+                actions.push(DashAction::ApplySettings(settings));
+                if !cx.gaming_active {
+                    actions.push(DashAction::Maintenance(
+                        crate::maintenance::Command::RefreshSteam,
+                    ));
+                }
+            }
+        } else {
+            if !crate::local_game::status().active()
+                && !cx.maintenance.busy
+                && row_button(ui, "Disable experimental Steam library", Icon::Library).clicked()
+            {
+                let mut settings = cx.settings.clone();
+                settings.local_steam_enabled = false;
+                actions.push(DashAction::ApplySettings(settings));
+            }
+            ui.add_enabled_ui(!cx.maintenance.busy && !cx.gaming_active, |ui| {
+                if row_button(ui, "Refresh installed Steam apps", Icon::Refresh).clicked() {
+                    actions.push(DashAction::Maintenance(
+                        crate::maintenance::Command::RefreshSteam,
+                    ));
+                }
+            });
+            if toggle_row(ui, "Include known Steam runtime tools", dash.steam_tools).clicked() {
+                dash.steam_tools = !dash.steam_tools;
+            }
+            if !cx.maintenance.steam_error.is_empty() {
+                info(ui, &cx.maintenance.steam_error);
+            }
+            if let Some((id, name)) = &cx.maintenance.last_steam {
+                info(
+                    ui,
+                    &format!(
+                        "Last Steam launch request: {name}. Steam validates installation and ownership; process/play time is not inferred."
+                    ),
+                );
+                let local_status = crate::local_game::status();
+                info(
+                    ui,
+                    &format!(
+                        "{} Hold View + Menu for 2 seconds then release to return; 5 seconds switches to Steam.",
+                        local_status.description()
+                    ),
+                );
+                if !cx.stream.active
+                    && cx.maintenance.steam_launcher
+                    && !cx.maintenance.busy
+                    && row_button(ui, "Show last launched Steam app", Icon::Play).clicked()
+                {
+                    actions.push(DashAction::Maintenance(
+                        crate::maintenance::Command::LaunchSteam(*id),
+                    ));
+                }
+            }
+            if cx.maintenance.busy {
+                info(ui, "A local maintenance operation is running…");
+            }
+            if !cx.maintenance.steam_loaded {
+                info(
+                    ui,
+                    "Refresh to inspect local Steam manifests. No account files are read and no periodic scans run.",
+                );
+            } else if !cx.maintenance.steam_launcher {
+                info(
+                    ui,
+                    "No supported Steam launcher is available here. Use the AppImage in Desktop Mode or NexusOS's own X11 Gaming Mode with Steam installed.",
+                );
+            }
+            if let Some(steam) = steam
+                && steam.skipped > 0
+            {
+                info(
+                    ui,
+                    &format!(
+                        "{} incomplete, unsupported or inaccessible manifest entries were skipped.",
+                        steam.skipped
+                    ),
+                );
+            }
         }
         ui.horizontal(|ui| {
             for (kind, label) in [
                 (LibraryFilterKind::All, "Full library"),
                 (LibraryFilterKind::Favourites, "Favourites"),
-                (LibraryFilterKind::Recent, "Recently played"),
+                (LibraryFilterKind::Recent, "Recently launched"),
             ] {
                 if chip(ui, label, dash.library_filter == kind).clicked() {
                     dash.library_filter = kind;
                 }
             }
         });
-        ui.add_space(4.0);
         let cards: Vec<&LibraryCard> = match dash.library_filter {
-            LibraryFilterKind::All => lib.all_items.iter().collect(),
-            LibraryFilterKind::Favourites => lib
-                .all_items
-                .iter()
-                .filter(|c| cx.user.is_favorite(&c.title_id))
+            LibraryFilterKind::All => available,
+            LibraryFilterKind::Favourites => available
+                .into_iter()
+                .filter(|card| cx.user.is_favorite(&card.title_id))
                 .collect(),
             LibraryFilterKind::Recent => cx
                 .user
                 .history
                 .iter()
-                .filter_map(|r| lib.item_by_id(&r.title_id))
+                .filter_map(|record| {
+                    available
+                        .iter()
+                        .find(|card| card.title_id == record.title_id)
+                        .copied()
+                })
                 .collect(),
         };
         if cards.is_empty() {
@@ -650,29 +795,25 @@ pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
                 vec2(520.0, 100.0),
                 match dash.library_filter {
                     LibraryFilterKind::Favourites => {
-                        "Press X on any game to add it to your favourites."
+                        "Press X on an available game to add it to favourites."
                     }
-                    LibraryFilterKind::Recent => "Nothing played yet on this device.",
+                    LibraryFilterKind::Recent => {
+                        "No launch records for the currently available sources."
+                    }
+                    LibraryFilterKind::All if !cx.authenticated => {
+                        "Offline: enable and refresh installed Steam apps, or sign in to use Xbox streaming."
+                    }
                     LibraryFilterKind::All if lib.is_loading => "Loading the cloud catalogue…",
-                    LibraryFilterKind::All if lib.authentication_required => {
-                        "Your cloud sign-in needs attention."
-                    }
-                    LibraryFilterKind::All if !lib.last_error.is_empty() => {
-                        "Your games could not be loaded. Try again or check your network."
-                    }
-                    LibraryFilterKind::All => "No games available for this account and region.",
+                    LibraryFilterKind::All => "No games are available in the loaded catalogues.",
                 },
             );
-            if dash.library_filter != LibraryFilterKind::All {
-                if style::button(ui, "Show full library", Some(Icon::Library), true, 44.0).clicked()
-                {
-                    dash.library_filter = LibraryFilterKind::All;
-                }
-                if style::button(ui, "Browse cloud games", Some(Icon::Cloud), false, 44.0).clicked()
-                {
-                    dash.set_tab(ui.ctx(), Tab::Cloud);
-                }
-            } else if !lib.is_loading {
+            if dash.library_filter != LibraryFilterKind::All
+                && row_button(ui, "Show full library", Icon::Library).clicked()
+            {
+                dash.library_filter = LibraryFilterKind::All;
+            }
+            if cx.authenticated && dash.library_filter == LibraryFilterKind::All && !lib.is_loading
+            {
                 catalogue_recovery(ui, dash, cx, actions);
             }
         } else {
@@ -701,6 +842,7 @@ pub fn details(
     card: &LibraryCard,
     actions: &mut Vec<DashAction>,
 ) {
+    let steam_id = crate::steam_library::app_id(&card.title_id);
     let area = ui.max_rect();
     let left = area.left() + style::PAD;
     let width = (area.width() * 0.5).max(520.0);
@@ -750,7 +892,11 @@ pub fn details(
     ui.painter().text(
         pos2(tx, y + 12.0),
         Align2::LEFT_CENTER,
-        "☁  Available with Xbox Cloud Gaming",
+        if steam_id.is_some() {
+            "Steam · reported installed locally"
+        } else {
+            "☁  Available with Xbox Cloud Gaming"
+        },
         style::font(14.0),
         style::GREEN_BRIGHT,
     );
@@ -764,19 +910,44 @@ pub fn details(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     row.spacing_mut().item_spacing.x = 14.0;
-    let play = style::button(
-        &mut row,
-        "Play with Cloud Gaming",
-        Some(Icon::Play),
-        true,
-        52.0,
-    );
+    let play = row
+        .add_enabled_ui(
+            steam_id.is_none()
+                || (cx.maintenance.steam_launcher && !cx.stream.active && !cx.maintenance.busy),
+            |row| {
+                style::button(
+                    row,
+                    if steam_id.is_some() {
+                        "Launch with Steam"
+                    } else {
+                        "Play with Cloud Gaming"
+                    },
+                    Some(Icon::Play),
+                    true,
+                    52.0,
+                )
+            },
+        )
+        .inner;
     if dash.pending_focus {
         ui.memory_mut(|m| m.request_focus(play.id));
         dash.pending_focus = false;
     }
     if play.clicked() {
-        actions.push(DashAction::Play(card.clone()));
+        if let Some(app_id) = steam_id {
+            if cx.maintenance.steam_launcher && !cx.stream.active {
+                actions.push(DashAction::Maintenance(
+                    crate::maintenance::Command::LaunchSteam(app_id),
+                ));
+            } else {
+                dash.show_toast(
+                    "Disconnect any stream and use a supported installed Steam runtime.",
+                    ui.ctx().input(|i| i.time),
+                );
+            }
+        } else {
+            actions.push(DashAction::Play(card.clone()));
+        }
     }
     let fav = cx.user.is_favorite(&card.title_id);
     if style::button(
@@ -807,12 +978,19 @@ pub fn details(
                     .to_string()
             })
             .unwrap_or_default();
-        let text = format!(
-            "Last played {when}  ·  {} session{}  ·  {} on this device",
-            record.sessions,
-            if record.sessions == 1 { "" } else { "s" },
-            format_duration(record.seconds_played)
-        );
+        let text = if steam_id.is_some() {
+            format!(
+                "Last launch request {when} · {} request(s); gameplay duration is unavailable",
+                record.sessions
+            )
+        } else {
+            format!(
+                "Last played {when}  ·  {} session{}  ·  {} on this device",
+                record.sessions,
+                if record.sessions == 1 { "" } else { "s" },
+                format_duration(record.seconds_played)
+            )
+        };
         ui.painter().text(
             pos2(left, y),
             Align2::LEFT_TOP,
@@ -844,6 +1022,18 @@ pub fn details(
 // ----------------------------------------------------------------------------- my xbox
 
 pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    if !cx.authenticated {
+        page(ui, "xbox-sign-in-required", |ui| {
+            info(
+                ui,
+                "Sign in with Microsoft to use Xbox streaming. Local Steam apps and system settings remain available offline.",
+            );
+            if row_button(ui, "Sign in with Microsoft", Icon::External).clicked() {
+                actions.push(DashAction::SignIn);
+            }
+        });
+        return;
+    }
     let snap = cx.consoles;
     page(ui, "myxbox", |ui| {
         ui.add_space(8.0);
@@ -1473,9 +1663,64 @@ fn profile_settings(
 
 // ----------------------------------------------------------------------------- settings
 
+fn bluetooth_panel(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    actions: &mut Vec<DashAction>,
+) {
+    use nexus_platform::bluetooth::Action;
+    let send = |actions: &mut Vec<DashAction>, action| {
+        actions.push(DashAction::Maintenance(
+            crate::maintenance::Command::Bluetooth(action),
+        ))
+    };
+    info(
+        ui,
+        "Devices stay local and are refreshed on request. Discovery lasts at most 15 seconds, stops when gaming starts, and releases only NexusOS's scan session.",
+    );
+    if !cx.maintenance.bluetooth_message.is_empty() {
+        info(ui, &cx.maintenance.bluetooth_message);
+    }
+    if cx.gaming_active {
+        info(
+            ui,
+            "Finish the current game before managing Bluetooth. Disconnecting the controller in use can remove your navigation controls.",
+        );
+    }
+    ui.add_enabled_ui(!cx.maintenance.busy && !cx.gaming_active, |ui| {
+        if row_button(ui, "Refresh Bluetooth devices", Icon::Refresh).clicked() { dash.bluetooth_forget = None; send(actions, Action::Refresh); }
+        let Some(snapshot) = &cx.maintenance.bluetooth else { return };
+        for adapter in &snapshot.adapters {
+            info(ui, &format!("{} · {}{}", adapter.name, if adapter.powered { "powered" } else { "off or blocked" }, if adapter.discovering { " · discovery reported by BlueZ" } else { "" }));
+        }
+        if snapshot.adapters.iter().any(|a| a.powered) && row_button(ui, "Discover nearby devices (15 seconds)", Icon::Refresh).clicked() { dash.bluetooth_forget = None; send(actions, Action::Discover); }
+        if snapshot.adapters.is_empty() { info(ui, "No BlueZ adapter was reported. Check hardware, service permissions or the sandbox."); }
+        for device in &snapshot.devices {
+            ui.separator();
+            info(ui, &format!("{} · {} · {}{}", device.name, if device.paired { "paired" } else { "not paired" }, if device.connected { "connected" } else { "disconnected" }, device.battery.map(|v| format!(" · battery {v}%")).unwrap_or_default()));
+            if dash.bluetooth_forget.as_deref() == Some(&device.path) {
+                info(ui, "Forgetting removes BlueZ's saved pairing. Pair again to use this device; this may disconnect your controller or headphones.");
+                if row_button(ui, &format!("Confirm forget {}", device.name), Icon::Close).clicked() { send(actions, Action::Forget(device.path.clone())); dash.bluetooth_forget = None; }
+                if row_button(ui, "Cancel forgetting device", Icon::Settings).clicked() { dash.bluetooth_forget = None; }
+                continue;
+            }
+            if !device.paired && row_button(ui, &format!("Pair {} (no PIN)", device.name), Icon::Gamepad).clicked() { send(actions, Action::Pair(device.path.clone())); }
+            if device.paired && !device.connected && row_button(ui, &format!("Connect {}", device.name), Icon::Gamepad).clicked() { send(actions, Action::Connect(device.path.clone())); }
+            if device.connected && row_button(ui, &format!("Disconnect {}", device.name), Icon::Gamepad).clicked() { send(actions, Action::Disconnect(device.path.clone())); }
+            if device.paired && row_button(ui, &format!("Forget {}…", device.name), Icon::Close).clicked() { dash.bluetooth_forget = Some(device.path.clone()); }
+        }
+    });
+    info(
+        ui,
+        "Pairing supports devices that need no PIN or passkey. PIN/key confirmation and adapter power changes currently require Desktop Mode. Existing paired devices can reconnect here. NexusOS does not replace the system agent or make devices trusted automatically.",
+    );
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     Network,
+    Bluetooth,
     Streaming,
     Intelligence,
     Profiles,
@@ -1489,8 +1734,9 @@ pub enum SettingsSection {
     Diagnostics,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Network,
+        Self::Bluetooth,
         Self::Streaming,
         Self::Intelligence,
         Self::Profiles,
@@ -1506,6 +1752,7 @@ impl SettingsSection {
     pub fn title(self) -> &'static str {
         match self {
             Self::Network => "Network",
+            Self::Bluetooth => "Bluetooth",
             Self::Streaming => "Streaming",
             Self::Intelligence => "Nexus Intelligence",
             Self::Profiles => "Session profiles",
@@ -1522,6 +1769,7 @@ impl SettingsSection {
     fn description(self) -> &'static str {
         match self {
             Self::Network => "Wi-Fi connections and saved networks",
+            Self::Bluetooth => "Discover, pair and manage supported BlueZ devices",
             Self::Streaming => "Picture quality, decoding and playback",
             Self::Intelligence => "Optional local streaming advice",
             Self::Profiles => "Save, review and restore streaming setups",
@@ -1538,6 +1786,7 @@ impl SettingsSection {
     fn icon(self) -> Icon {
         match self {
             Self::Network => Icon::Globe,
+            Self::Bluetooth => Icon::Gamepad,
             Self::Streaming => Icon::Monitor,
             Self::Intelligence => Icon::Sparkle,
             Self::Profiles => Icon::Gamepad,
@@ -1601,13 +1850,16 @@ pub fn settings(
     let selected = selected.unwrap();
     ui.horizontal(|ui| {
         ui.add_space(style::PAD);
-        let back_label = if selected == SettingsSection::Storage && dash.cleanup_review {
-            "Back to storage"
-        } else if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
-            "All profiles"
-        } else {
-            "All settings"
-        };
+        let back_label =
+            if selected == SettingsSection::Bluetooth && dash.bluetooth_forget.is_some() {
+                "Back to Bluetooth"
+            } else if selected == SettingsSection::Storage && dash.cleanup_review {
+                "Back to storage"
+            } else if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
+                "All profiles"
+            } else {
+                "All settings"
+            };
         let back = style::button(ui, back_label, Some(Icon::Settings), false, 40.0);
         if dash.profile_enter_focus {
             crate::ui::focus_nav::focus_target(ui.ctx(), back.id);
@@ -1637,12 +1889,15 @@ pub fn settings(
     page(ui, &page_id, |ui| {
         ui.set_max_width(900.0);
         info(ui, selected.description());
+        if selected == SettingsSection::Bluetooth {
+            bluetooth_panel(ui, dash, cx, actions);
+        }
         if selected == SettingsSection::Storage {
             storage_panel(
                 ui,
                 &mut dash.cleanup_review,
                 cx.maintenance,
-                cx.stream.active,
+                cx.gaming_active,
                 actions,
             );
         }
@@ -2285,6 +2540,61 @@ pub fn settings(
             }
         }
         if selected == SettingsSection::Updates {
+            ui.heading("Bazzite system deployments");
+            info(
+                ui,
+                "Separate from NexusOS application updates. Read-only status uses the host's supported rpm-ostree interface; it does not download, deploy or rebase the OS.",
+            );
+            ui.add_enabled_ui(!cx.gaming_active && !cx.maintenance.busy, |ui| {
+                if row_button(ui, "Inspect Bazzite deployments", Icon::Refresh).clicked() {
+                    actions.push(DashAction::Maintenance(
+                        crate::maintenance::Command::InspectSystemUpdates,
+                    ));
+                }
+            });
+            if !cx.maintenance.system_updates_message.is_empty() {
+                info(ui, &cx.maintenance.system_updates_message);
+            }
+            if let Some(status) = &cx.maintenance.system_updates {
+                for deployment in &status.deployments {
+                    info(
+                        ui,
+                        &format!(
+                            "{} · {}{}{}",
+                            deployment
+                                .version
+                                .as_deref()
+                                .unwrap_or("Version unavailable"),
+                            if deployment.booted {
+                                "running"
+                            } else {
+                                "saved deployment"
+                            },
+                            if deployment.staged {
+                                " · staged for restart"
+                            } else {
+                                ""
+                            },
+                            if deployment.pinned { " · pinned" } else { "" }
+                        ),
+                    );
+                }
+                if let Some(version) = &status.cached_update {
+                    info(
+                        ui,
+                        &format!(
+                            "Cached update metadata: {version}. Its age and current remote availability are unknown."
+                        ),
+                    );
+                }
+            }
+            info(
+                ui,
+                "For system upgrades or rollback use Bazzite's installed updater. Saved deployments can be selected from the supported boot recovery menu. NexusOS does not switch OS channels or automatically restart the device.",
+            );
+            ui.separator();
+            ui.heading("NexusOS application updates");
+
             info(ui, &update_text(cx.update, cx.app_version));
             if let crate::updater::UpdateStatus::Downloading { done, total, .. } = cx.update
                 && *total > 0
@@ -2295,7 +2605,7 @@ pub fn settings(
                         .desired_width(ui.available_width().min(860.0)),
                 );
             }
-            if cx.stream.active {
+            if cx.gaming_active {
                 info(
                     ui,
                     "Finish your game before installing or restarting. You can keep browsing these settings.",
@@ -2324,7 +2634,7 @@ pub fn settings(
                         info(ui, notes.trim());
                     }
                     if ui
-                        .add_enabled_ui(!cx.stream.active, |ui| {
+                        .add_enabled_ui(!cx.gaming_active, |ui| {
                             row_button(ui, "Download and install", Icon::External)
                         })
                         .inner
@@ -2335,7 +2645,7 @@ pub fn settings(
                 }
                 crate::updater::UpdateStatus::Ready { .. } => {
                     if ui
-                        .add_enabled_ui(!cx.stream.active, |ui| {
+                        .add_enabled_ui(!cx.gaming_active, |ui| {
                             row_button(ui, "Restart NexusOS now", Icon::Play)
                         })
                         .inner
@@ -2355,7 +2665,7 @@ pub fn settings(
                     }
                 }
             }
-            let can_browse = !cx.stream.active
+            let can_browse = !cx.gaming_active
                 && !matches!(
                     cx.update,
                     crate::updater::UpdateStatus::Checking
@@ -2388,15 +2698,25 @@ pub fn settings(
             );
         }
         if selected == SettingsSection::Account {
-            let who = cx
-                .consoles
-                .profile
-                .as_ref()
-                .map(|p| format!("Signed in as {}", p.gamertag))
-                .unwrap_or_else(|| "Signed in with your Microsoft account".into());
-            info(ui, &who);
-            if row_button(ui, "Sign out", Icon::SignOut).clicked() {
-                actions.push(DashAction::SignOut);
+            if cx.authenticated {
+                let who = cx
+                    .consoles
+                    .profile
+                    .as_ref()
+                    .map(|p| format!("Signed in as {}", p.gamertag))
+                    .unwrap_or_else(|| "Signed in with Microsoft".into());
+                info(ui, &who);
+                if row_button(ui, "Sign out", Icon::SignOut).clicked() {
+                    actions.push(DashAction::SignOut);
+                }
+            } else {
+                info(
+                    ui,
+                    "Offline access. Stored Microsoft credentials are preserved; sign in to use Xbox services.",
+                );
+                if row_button(ui, "Sign in with Microsoft", Icon::External).clicked() {
+                    actions.push(DashAction::SignIn);
+                }
             }
         }
         if selected == SettingsSection::Diagnostics {

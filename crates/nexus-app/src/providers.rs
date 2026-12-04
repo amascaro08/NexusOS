@@ -1,35 +1,24 @@
-//! NexusOS: library providers.
-//!
-//! The dashboard's library is assembled from providers so other sources (Steam, Epic,
-//! GOG, emulators, local installs) can be added later without rebuilding the screens.
-//! Each provider reports its games as `LibraryCard`s and the play methods it supports.
-//! Only providers backed by real data are registered: today that is Xbox Cloud Gaming.
-
+// NexusOS — GPL-3.0-only.
+//! Real source catalogues stay separate; equal display names do not merge editions.
+use crate::{state::LibrarySnapshot, steam_library::Catalog, user_data::UserData};
 use nexus_proto::models::LibraryCard;
-
-use crate::state::LibrarySnapshot;
-use crate::user_data::UserData;
-
-/// How a game can be started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayMethod {
     XboxCloudGaming,
-    /// Reserved for future local providers; never produced today.
     LocalInstall,
 }
-
+pub struct Catalogs<'a> {
+    pub cloud: &'a LibrarySnapshot,
+    pub steam: Option<&'a Catalog>,
+}
 pub trait LibraryProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
-    fn games<'a>(&self, library: &'a LibrarySnapshot) -> Vec<&'a LibraryCard>;
+    fn games<'a>(&self, catalogs: &Catalogs<'a>) -> Vec<&'a LibraryCard>;
     fn play_methods(&self, card: &LibraryCard) -> Vec<PlayMethod>;
-    /// A one-line summary for the Library header.
-    fn summary(&self, library: &LibrarySnapshot, user: &UserData) -> String;
+    fn summary(&self, catalogs: &Catalogs<'_>, user: &UserData) -> String;
 }
-
-/// The Xbox Cloud Gaming catalogue for the signed-in account and region.
 pub struct XboxCloudProvider;
-
 impl LibraryProvider for XboxCloudProvider {
     fn id(&self) -> &'static str {
         "xcloud"
@@ -37,51 +26,131 @@ impl LibraryProvider for XboxCloudProvider {
     fn name(&self) -> &'static str {
         "Xbox Cloud Gaming"
     }
-    fn games<'a>(&self, library: &'a LibrarySnapshot) -> Vec<&'a LibraryCard> {
-        library.all_items.iter().collect()
+    fn games<'a>(&self, catalogs: &Catalogs<'a>) -> Vec<&'a LibraryCard> {
+        catalogs.cloud.all_items.iter().collect()
     }
-    fn play_methods(&self, _card: &LibraryCard) -> Vec<PlayMethod> {
-        vec![PlayMethod::XboxCloudGaming]
+    fn play_methods(&self, card: &LibraryCard) -> Vec<PlayMethod> {
+        if crate::steam_library::app_id(&card.title_id).is_some() {
+            Vec::new()
+        } else {
+            vec![PlayMethod::XboxCloudGaming]
+        }
     }
-    fn summary(&self, library: &LibrarySnapshot, user: &UserData) -> String {
+    fn summary(&self, catalogs: &Catalogs<'_>, user: &UserData) -> String {
+        let library = catalogs.cloud;
         if library.all_items.is_empty() && library.is_loading {
             return "loading…".into();
         }
+        let favourites = library
+            .all_items
+            .iter()
+            .filter(|card| user.is_favorite(&card.title_id))
+            .count();
         format!(
-            "{} games · {} favourites · {} played on this device",
+            "{} games · {} favourites · {} cloud launch records on this device",
             library.all_items.len(),
-            user.favorites.len(),
-            user.history.len()
+            favourites,
+            user.history
+                .iter()
+                .filter(|r| crate::steam_library::app_id(&r.title_id).is_none())
+                .count()
         )
     }
 }
-
-/// The registered providers, in display order.
-pub fn providers() -> Vec<Box<dyn LibraryProvider>> {
-    vec![Box::new(XboxCloudProvider)]
+pub struct SteamProvider {
+    pub launch_available: bool,
 }
-
+impl LibraryProvider for SteamProvider {
+    fn id(&self) -> &'static str {
+        "steam"
+    }
+    fn name(&self) -> &'static str {
+        "Steam · installed apps (experimental)"
+    }
+    fn games<'a>(&self, catalogs: &Catalogs<'a>) -> Vec<&'a LibraryCard> {
+        catalogs.steam.map_or_else(Vec::new, |steam| {
+            steam.games.iter().map(|game| &game.card).collect()
+        })
+    }
+    fn play_methods(&self, card: &LibraryCard) -> Vec<PlayMethod> {
+        if self.launch_available && crate::steam_library::app_id(&card.title_id).is_some() {
+            vec![PlayMethod::LocalInstall]
+        } else {
+            Vec::new()
+        }
+    }
+    fn summary(&self, catalogs: &Catalogs<'_>, _: &UserData) -> String {
+        catalogs.steam.map_or_else(
+            || "not scanned".into(),
+            |steam| {
+                format!(
+                    "{} reported apps · {} libraries scanned{}",
+                    steam.games.len(),
+                    steam.libraries,
+                    if steam.truncated {
+                        " · scan limited"
+                    } else {
+                        ""
+                    }
+                )
+            },
+        )
+    }
+}
+pub fn providers() -> Vec<Box<dyn LibraryProvider>> {
+    registered(false, false)
+}
+pub fn registered(steam_enabled: bool, steam_launch: bool) -> Vec<Box<dyn LibraryProvider>> {
+    let mut providers: Vec<Box<dyn LibraryProvider>> = vec![Box::new(XboxCloudProvider)];
+    if steam_enabled {
+        providers.push(Box::new(SteamProvider {
+            launch_available: steam_launch,
+        }));
+    }
+    providers
+}
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn cloud_provider_lists_catalogue() {
+    fn cloud_and_local_catalogues_and_launch_methods_do_not_merge_by_name() {
         let lib = LibrarySnapshot {
             all_items: vec![LibraryCard {
                 title_id: "T".into(),
                 name: "Game".into(),
-                ..LibraryCard::default()
+                ..Default::default()
             }],
-            ..LibrarySnapshot::default()
+            ..Default::default()
         };
-        let p = XboxCloudProvider;
-        assert_eq!(p.games(&lib).len(), 1);
+        let local = LibraryCard {
+            title_id: "steam:10".into(),
+            name: "Game".into(),
+            ..Default::default()
+        };
+        let catalogs = Catalogs {
+            cloud: &lib,
+            steam: None,
+        };
+        let cloud = XboxCloudProvider;
+        assert_eq!(cloud.games(&catalogs).len(), 1);
         assert_eq!(
-            p.play_methods(&lib.all_items[0]),
+            cloud.play_methods(&lib.all_items[0]),
             vec![PlayMethod::XboxCloudGaming]
         );
-        assert!(p.summary(&lib, &UserData::default()).starts_with("1 games"));
+        assert!(cloud.play_methods(&local).is_empty());
+        let steam = SteamProvider {
+            launch_available: true,
+        };
+        assert_eq!(steam.play_methods(&local), vec![PlayMethod::LocalInstall]);
+        assert!(steam.play_methods(&lib.all_items[0]).is_empty());
+        assert!(
+            SteamProvider {
+                launch_available: false
+            }
+            .play_methods(&local)
+            .is_empty()
+        );
         assert_eq!(providers().len(), 1);
+        assert_eq!(registered(true, false).len(), 2);
     }
 }

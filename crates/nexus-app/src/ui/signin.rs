@@ -168,8 +168,17 @@ impl SignInView {
     }
 
     pub fn show(&mut self, ui: &mut Ui, session: &SessionHandle, streaming_available: bool) {
+        let _ = self.show_with_offline(ui, session, streaming_available);
+    }
+    pub fn show_with_offline(
+        &mut self,
+        ui: &mut Ui,
+        session: &SessionHandle,
+        streaming_available: bool,
+    ) -> bool {
+        let mut offline = false;
         let snapshot = session.read();
-        let mut height = 290.0;
+        let mut height = 354.0;
         if !snapshot.last_error.is_empty() {
             height += 70.0;
         }
@@ -182,7 +191,7 @@ impl SignInView {
             ui.add_space(10.0);
             ui.label(
                 RichText::new(
-                    "Sign in with the Microsoft account that has Xbox Game Pass Ultimate.",
+                    "Sign in with your Microsoft account for Xbox streaming. Cloud Gaming requires an eligible subscription.",
                 )
                 .font(theme::font(15.0))
                 .color(theme::TEXT_SECONDARY),
@@ -196,6 +205,15 @@ impl SignInView {
                 .show(ui);
             if button.clicked() {
                 session.send(crate::state::SessionCommand::BeginSignIn);
+            }
+            ui.add_space(10.0);
+            if Button::new("Browse NexusOS offline")
+                .height(46.0)
+                .min_width(ui.available_width())
+                .show(ui)
+                .clicked()
+            {
+                offline = true;
             }
             ui.add_space(18.0);
             ui.label(
@@ -219,6 +237,7 @@ impl SignInView {
                 );
             }
         });
+        offline
     }
 }
 

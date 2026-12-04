@@ -204,6 +204,7 @@ struct NexusGroup {
     #[serde(deserialize_with = "crate::profile_matching::forgiving")]
     profile_bindings: crate::profile_matching::Bindings,
     power_mode: Option<String>,
+    local_steam_enabled: Option<bool>,
     intelligence_enabled: Option<bool>,
     intelligence_preference: Option<String>,
 }
@@ -278,6 +279,7 @@ impl SettingsFile {
                 profile_prompts: Some(s.profile_prompts),
                 profile_bindings: s.profile_bindings,
                 power_mode: Some(s.power_mode.id().into()),
+                local_steam_enabled: Some(s.local_steam_enabled),
                 intelligence_enabled: Some(s.intelligence_enabled),
                 intelligence_preference: Some(s.intelligence_preference.id().into()),
             },
@@ -369,6 +371,7 @@ impl SettingsFile {
             session_profiles: self.nexus.session_profiles,
             profile_prompts: self.nexus.profile_prompts.unwrap_or(false),
             profile_bindings: self.nexus.profile_bindings,
+            local_steam_enabled: self.nexus.local_steam_enabled.unwrap_or(false),
             power_mode: crate::power_policy::Mode::from_id(
                 self.nexus.power_mode.as_deref().unwrap_or("manual"),
             ),
@@ -722,6 +725,7 @@ mod tests {
             fullscreen: false,
             stream_tdp_watts: 25,
             power_mode: crate::power_policy::Mode::Adaptive,
+            local_steam_enabled: true,
             sleep_reconnect: false,
             zero_copy_video: true,
             update_check: false,

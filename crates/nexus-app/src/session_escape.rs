@@ -40,10 +40,14 @@ pub fn spawn(sample: impl Fn() -> NativeGamepadSample + Send + 'static) {
         .spawn(move || {
             tracing::info!(target: "Shell", "NexusOS session: hold View + Menu for 5 s to return to Steam");
             let mut since: Option<Instant> = None;
+            let mut returned = false;
             loop {
                 std::thread::sleep(Duration::from_millis(100));
                 if chord_held(&sample()) {
                     let start = *since.get_or_insert_with(Instant::now);
+                    if !returned && start.elapsed() >= Duration::from_secs(2) && crate::local_game::status().captures_input() {
+                        crate::local_game::return_to_shell(); returned = true;
+                    }
                     if start.elapsed() >= HOLD {
                         tracing::warn!(target: "Shell", "View + Menu held: returning to Steam");
                         if let Some(f) = request_file() {
@@ -56,7 +60,7 @@ pub fn spawn(sample: impl Fn() -> NativeGamepadSample + Send + 'static) {
                         std::process::exit(0);
                     }
                 } else {
-                    since = None;
+                    since = None; returned = false;
                 }
             }
         });

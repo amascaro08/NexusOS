@@ -46,7 +46,7 @@ impl Search {
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        all: &[LibraryCard],
+        all: &[&LibraryCard],
         artwork: &dyn ArtworkSource,
         is_favorite: &dyn Fn(&str) -> bool,
     ) -> SearchOut {
@@ -74,7 +74,7 @@ impl Search {
         ui.painter()
             .rect_filled(field, CornerRadius::same(style::RADIUS), style::TILE_HIGH);
         let shown = if self.query.is_empty() {
-            "Search cloud games"
+            "Search games"
         } else {
             &self.query
         };
@@ -156,6 +156,7 @@ impl Search {
             Vec::new()
         } else {
             all.iter()
+                .copied()
                 .filter(|c| matches(c, &self.query))
                 .take(60)
                 .collect()
@@ -164,7 +165,7 @@ impl Search {
             pos2(results.left(), results.top() - 30.0),
             Align2::LEFT_CENTER,
             if self.query.trim().is_empty() {
-                "Start typing to search the cloud catalogue".to_owned()
+                "Start typing to search available game sources".to_owned()
             } else {
                 format!(
                     "{} result{}",
