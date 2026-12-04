@@ -1286,6 +1286,27 @@ impl App {
             &action,
             DashAction::Play(_) | DashAction::ConnectConsole { .. } | DashAction::WakeAndConnect(_)
         );
+        if is_launch
+            && (self.guest
+                || !self
+                    .controllers
+                    .session
+                    .with(|s| s.state == crate::state::AuthState::Authenticated))
+        {
+            self.nexus.dashboard.show_toast(
+                "Sign in with Microsoft to use Xbox streaming.",
+                ctx.input(|i| i.time),
+            );
+            return;
+        }
+        if matches!(&action, DashAction::Play(card) if crate::steam_library::app_id(&card.title_id).is_some())
+        {
+            self.nexus.dashboard.show_toast(
+                "Use Launch with Steam from the local game's details.",
+                ctx.input(|i| i.time),
+            );
+            return;
+        }
         if !bypass_profile
             && is_launch
             && (self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some())
@@ -1314,18 +1335,6 @@ impl App {
             }
         }
         let now = ctx.input(|i| i.time);
-        if is_launch
-            && (self.guest
-                || !self
-                    .controllers
-                    .session
-                    .with(|s| s.state == crate::state::AuthState::Authenticated))
-        {
-            self.nexus
-                .dashboard
-                .show_toast("Sign in with Microsoft to use Xbox streaming.", now);
-            return;
-        }
         if is_launch && crate::local_game::status().active() {
             self.nexus.dashboard.show_toast(
                 "Close the local Steam game before starting an Xbox stream.",
@@ -2409,6 +2418,33 @@ fn profile_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 #[cfg(test)]
 mod zoom_tests {
     use super::*;
+
+    #[test]
+    fn offline_and_steam_actions_cannot_start_an_xbox_stream_or_profile_prompt() {
+        let (fixture, mut app, _, _) = connection_fixture();
+        let ctx = egui::Context::default();
+        app.guest = true;
+        app.controllers.settings.write().profile_prompts = true;
+        app.dash_action(
+            &ctx,
+            DashAction::Play(nexus_proto::models::LibraryCard {
+                title_id: "XBOX".into(),
+                ..Default::default()
+            }),
+        );
+        assert!(fixture.stream_commands.try_recv().is_err());
+        assert!(app.nexus.profile_launch.is_none());
+        app.guest = false;
+        app.dash_action(
+            &ctx,
+            DashAction::Play(nexus_proto::models::LibraryCard {
+                title_id: "steam:42".into(),
+                ..Default::default()
+            }),
+        );
+        assert!(fixture.stream_commands.try_recv().is_err());
+        assert!(app.nexus.profile_launch.is_none());
+    }
 
     #[test]
     fn local_diagnostic_export_includes_the_report_without_github_setup() {

@@ -110,15 +110,15 @@ mod imp {
             .map_err(error)?;
         let mut snapshot = Snapshot::default();
         for (path, interfaces) in &objects {
-            if let Some(props) = interfaces.get(ADAPTER) {
-                if snapshot.adapters.len() < 8 {
-                    snapshot.adapters.push(Adapter {
-                        path: path.to_string(),
-                        name: name(props),
-                        powered: flag(props, "Powered"),
-                        discovering: flag(props, "Discovering"),
-                    });
-                }
+            if let Some(props) = interfaces.get(ADAPTER)
+                && snapshot.adapters.len() < 8
+            {
+                snapshot.adapters.push(Adapter {
+                    path: path.to_string(),
+                    name: name(props),
+                    powered: flag(props, "Powered"),
+                    discovering: flag(props, "Discovering"),
+                });
             }
         }
         snapshot.adapters.sort_by(|a, b| a.path.cmp(&b.path));
@@ -298,6 +298,28 @@ mod imp {
             }
         }
         inspect(&conn)
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn pairing_agent_accepts_only_the_selected_device_and_rejects_confirmation() {
+            let device = OwnedObjectPath::try_from("/org/bluez/hci0/dev_A").unwrap();
+            let agent = Agent {
+                selected: device.to_string(),
+            };
+            assert!(agent.request_authorization(device.clone()).is_ok());
+            assert!(
+                agent
+                    .request_authorization(
+                        OwnedObjectPath::try_from("/org/bluez/hci0/dev_B").unwrap()
+                    )
+                    .is_err()
+            );
+            assert!(agent.request_confirmation(device.clone(), 123456).is_err());
+            assert!(agent.request_pin_code(device.clone()).is_err());
+            assert!(agent.request_passkey(device).is_err());
+        }
     }
     fn action_kind(action: &Action) -> u8 {
         match action {

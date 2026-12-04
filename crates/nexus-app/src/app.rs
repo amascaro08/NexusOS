@@ -2901,6 +2901,53 @@ mod tests {
         assert!(dash.settings_section.is_none());
     }
 
+    fn bluetooth_fixture() -> nexus_platform::bluetooth::Snapshot {
+        use nexus_platform::bluetooth::{Adapter, Device, Snapshot};
+        Snapshot {
+            adapters: vec![Adapter {
+                path: "/org/bluez/hci0".into(),
+                name: "Bluetooth adapter".into(),
+                powered: true,
+                discovering: false,
+            }],
+            devices: vec![Device {
+                path: "/org/bluez/hci0/dev_TEST".into(),
+                adapter: "/org/bluez/hci0".into(),
+                name: "Test controller".into(),
+                paired: true,
+                connected: false,
+                battery: Some(70),
+            }],
+        }
+    }
+    #[test]
+    fn bluetooth_forget_requires_review_and_back_cancels_before_leaving_settings() {
+        use crate::ui::nexus::{DashNav, Tab, screens::SettingsSection};
+        let (_, mut app) = detached(AuthState::Authenticated);
+        app.nexus.maintenance.snapshot.write().bluetooth = Some(Arc::new(bluetooth_fixture()));
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Bluetooth);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+        h.get_by_label("Forget Test controller…").click();
+        h.run_steps(3);
+        h.get_by_label("Confirm forget Test controller");
+        h.get_by_label("Cancel forgetting device");
+        let ctx = h.ctx.clone();
+        drop(h);
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(app.nexus.dashboard.bluetooth_forget.is_none());
+        assert_eq!(
+            app.nexus.dashboard.settings_section,
+            Some(SettingsSection::Bluetooth)
+        );
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(app.nexus.dashboard.settings_section.is_none());
+    }
+
     // Synthetic telemetry exercises the real System panel without touching hardware.
     fn battery_fixture() -> (
         nexus_platform::power::BatteryStatus,
@@ -3178,6 +3225,63 @@ mod tests {
                     .save(out.join("settings-Intelligence-apply.png"))
                     .unwrap();
             }
+        }
+        // Synthetic independent-shell states, never hardware results.
+        for name in [
+            "bluetooth-devices",
+            "bluetooth-forget",
+            "offline-home",
+            "steam-library",
+        ] {
+            let (_, mut shell) = detached(AuthState::Unauthenticated);
+            shell.browse_offline(&egui::Context::default());
+            if name.starts_with("bluetooth") {
+                shell.nexus.maintenance.snapshot.write().bluetooth =
+                    Some(Arc::new(bluetooth_fixture()));
+                shell
+                    .nexus
+                    .dashboard
+                    .set_tab(&egui::Context::default(), Tab::Settings);
+                shell.nexus.dashboard.settings_section =
+                    Some(crate::ui::nexus::screens::SettingsSection::Bluetooth);
+                if name.ends_with("forget") {
+                    shell.nexus.dashboard.bluetooth_forget =
+                        Some("/org/bluez/hci0/dev_TEST".into());
+                }
+            } else if name == "steam-library" {
+                shell.controllers.settings.write().local_steam_enabled = true;
+                shell
+                    .nexus
+                    .dashboard
+                    .set_tab(&egui::Context::default(), Tab::Library);
+                let mut maintenance = shell.nexus.maintenance.snapshot.write();
+                maintenance.steam_loaded = true;
+                maintenance.steam = Some(Arc::new(crate::steam_library::Catalog {
+                    games: vec![crate::steam_library::Installed {
+                        app_id: 42,
+                        card: LibraryCard {
+                            title_id: "steam:42".into(),
+                            name: "Example installed app".into(),
+                            ..Default::default()
+                        },
+                        manifest: PathBuf::from("/fixture/appmanifest_42.acf"),
+                        update_required: false,
+                    }],
+                    libraries: 1,
+                    ..Default::default()
+                }));
+            }
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .wgpu()
+                .build_ui(|ui| shell.show_in(ui));
+            h.run_steps(5);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("{name}.png")))
+                .unwrap();
         }
         // Explicitly simulated telemetry, not physical hardware measurements.
         let cfg = AppSettings {
