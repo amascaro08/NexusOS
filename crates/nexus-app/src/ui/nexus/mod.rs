@@ -174,6 +174,7 @@ pub struct Dashboard {
     pub settings_section: Option<screens::SettingsSection>,
     pub cleanup_review: bool,
     pub bluetooth_forget: Option<String>,
+    pub bluetooth_power_off: Option<String>,
     pub profile_review: Option<crate::session_profiles::Review>,
     profile_return_focus: Option<Id>,
     profile_enter_focus: bool,
@@ -209,6 +210,7 @@ impl Dashboard {
             settings_section: None,
             cleanup_review: false,
             bluetooth_forget: None,
+            bluetooth_power_off: None,
             profile_review: None,
             profile_return_focus: None,
             profile_enter_focus: false,
@@ -229,6 +231,7 @@ impl Dashboard {
         }
         self.tab = tab;
         self.bluetooth_forget = None;
+        self.bluetooth_power_off = None;
         self.cleanup_review = false;
         self.profile_review = None;
         self.profile_return_focus = None;
@@ -310,6 +313,11 @@ impl Dashboard {
                 self.search = Some(s);
             }
             DashNav::Back => {
+                if self.bluetooth_power_off.take().is_some() {
+                    self.pending_focus = true;
+                    ctx.request_repaint();
+                    return;
+                }
                 if self.bluetooth_forget.take().is_some() {
                     self.pending_focus = true;
                     ctx.request_repaint();
@@ -317,6 +325,7 @@ impl Dashboard {
                 }
                 if self.cleanup_review {
                     self.bluetooth_forget = None;
+                    self.bluetooth_power_off = None;
                     self.cleanup_review = false;
                     self.pending_focus = true;
                     return;
@@ -364,6 +373,7 @@ impl Dashboard {
         }
         self.settings_section = Some(section);
         self.bluetooth_forget = None;
+        self.bluetooth_power_off = None;
         self.cleanup_review = false;
         self.profile_review = None;
         self.profile_return_focus = None;
@@ -437,6 +447,7 @@ impl Dashboard {
             self.profile_review.as_ref().map(|r| r.slot),
             self.cleanup_review,
             self.bluetooth_forget.clone(),
+            self.bluetooth_power_off.clone(),
         );
         // The Wi-Fi overlay covers the screen; drawing the page under it would let the
         // D-pad move focus onto controls that can't be seen.
@@ -486,6 +497,7 @@ impl Dashboard {
                 self.profile_review.as_ref().map(|r| r.slot),
                 self.cleanup_review,
                 self.bluetooth_forget.clone(),
+                self.bluetooth_power_off.clone(),
             );
         if changed_during_layout {
             self.pending_focus = true;

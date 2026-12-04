@@ -2,6 +2,11 @@
 
 _Last reviewed: 2026-12-04 · version 0.4.0_
 
+v0.4.1 follow-up: native adapter power review/confirmation and cancellable discovery
+are under software validation. Target v0.5.0 now includes native PC-streaming work
+and further image/provider improvements; audio stays last. Existing v0.4.0 remains
+the published baseline until validation/publication completes.
+
 v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive
 experimental/opt-in), on-demand storage with reviewed artwork cleanup, offline access,
 experimental installed Steam discovery/launch, scoped no-PIN BlueZ device management,

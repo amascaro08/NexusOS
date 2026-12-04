@@ -11,7 +11,28 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
-## Current owner priority — target v0.4
+## Current owner priority — target v0.5.0
+
+Updated 2026-12-05: the owner requested continuing until v0.5.0 is ready. Keep
+new audio expansion last. Complete incremental controller/system-management work,
+then native Sunshine/Moonlight-compatible PC streaming, measured-cost image
+improvements and provider extensions. Do not replace the native Xbox path or claim
+hardware validation from simulations. High-risk additions stay opt-in. Each release
+must include concrete Ally tests and rollback instructions.
+
+Next implementation checkpoints:
+
+1. v0.4.1: native Bluetooth adapter power with reviewed power-off, responsive
+   discovery cancellation and no idle polling; software validation in progress.
+2. Audit supported native PC streaming protocols/licences and integrate the reusable
+   transport with NexusOS's existing decode/render/input infrastructure. No separate
+   Moonlight frontend or browser wrapper.
+3. Extend image enhancement choices with cost/colour safeguards; keep any frame
+   interpolation experimental, off by default and isolated from standard playback.
+4. Validate native Linux builds, packages, session/recovery and controller navigation;
+   document remaining real-PC/original-Ally acceptance before calling v0.5 ready.
+
+### Previous milestone — v0.4.0
 
 Updated 2026-12-04: new audio work is the lowest priority and is deferred until the
 remaining non-audio evolution work. Preserve existing working audio and fix regressions.

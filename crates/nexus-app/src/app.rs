@@ -2948,6 +2948,94 @@ mod tests {
         assert!(app.nexus.dashboard.settings_section.is_none());
     }
 
+    #[test]
+    fn bluetooth_power_off_requires_confirmation_and_back_preserves_navigation() {
+        use crate::maintenance::Command;
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        use nexus_platform::bluetooth::Action;
+        let (_, mut app) = detached(AuthState::Authenticated);
+        let (service, commands) = crate::maintenance::Maintenance::detached_with_commands();
+        app.nexus.maintenance = service;
+        app.nexus.maintenance.snapshot.write().bluetooth = Some(Arc::new(bluetooth_fixture()));
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Bluetooth);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Turn off Bluetooth adapter…").click();
+        h.run_steps(3);
+        h.get_by_label("Confirm turn off Bluetooth adapter");
+        assert!(commands.try_recv().is_err(), "review is not a power change");
+        h.key_press_modifiers(Modifiers::NONE, Key::Escape);
+        h.run_steps(2);
+        h.get_by_label("All settings");
+        h.get_by_label("Turn off Bluetooth adapter…").click();
+        h.run_steps(2);
+        h.get_by_label("Keep Bluetooth on").click();
+        h.run_steps(2);
+        assert!(commands.try_recv().is_err(), "cancel preserves power");
+        h.get_by_label("Turn off Bluetooth adapter…").click();
+        h.run_steps(2);
+        h.get_by_label("Confirm turn off Bluetooth adapter").click();
+        h.run_steps(2);
+        assert_eq!(
+            commands.try_recv().unwrap(),
+            Command::Bluetooth(Action::Power {
+                adapter: "/org/bluez/hci0".into(),
+                powered: false
+            })
+        );
+        assert!(commands.try_recv().is_err());
+        drop(h);
+        assert!(
+            app.nexus.maintenance.read().bluetooth.unwrap().adapters[0].powered,
+            "request alone must not invent a changed adapter state"
+        );
+        assert_eq!(
+            app.nexus.dashboard.settings_section,
+            Some(SettingsSection::Bluetooth)
+        );
+    }
+    #[test]
+    fn bluetooth_cancel_remains_reachable_while_busy_and_leaving_the_page_stops_search() {
+        use crate::maintenance::Discovery;
+        use crate::ui::nexus::{Tab, screens::SettingsSection};
+        let (_, mut app) = detached(AuthState::Authenticated);
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Bluetooth);
+        {
+            let mut snapshot = app.nexus.maintenance.snapshot.write();
+            snapshot.busy = true;
+            snapshot.bluetooth_discovery = Some(Discovery::Scanning);
+        }
+        let mut h = harness(&mut app);
+        h.run_steps(2);
+        h.get_by_label("Cancel Bluetooth discovery").focus();
+        h.key_press_modifiers(Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+        assert!(h.query_by_label("Cancel Bluetooth discovery").is_none());
+        drop(h);
+        assert_eq!(
+            app.nexus.maintenance.read().bluetooth_discovery,
+            Some(Discovery::Stopping)
+        );
+        // Simulate another scan and navigate away; no worker/radio is involved.
+        app.nexus.maintenance.snapshot.write().bluetooth_discovery = Some(Discovery::Scanning);
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Home);
+        let mut h = harness(&mut app);
+        h.run_steps(2);
+        drop(h);
+        assert_eq!(
+            app.nexus.maintenance.read().bluetooth_discovery,
+            Some(Discovery::Stopping)
+        );
+    }
+
     // Synthetic telemetry exercises the real System panel without touching hardware.
     fn battery_fixture() -> (
         nexus_platform::power::BatteryStatus,
@@ -3259,6 +3347,9 @@ mod tests {
         for name in [
             "bluetooth-devices",
             "bluetooth-forget",
+            "bluetooth-power-off",
+            "bluetooth-searching",
+            "bluetooth-stopping",
             "offline-home",
             "steam-library",
         ] {
@@ -3276,6 +3367,18 @@ mod tests {
                 if name.ends_with("forget") {
                     shell.nexus.dashboard.bluetooth_forget =
                         Some("/org/bluez/hci0/dev_TEST".into());
+                }
+                if name == "bluetooth-power-off" {
+                    shell.nexus.dashboard.bluetooth_power_off = Some("/org/bluez/hci0".into());
+                }
+                if name == "bluetooth-searching" || name == "bluetooth-stopping" {
+                    let mut snapshot = shell.nexus.maintenance.snapshot.write();
+                    snapshot.busy = true;
+                    snapshot.bluetooth_discovery = Some(if name == "bluetooth-searching" {
+                        crate::maintenance::Discovery::Scanning
+                    } else {
+                        crate::maintenance::Discovery::Stopping
+                    });
                 }
             } else if name == "steam-library" {
                 shell.controllers.settings.write().local_steam_enabled = true;

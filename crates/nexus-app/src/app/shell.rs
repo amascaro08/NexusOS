@@ -278,6 +278,22 @@ impl App {
         // Stream start/stop edges: power profile and the guide.
         let streaming = self.controllers.stream.with(|s| s.active);
         self.nexus.maintenance.set_streaming(streaming);
+        let discovery = self.nexus.maintenance.snapshot.read().bluetooth_discovery;
+        if discovery.is_some_and(|phase| phase != crate::maintenance::Discovery::Stopping)
+            && (self.route() != crate::app::Route::Library
+                || self.nexus.dashboard.tab() != crate::ui::nexus::Tab::Settings
+                || self.nexus.dashboard.settings_section
+                    != Some(crate::ui::nexus::screens::SettingsSection::Bluetooth)
+                || self.nexus.dashboard.overlay_open()
+                || self.settings_open
+                || self.nexus.guide_open)
+        {
+            let _ = self
+                .nexus
+                .maintenance
+                .send(crate::maintenance::Command::CancelBluetoothDiscovery);
+        }
+
         if streaming != self.nexus.was_streaming {
             self.nexus.was_streaming = streaming;
             if !streaming && !self.nexus.adaptive_power.status.is_empty() {
@@ -505,6 +521,10 @@ impl App {
         while let Some(event) = self.nexus.sleep.as_ref().and_then(|w| w.poll()) {
             match event {
                 nexus_platform::sleep::SleepEvent::Suspending => {
+                    let _ = self
+                        .nexus
+                        .maintenance
+                        .send(crate::maintenance::Command::CancelBluetoothDiscovery);
                     self.nexus.adaptive_power.reset();
                     self.nexus.power_health = Default::default();
                     self.nexus.power_tick_at = None;
@@ -824,6 +844,15 @@ impl App {
             && !self.nexus.dashboard.overlay_open()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
+            if self.nexus.maintenance.read().bluetooth_discovery.is_some()
+                && self.nexus.dashboard.settings_section
+                    == Some(crate::ui::nexus::screens::SettingsSection::Bluetooth)
+            {
+                let _ = self
+                    .nexus
+                    .maintenance
+                    .send(crate::maintenance::Command::CancelBluetoothDiscovery);
+            }
             self.nexus.dashboard.on_nav(&ctx, DashNav::Back);
             self.nexus.sounds.play(Sound::Back);
         }

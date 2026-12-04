@@ -25,24 +25,91 @@ pub struct Device {
 pub enum Action {
     Refresh,
     Discover,
+    Power { adapter: String, powered: bool },
     Connect(String),
     Disconnect(String),
     Pair(String),
     Forget(String),
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveryEnd {
+    Completed,
+    Cancelled,
+    GamingStarted,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveryPhase {
+    Searching,
+    Stopping,
+}
+#[derive(Debug)]
+pub struct Report {
+    pub snapshot: Snapshot,
+    pub discovery_end: Option<DiscoveryEnd>,
+}
 pub fn run(action: Action, allowed: impl Fn() -> bool) -> Result<Snapshot, String> {
+    run_cancellable(action, allowed, || false, |_| {}).map(|report| report.snapshot)
+}
+/// Cancellation applies to discovery, not an already submitted device mutation.
+pub fn run_cancellable(
+    action: Action,
+    allowed: impl Fn() -> bool,
+    cancelled: impl Fn() -> bool,
+    progress: impl Fn(DiscoveryPhase),
+) -> Result<Report, String> {
+    if cancelled() {
+        return Err("Bluetooth discovery cancelled before it started.".into());
+    }
     if !allowed() {
         return Err("Finish the current game before changing Bluetooth devices.".into());
     }
     #[cfg(target_os = "linux")]
     {
-        imp::run(action, allowed)
+        imp::run(action, allowed, cancelled, progress)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = action;
+        let _ = (action, progress);
         Err("Bluetooth controls require Linux with BlueZ and system D-Bus access.".into())
     }
+}
+#[cfg(any(target_os = "linux", test))]
+fn power_change(snapshot: &Snapshot, path: &str, powered: bool) -> Result<bool, String> {
+    snapshot
+        .adapters
+        .iter()
+        .find(|adapter| adapter.path == path)
+        .map(|adapter| adapter.powered != powered)
+        .ok_or_else(|| "Bluetooth adapter changed. Refresh devices before changing power.".into())
+}
+/// One successful Start owns exactly one Stop, including cancellation and gaming.
+#[cfg(any(target_os = "linux", test))]
+fn discover(
+    start: impl FnOnce() -> Result<(), String>,
+    stop: impl FnOnce() -> Result<(), String>,
+    allowed: impl Fn() -> bool,
+    cancelled: impl Fn() -> bool,
+    elapsed: impl Fn() -> std::time::Duration,
+    mut wait: impl FnMut(),
+    progress: impl Fn(DiscoveryPhase),
+) -> Result<DiscoveryEnd, String> {
+    start()?;
+    progress(DiscoveryPhase::Searching);
+    let end = loop {
+        if cancelled() {
+            break DiscoveryEnd::Cancelled;
+        }
+        if !allowed() {
+            break DiscoveryEnd::GamingStarted;
+        }
+        if elapsed() >= std::time::Duration::from_secs(15) {
+            break DiscoveryEnd::Completed;
+        }
+        wait();
+    };
+    progress(DiscoveryPhase::Stopping);
+    stop()?;
+    Ok(end)
 }
 #[cfg(any(target_os = "linux", test))]
 fn selected<'a>(snapshot: &'a Snapshot, path: &str) -> Result<&'a Device, String> {
@@ -226,16 +293,25 @@ mod imp {
             self.allow(&device)
         }
     }
-    pub fn run(action: Action, allowed: impl Fn() -> bool) -> Result<Snapshot, String> {
+    pub fn run(
+        action: Action,
+        allowed: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool,
+        progress: impl Fn(DiscoveryPhase),
+    ) -> Result<Report, String> {
         let conn = zbus::blocking::connection::Builder::system()
             .map_err(error)?
             .method_timeout(Duration::from_secs(25))
             .build()
             .map_err(error)?;
         let before = inspect(&conn)?;
+        if cancelled() {
+            return Err("Bluetooth discovery cancelled before it started.".into());
+        }
         if !allowed() {
             return Err("Bluetooth request cancelled because gaming started.".into());
         }
+        let mut discovery_end = None;
         let kind = action_kind(&action);
         match action {
             Action::Refresh => {}
@@ -244,17 +320,28 @@ mod imp {
                     "No powered Bluetooth adapter. Enable Bluetooth in system settings first.",
                 )?;
                 let adapter = proxy(&conn, &adapter.path, ADAPTER)?;
-                adapter
-                    .call::<_, _, ()>("StartDiscovery", &())
-                    .map_err(error)?;
-                let started = Instant::now();
-                while allowed() && started.elapsed() < Duration::from_secs(15) {
-                    std::thread::sleep(Duration::from_millis(100));
+                let began = Instant::now();
+                discovery_end = Some(discover(
+                    || {
+                        adapter
+                            .call::<_, _, ()>("StartDiscovery", &())
+                            .map_err(error)
+                    },
+                    || {
+                        adapter.call::<_, _, ()>("StopDiscovery", &()).map_err(|_| "Could not confirm the end of discovery. Refresh Bluetooth status; other system scanners may remain active.".into())
+                    },
+                    allowed,
+                    cancelled,
+                    || began.elapsed(),
+                    || std::thread::sleep(Duration::from_millis(100)),
+                    progress,
+                )?);
+            }
+            Action::Power { adapter, powered } => {
+                if power_change(&before, &adapter, powered)? {
+                    proxy(&conn, &adapter, ADAPTER)?.set_property("Powered", powered)
+                        .map_err(|_| "Bluetooth power could not be changed. Check the hardware radio switch and session permissions; refresh the reported state.".to_owned())?;
                 }
-                // Release only this connection's lease, including interruption; never stop another client's session.
-                adapter
-                    .call::<_, _, ()>("StopDiscovery", &())
-                    .map_err(error)?;
             }
             Action::Connect(path)
             | Action::Disconnect(path)
@@ -297,7 +384,10 @@ mod imp {
                 }
             }
         }
-        inspect(&conn)
+        Ok(Report {
+            snapshot: inspect(&conn)?,
+            discovery_end,
+        })
     }
     fn action_kind(action: &Action) -> u8 {
         match action {
@@ -356,6 +446,122 @@ mod tests {
         assert!(selected(&snapshot, "/org/bluez/hci0/dev_A/other").is_err());
         snapshot.adapters[0].powered = false;
         assert!(selected(&snapshot, "/org/bluez/hci0/dev_A").is_err());
+    }
+    #[test]
+    fn adapter_power_requires_a_current_exact_adapter_and_skips_redundant_writes() {
+        let mut snapshot = Snapshot {
+            adapters: vec![Adapter {
+                path: "/org/bluez/hci0".into(),
+                name: "Adapter".into(),
+                powered: false,
+                discovering: false,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(power_change(&snapshot, "/org/bluez/hci0", true), Ok(true));
+        assert_eq!(power_change(&snapshot, "/org/bluez/hci0", false), Ok(false));
+        assert!(power_change(&snapshot, "/org/bluez/hci0/other", true).is_err());
+        snapshot.adapters.clear();
+        assert!(power_change(&snapshot, "/org/bluez/hci0", true).is_err());
+    }
+    #[test]
+    fn discovery_deadline_cancel_and_gaming_release_exactly_the_owned_lease() {
+        use std::{cell::Cell, time::Duration};
+        for expected in [
+            DiscoveryEnd::Completed,
+            DiscoveryEnd::Cancelled,
+            DiscoveryEnd::GamingStarted,
+        ] {
+            let ticks = Cell::new(0u64);
+            let starts = Cell::new(0);
+            let stops = Cell::new(0);
+            let announced = Cell::new(false);
+            let end = discover(
+                || {
+                    starts.set(starts.get() + 1);
+                    Ok(())
+                },
+                || {
+                    stops.set(stops.get() + 1);
+                    Ok(())
+                },
+                || expected != DiscoveryEnd::GamingStarted || ticks.get() < 2,
+                || expected == DiscoveryEnd::Cancelled && ticks.get() >= 2,
+                || Duration::from_millis(ticks.get() * 100),
+                || ticks.set(ticks.get() + 1),
+                |phase| {
+                    if phase == DiscoveryPhase::Searching {
+                        announced.set(true);
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(end, expected);
+            assert_eq!((starts.get(), stops.get(), announced.get()), (1, 1, true));
+            assert_eq!(
+                ticks.get(),
+                if expected == DiscoveryEnd::Completed {
+                    150
+                } else {
+                    2
+                }
+            );
+        }
+    }
+    #[test]
+    fn failed_start_owns_no_stop_and_failed_stop_is_not_reported_as_success() {
+        use std::{cell::Cell, time::Duration};
+        let stops = Cell::new(0);
+        let announce = Cell::new(false);
+        let result = discover(
+            || Err("start failed".into()),
+            || {
+                stops.set(1);
+                Ok(())
+            },
+            || true,
+            || false,
+            || Duration::ZERO,
+            || panic!("must not wait"),
+            |phase| {
+                if phase == DiscoveryPhase::Searching {
+                    announce.set(true);
+                }
+            },
+        );
+        assert_eq!(result.unwrap_err(), "start failed");
+        assert_eq!((stops.get(), announce.get()), (0, false));
+        let result = discover(
+            || Ok(()),
+            || Err("stop not confirmed".into()),
+            || true,
+            || true,
+            || Duration::ZERO,
+            || panic!("must not wait"),
+            |_| {},
+        );
+        assert_eq!(result.unwrap_err(), "stop not confirmed");
+    }
+    #[test]
+    fn cancellation_before_start_never_connects_to_the_system_bus() {
+        let result = run_cancellable(
+            Action::Discover,
+            || panic!("already cancelled"),
+            || true,
+            |_| panic!("must not start"),
+        );
+        assert!(result.unwrap_err().contains("cancelled before"));
+        assert!(
+            run(
+                Action::Power {
+                    adapter: "/org/bluez/hci0".into(),
+                    powered: false
+                },
+                || false
+            )
+            .unwrap_err()
+            .contains("current game")
+        );
     }
     #[test]
     fn active_gaming_rejects_requests_before_connecting_to_the_system_bus() {
