@@ -1,6 +1,6 @@
-# Streaming power modes — v0.4 work in progress
+# Streaming power modes — v0.4
 
-Not part of released v0.3.6. Hardware acceptance is pending.
+Introduced in v0.4.0. Original Ally hardware acceptance is pending.
 
 Settings → Power & appearance offers four explicit streaming modes when valid
 steamos-manager power limits are reported. **Manual power settings** remains the

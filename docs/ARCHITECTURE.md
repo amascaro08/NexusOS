@@ -206,3 +206,38 @@ worker. Freshness and synchronous invalidation prevent cached estimates survivin
 workload transitions. UI-only sensor energy, observation and timestamps are skipped
 in serialization; history/comparison/report schemas are unchanged. See
 [BATTERY_MEASUREMENTS.md](BATTERY_MEASUREMENTS.md) for gates and limitations.
+
+## Independent shell and power modes (v0.4)
+
+`power_policy.rs` separates pure deterministic mode/trial decisions from platform
+control. Existing five-second battery/load snapshots feed the policy; successful
+request receipts and fresh effective limits gate evaluation. `TdpGuard` retains only
+owned successful changes and conditionally restores them. Adaptive never changes
+codec, source quality or presentation settings; missing evidence means no reduction.
+See POWER_MODES.md for thresholds and the measurement boundary.
+
+`maintenance.rs` is a bounded command worker sleeping without idle timers. Explicit
+requests inspect storage, Steam manifests, BlueZ devices or system deployment status.
+Immutable snapshots return to the UI; media/render threads perform no discovery or
+cleanup. Private review tokens, file identity and session epochs protect artwork
+deletion. Gaming blocks device mutations, scanning and update installation.
+
+`steam_library.rs` bounds parsing, entries, libraries and total bytes. Provider IDs
+remain distinct and fixed Steam URI arguments are constructed from validated numeric
+IDs; manifest launch arguments are never executed. Experimental `local_game.rs` tracks
+bounded X11 window trees only while a game is tracked, not process lifetime. The
+Gamescope focus keeper responds to target changes. The quiet dashboard poller caches
+input at 10 Hz without repainting so the two-second return chord remains available.
+
+`nexus-platform::bluetooth` uses a temporary per-call system-bus connection and a
+selected-device no-I/O agent. Discovery owns one short lease; normal idle has no
+Bluetooth connection, poll or timer. `system_updates` makes a bounded read-only
+rpm-ostree status request; it is not an OS updater. Neither snapshot is serialised
+into reports or settings.
+
+The AppImage updater and independent Python helper share SHA-256 candidate markers,
+previous-image retention and atomic replacement. Startup captures image identity
+before UI creation and acknowledges it only on a matching one-shot health check.
+The generated launcher supervises graphical exits across exec-based updates, with
+a bounded rollback/retry policy. Recovery commands remain usable without the UI.
+See RECOVERY.md for legacy behaviour and filesystem assumptions.

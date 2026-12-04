@@ -112,3 +112,12 @@ crate with its declared licence; release CI attaches that list
 (`RUST_DEPENDENCY_LICENSES.txt`) to each GitHub Release. All dependencies are under
 licences compatible with GPL-3.0-only (MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0,
 Unicode-3.0, LGPL, GPL-3.0); `cargo deny` (`deny.toml`) enforces this in CI.
+
+## v0.4 system integrations
+
+The installed-Steam manifest reader, focus observer, guarded power policy and
+independent recovery helper are original NexusOS implementations. Steam, BlueZ and
+rpm-ostree remain external system services/runtimes, not bundled replacement engines.
+No additional reference-project source or dependency was incorporated for this slice.
+Protocol/interface references and capability limits are recorded in
+`docs/STEAM_LIBRARY.md`, `docs/BLUETOOTH.md` and `docs/SYSTEM_UPDATES.md`.

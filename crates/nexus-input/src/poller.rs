@@ -248,7 +248,7 @@ mod tests {
                 &worker_shared,
                 &|| {
                     let n = sampled.fetch_add(1, Ordering::SeqCst);
-                    let extra = if n % 2 == 0 {
+                    let extra = if n.is_multiple_of(2) {
                         GamepadButtons::A
                     } else {
                         GamepadButtons::NONE

@@ -1,6 +1,6 @@
-# Local storage — v0.4 work in progress
+# Local storage — v0.4
 
-Not part of released v0.3.6. Settings → Storage inspects visible filesystem capacities
+Introduced in v0.4.0. Settings → Storage inspects visible filesystem capacities
 and recognised disk artwork on request. There is no periodic scan. Capacities refer
 to filesystems/mount points and may share the same backing storage: do not sum them.
 Flatpak sees only paths exposed to its sandbox, not an inventory of the whole host.
@@ -14,7 +14,7 @@ The reviewed file size, modification time and Unix filesystem identity are check
 again before deletion. Changed/replaced files are skipped. Cache-root replacement
 invalidates the plan. Tokens are one-use; a fresh review replaces the old one and a
 stream start invalidates it, even after subsequently disconnecting. Cleanup checks
-streaming between files and stops on observed activity. Partially removed artwork is
+streaming and tracked local-game activity between files and stops on observed activity. Partially removed artwork is
 regenerable; memory-resident artwork is retained and disk files may download again.
 
 Removed file-data bytes are not a claim about physical space reclaimed (hard links,

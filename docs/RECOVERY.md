@@ -1,6 +1,6 @@
-# Independent recovery — v0.4 work in progress
+# Independent recovery — v0.4
 
-Not part of released v0.3.6. The installed `nexusos-recovery` command uses bundled
+Introduced in v0.4.0. The installed `nexusos-recovery` command uses bundled
 Python standard-library code, independently of the Rust application. It is user-local
 and has no root privilege. Existing Steam/Desktop fallback remains available.
 

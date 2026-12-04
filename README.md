@@ -35,6 +35,13 @@ bounded telemetry summaries and setup requests after disconnecting, without uplo
 [Saved observation comparisons](docs/OBSERVATION_COMPARISONS.md) show guarded, read-only
 differences between two records after you confirm matching test conditions.
 
+v0.4 adds [streaming power modes](docs/POWER_MODES.md), optional
+[installed Steam access and an offline dashboard](docs/STEAM_LIBRARY.md),
+[Bluetooth management](docs/BLUETOOTH.md), [storage cleanup](docs/STORAGE_MANAGEMENT.md),
+[system deployment status](docs/SYSTEM_UPDATES.md) and [independent recovery](docs/RECOVERY.md).
+Adaptive power and local Steam focus are opt-in experiments. Hardware tests and rollback
+instructions accompany each [release](CHANGELOG.md); battery improvements remain unmeasured.
+
 ## What it does
 
 * **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large
@@ -107,4 +114,5 @@ GPL-3.0-only. NexusOS builds on the native xCloud engine of
 
 Passive [battery measurements](docs/BATTERY_MEASUREMENTS.md) in Settings → System show
 recent discharge and conditional remaining-use estimates. Hardware accuracy and battery
-savings remain to be measured; no automatic power changes are made.
+savings remain to be measured. The meter itself does not change power; Adaptive is a
+separate, opt-in mode.

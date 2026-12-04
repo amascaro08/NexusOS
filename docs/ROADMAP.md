@@ -19,19 +19,24 @@ The target is a validated v0.4 independent-shell milestone, delivered through sm
 working increments rather than a version-only bump. Physical Ally acceptance remains
 separate from software validation.
 
-Current implementation sequence:
+v0.4.0 software scope (hardware acceptance pending):
 
-1. v0.3.6 publication/assets verified (passive battery measurements).
-2. Explicit Adaptive/Performance/Balanced/Endurance streaming power modes with supported
-   controls, conservative evidence gates, ownership-preserving rollback and actual Ally
-   energy comparisons. Adaptive is experimental and opt-in.
-3. Safe local storage visibility/cleanup and installed Steam discovery/launch integration.
-4. Capability-driven Bluetooth management, controller/system settings and Bazzite
-   deployment/update visibility through supported services.
-5. Previous AppImage retention, independent recovery and startup failure handling,
-   preserving authentication and existing Gaming Mode fallback.
-6. Run Linux, deterministic lifecycle/installer/recovery and native UI/package checks;
-   publish v0.4 with explicit capability boundaries, recovery and original Ally checklist.
+- [x] Explicit Adaptive/Performance/Balanced/Endurance streaming power modes; Manual
+  remains default, Adaptive is experimental and needs supported fresh evidence.
+- [x] On-demand filesystem capacity and reviewed artwork-only cleanup.
+- [x] Offline dashboard; opt-in installed Steam discovery, supported launch and
+  experimental own-X11-session window focus/return. No process/play-time inference.
+- [x] On-demand BlueZ discovery, no-PIN selected-device pairing, connect/disconnect,
+  reported battery and reviewed Forget. No idle poll or default-agent replacement.
+- [x] Read-only Bazzite deployment status, with separate application updates.
+- [x] Previous AppImage retention, independent recovery and bounded startup rollback.
+- [ ] Original Ally acceptance: controlled energy comparison, device/focus/escape,
+  cold boot and Gaming Mode update/rollback tests in the release notes.
+
+Subsequent independent-shell increments still need full Bluetooth PIN/passkey and
+adapter controls, supported native system update progress/cancellation, advanced
+controller calibration, broader storage actions and additional launch environments.
+Read-only deployment visibility is not complete Bazzite update management.
 
 Automatic calibration, advanced providers/interpolation and remaining Xbox experience
 features remain tracked below; v0.4 is not a claim that every later roadmap phase is done.
@@ -179,10 +184,11 @@ do not limit this work to a lower-resolution preset.
   waits for commands when idle and real persisted retry deadlines when eligible.
   v0.1.28 adds deterministic pause/resume and deadline regressions; device power
   measurements remain outstanding.
-- [ ] Extend the existing Battery Saver profile with supported streaming-only power
-  preferences and learned safe limits. Use service-supported profiles/TDP with
-  restoration and rollback; reject reductions that cause sustained frame misses,
-  audio underruns or poor responsiveness. Never hard-code an unvalidated Ally wattage.
+- [x] Add supported streaming-only fixed power modes and conservative adaptive trials
+  with evidence gates, ownership-preserving restoration, cooldowns and opt-out (v0.4.0).
+  Fixed targets are explicit bounded preferences, not validated Ally efficiency results.
+- [ ] Validate adaptive/fixed limits against real pauses, audio underruns, responsiveness
+  and total energy; expand safe learned settings only after hardware evidence.
 - [ ] Tune bitrate/resolution for energy as well as network quality. Compare 720p and
   1080p using actual negotiated settings; lower bitrate alone does not guarantee less
   decoder or display power. Preserve user quality overrides.
