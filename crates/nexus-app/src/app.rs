@@ -2078,6 +2078,7 @@ mod tests {
             .click_accesskit();
         h.run_steps(3);
         assert!(h.get_by_label("Back to saved observation").is_focused());
+        h.get_by_label("Confirm matching test conditions to view numerical differences.");
         assert!(h.query_by_label_contains("NACKs/min:").is_none());
         assert!(focus_nav::unreachable_by_controller(&h).is_empty());
         for buttons in [B::NONE, B::DPAD_DOWN, B::NONE] {

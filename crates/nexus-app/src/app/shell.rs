@@ -884,8 +884,8 @@ impl App {
                     if profile_button(ui,next).clicked() { comparison.cycle(); }
                     ui.strong(match comparison.page { ComparisonPage::Differences=>"Baseline → comparison · observed differences",ComparisonPage::Baseline=>"Baseline requested setup",ComparisonPage::Candidate=>"Comparison requested setup" });
                     if let Some(lines)=comparison.lines(book) { for line in lines { ui.label(line); } }
-                    if comparison.page == ComparisonPage::Differences { ui.label("Display timing, input latency and power measurements are unavailable."); }
                     else if comparison.reason().is_none() && comparison.page == ComparisonPage::Differences { ui.label("Confirm matching test conditions to view numerical differences."); }
+                    if comparison.page == ComparisonPage::Differences { ui.label("Display timing, input latency and power measurements are unavailable."); }
                 }
             } else {
                 let label=match review.kind { ReviewKind::Latest(_)=>"Save reviewed observation locally",ReviewKind::Saved(_,_)=>"Delete reviewed observation",ReviewKind::Clear=>"Delete all saved observations" };
