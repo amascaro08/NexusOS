@@ -22,8 +22,8 @@ must include concrete Ally tests and rollback instructions.
 
 Next implementation checkpoints:
 
-1. v0.4.1: native Bluetooth adapter power with reviewed power-off, responsive
-   discovery cancellation and no idle polling; software validation in progress.
+1. v0.4.1 is released: native Bluetooth adapter power, reviewed power-off and
+   cancellable discovery passed software/package gates; Ally acceptance is pending.
 2. Audit supported native PC streaming protocols/licences and integrate the reusable
    transport with NexusOS's existing decode/render/input infrastructure. No separate
    Moonlight frontend or browser wrapper.

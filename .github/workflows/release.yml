@@ -52,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake clang \
-            libclang-dev nasm libasound2-dev libudev-dev libdbus-1-dev libdrm-dev libva-dev \
+            libclang-dev nasm libssl-dev libasound2-dev libudev-dev libdbus-1-dev libdrm-dev libva-dev \
             libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 \
             mesa-vulkan-drivers xvfb desktop-file-utils appstream
       - name: Rust toolchain (rust-toolchain.toml)

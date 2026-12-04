@@ -1,11 +1,17 @@
 # Development status
 
-_Last reviewed: 2026-12-04 · version 0.4.0_
+_Last reviewed: 2026-12-05 · released version 0.4.1_
 
-v0.4.1 follow-up: native adapter power review/confirmation and cancellable discovery
-are under software validation. Target v0.5.0 now includes native PC-streaming work
-and further image/provider improvements; audio stays last. Existing v0.4.0 remains
-the published baseline until validation/publication completes.
+v0.4.1 is published with native adapter power review/confirmation and cancellable
+Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five
+published asset hashes passed. Original Ally acceptance remains pending.
+
+v0.5.0 development: the isolated native PC-streaming foundation includes a pinned
+Moonlight C transport, bounded callback/session ownership, PIN/certificate challenge
+primitives, private host/identity storage and bounded pinned-TLS host control. Local
+offline/loopback tests are in progress. It is not yet connected to the dashboard or
+validated with a real Sunshine PC; no working PC playback is claimed yet. See
+[PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md). Audio enhancement remains last.
 
 v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive
 experimental/opt-in), on-demand storage with reviewed artwork cleanup, offline access,

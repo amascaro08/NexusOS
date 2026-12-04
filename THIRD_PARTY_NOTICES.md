@@ -121,3 +121,26 @@ rpm-ostree remain external system services/runtimes, not bundled replacement eng
 No additional reference-project source or dependency was incorporated for this slice.
 Protocol/interface references and capability limits are recorded in
 `docs/STEAM_LIBRARY.md`, `docs/BLUETOOTH.md` and `docs/SYSTEM_UPDATES.md`.
+
+## Native PC-streaming foundation (v0.5 development)
+
+`vendor/moonlight-common-c` contains Moonlight's core streaming library, commit
+`f007641bd148a0d2f3b611178f4f606facb9156b`, under GPL version 3. Its required ENet fork
+is pinned to `dc2b340ad5014bdda041b331a118410569475e04` (MIT, Lee Salzman and
+contributors); nanors is pinned to `5438d0e7a3740edd3986b3d844a0988113bfa228` (MIT,
+Joseph Calderon), including its bundled OBL implementation. Full notices remain in
+those directories and are copied into AppImage/Flatpak licence directories. The
+vendored source is unchanged; the NexusOS C shim is separate. Provenance and source
+checksums are recorded alongside the vendor copy. Do not replace the pinned ENet
+with an ABI-incompatible system library.
+
+PC pairing logic is informed by `app/backend/nvpairingmanager.cpp` from Moonlight Qt,
+commit `141ac1a289c8d42d009eac23a48ae877c3d3ed34` (GPL version 3, Moonlight
+contributors). NexusOS's Rust implementation and native integration remain
+GPL-3.0-only. Qt itself is not linked or required. OpenSSL is a system/runtime
+cryptography dependency (OpenSSL 3+ is Apache-2.0); Rust bindings and their declared
+licences are included in the dependency list. No Sunshine server source is bundled.
+
+Upstreams: https://github.com/moonlight-stream/moonlight-common-c,
+https://github.com/cgutman/enet, https://github.com/sleepybishop/nanors,
+https://github.com/moonlight-stream/moonlight-qt, https://www.openssl.org/.

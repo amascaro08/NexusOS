@@ -12,6 +12,7 @@ members = [
     "crates/nexus-webrtc",
     "crates/nexus-platform",
     "crates/nexus-diagnostics",
+    "crates/nexus-pcstream",
 ]
 default-members = ["crates/nexus-app"]
 
