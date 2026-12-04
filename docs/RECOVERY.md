@@ -66,6 +66,15 @@ restore their older launcher behaviour. Manual recovery remains available where 
 helper is retained. Checksums from the same GitHub release detect corruption and do
 not provide independently trusted cryptographic signing.
 
+## First upgrade from an older updater
+
+A pre-v0.4 in-app updater cannot retroactively preserve the AppImage it already
+replaced. For first-upgrade retention, download the newer AppImage and run its
+bundled `--install` before replacing the installed copy through that old updater.
+If already upgraded, a previous copy may be unavailable; select a previous build
+through Settings → Updates instead. Subsequent updates/installs through the v0.4+
+installer/updater use the new retention and health protocol.
+
 ## Acceptance and limits
 
 Isolated tests cover old-copy retention, malformed/stale health, symlink/staging guards,

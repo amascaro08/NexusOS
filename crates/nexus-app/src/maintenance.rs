@@ -13,6 +13,7 @@ pub enum Command {
     InspectStorage,
     InspectSystemUpdates,
     Bluetooth(nexus_platform::bluetooth::Action),
+    CancelBluetoothDiscovery,
     RefreshSteam,
     LaunchSteam(u32),
     ReturnFromSteam,
@@ -37,6 +38,12 @@ pub struct Review {
     pub bytes: u64,
     pub truncated: bool,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discovery {
+    Starting,
+    Scanning,
+    Stopping,
+}
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub busy: bool,
@@ -44,6 +51,7 @@ pub struct Snapshot {
     pub system_updates_message: String,
     pub bluetooth: Option<Arc<nexus_platform::bluetooth::Snapshot>>,
     pub bluetooth_message: String,
+    pub bluetooth_discovery: Option<Discovery>,
     pub steam: Option<Arc<crate::steam_library::Catalog>>,
     pub steam_loaded: bool,
     pub steam_launcher: bool,
@@ -60,6 +68,7 @@ pub struct Maintenance {
     streaming: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
     tx: Option<SyncSender<Command>>,
+    bluetooth_cancel: Arc<AtomicBool>,
 }
 impl Maintenance {
     pub fn spawn(repaint: crate::state::Repaint) -> Self {
@@ -68,6 +77,7 @@ impl Maintenance {
         let snapshot = Arc::new(RwLock::new(Snapshot::default()));
         let streaming = Arc::new(AtomicBool::new(false));
         let epoch = Arc::new(AtomicU64::new(0));
+        let bluetooth_cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel(8);
         let mut worker = Worker {
             home,
@@ -78,6 +88,7 @@ impl Maintenance {
             plan: None,
             token: 0,
             repaint: repaint.clone(),
+            bluetooth_cancel: Arc::clone(&bluetooth_cancel),
         };
         let spawned = std::thread::Builder::new()
             .name("nexus-maintenance".into())
@@ -93,13 +104,26 @@ impl Maintenance {
             streaming,
             epoch,
             tx: spawned.then_some(tx),
+            bluetooth_cancel,
         }
+    }
+    #[cfg(test)]
+    pub fn detached_with_commands() -> (Self, mpsc::Receiver<Command>) {
+        let (tx, rx) = mpsc::sync_channel(8);
+        (
+            Self {
+                tx: Some(tx),
+                ..Self::default()
+            },
+            rx,
+        )
     }
     pub fn set_streaming(&self, streaming: bool) {
         let previous = self.streaming.swap(streaming, Ordering::AcqRel);
         if streaming && !previous {
             self.epoch.fetch_add(1, Ordering::AcqRel);
             self.snapshot.write().review = None;
+            let _ = self.send(Command::CancelBluetoothDiscovery);
         }
     }
     pub fn read(&self) -> Snapshot {
@@ -107,15 +131,36 @@ impl Maintenance {
     }
     pub fn send(&self, command: Command) -> Result<(), &'static str> {
         let mut snapshot = self.snapshot.write();
+        if command == Command::CancelBluetoothDiscovery {
+            if snapshot.bluetooth_discovery.is_none() {
+                return Err("No NexusOS Bluetooth discovery is running.");
+            }
+            self.bluetooth_cancel.store(true, Ordering::Release);
+            snapshot.bluetooth_discovery = Some(Discovery::Stopping);
+            snapshot.bluetooth_message =
+                "Stopping discovery… Waiting for the system to confirm.".into();
+            return Ok(());
+        }
         if snapshot.busy {
             return Err("Another maintenance operation is still running.");
         }
         let Some(tx) = &self.tx else {
             return Err("Local maintenance is unavailable in this session.");
         };
+        let discover = matches!(
+            command,
+            Command::Bluetooth(nexus_platform::bluetooth::Action::Discover)
+        );
+        if discover {
+            self.bluetooth_cancel.store(false, Ordering::Release);
+        }
         tx.try_send(command)
             .map_err(|_| "Maintenance is unavailable; try again.")?;
         snapshot.busy = true;
+        if discover {
+            snapshot.bluetooth_discovery = Some(Discovery::Starting);
+            snapshot.bluetooth_message = "Starting a short discovery…".into();
+        }
         snapshot.message = "Working…".into();
         Ok(())
     }
@@ -129,6 +174,7 @@ struct Worker {
     plan: Option<(u64, u64, Plan)>,
     token: u64,
     repaint: crate::state::Repaint,
+    bluetooth_cancel: Arc<AtomicBool>,
 }
 impl Worker {
     fn inspect(&mut self, review: bool) -> Result<String, String> {
@@ -200,15 +246,42 @@ impl Worker {
                     }
                 }
             }
+            Command::CancelBluetoothDiscovery => {
+                Err("Discovery cancellation must use the direct control path.".into())
+            }
             Command::Bluetooth(action) => {
-                let result = nexus_platform::bluetooth::run(action, || {
-                    !self.streaming.load(Ordering::Acquire) && !crate::local_game::status().active()
-                });
+                let power = match &action {
+                    nexus_platform::bluetooth::Action::Power { adapter, powered } => {
+                        Some((adapter.clone(), *powered))
+                    }
+                    _ => None,
+                };
+                let result = nexus_platform::bluetooth::run_cancellable(
+                    action,
+                    || {
+                        !self.streaming.load(Ordering::Acquire)
+                            && !crate::local_game::status().active()
+                    },
+                    || self.bluetooth_cancel.load(Ordering::Acquire),
+                    |phase| self.discovery_progress(phase),
+                );
                 match result {
-                    Ok(devices) => {
-                        self.snapshot.write().bluetooth = Some(Arc::new(devices));
-                        self.snapshot.write().bluetooth_message = "Bluetooth refreshed. Pairing does not automatically trust or connect a device.".into();
-                        Ok("Bluetooth operation completed.".into())
+                    Ok(report) => {
+                        use nexus_platform::bluetooth::DiscoveryEnd;
+                        let message = match report.discovery_end {
+                            Some(DiscoveryEnd::Completed) => "Discovery finished; devices refreshed.".to_owned(),
+                            Some(DiscoveryEnd::Cancelled) => "Discovery cancelled; devices refreshed.".to_owned(),
+                            Some(DiscoveryEnd::GamingStarted) => "Discovery stopped because gaming started; devices refreshed.".to_owned(),
+                            None => match power {
+                                Some((path, desired)) if report.snapshot.adapters.iter().any(|adapter| adapter.path == path && adapter.powered == desired) => format!("Bluetooth power {} confirmed by the system.", if desired { "on" } else { "off" }),
+                                Some(_) => "Power requested, but the desired state is not yet confirmed. Refresh Bluetooth devices.".to_owned(),
+                                None => "Bluetooth refreshed. Pairing does not automatically trust or connect a device.".to_owned(),
+                            },
+                        };
+                        let mut snapshot = self.snapshot.write();
+                        snapshot.bluetooth = Some(Arc::new(report.snapshot));
+                        snapshot.bluetooth_message = message.clone();
+                        Ok(message)
                     }
                     Err(error) => {
                         let mut snapshot = self.snapshot.write();
@@ -337,9 +410,28 @@ impl Worker {
             }
         }
     }
+    fn discovery_progress(&self, phase: nexus_platform::bluetooth::DiscoveryPhase) {
+        let mut snapshot = self.snapshot.write();
+        snapshot.bluetooth_discovery = Some(
+            if phase == nexus_platform::bluetooth::DiscoveryPhase::Stopping
+                || self.bluetooth_cancel.load(Ordering::Acquire)
+            {
+                Discovery::Stopping
+            } else {
+                Discovery::Scanning
+            },
+        );
+        drop(snapshot);
+        (self.repaint)();
+    }
     fn handle(&mut self, command: Command) {
+        let bluetooth = matches!(command, Command::Bluetooth(_));
         let result = self.apply(command);
         let mut snapshot = self.snapshot.write();
+        if bluetooth {
+            snapshot.bluetooth_discovery = None;
+            self.bluetooth_cancel.store(false, Ordering::Release);
+        }
         snapshot.busy = false;
         snapshot.message = match result {
             Ok(message) => message,
@@ -393,7 +485,88 @@ mod tests {
             plan: None,
             token: 0,
             repaint: crate::state::noop_repaint(),
+            bluetooth_cancel: Arc::default(),
         }
+    }
+    #[test]
+    fn cancellation_bypasses_the_busy_worker_and_cannot_be_queued_behind_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut worker = worker(dir.path());
+        let (tx, rx) = mpsc::sync_channel(1);
+        let service = Maintenance {
+            snapshot: Arc::clone(&worker.snapshot),
+            streaming: Arc::clone(&worker.streaming),
+            epoch: Arc::clone(&worker.epoch),
+            tx: Some(tx),
+            bluetooth_cancel: Arc::clone(&worker.bluetooth_cancel),
+        };
+        assert!(service.send(Command::CancelBluetoothDiscovery).is_err());
+        service
+            .send(Command::Bluetooth(
+                nexus_platform::bluetooth::Action::Discover,
+            ))
+            .unwrap();
+        assert!(service.read().busy);
+        assert_eq!(
+            service.read().bluetooth_discovery,
+            Some(Discovery::Starting)
+        );
+        assert!(service.send(Command::InspectStorage).is_err());
+        service.send(Command::CancelBluetoothDiscovery).unwrap();
+        assert!(worker.bluetooth_cancel.load(Ordering::Acquire));
+        assert_eq!(
+            service.read().bluetooth_discovery,
+            Some(Discovery::Stopping)
+        );
+        worker.discovery_progress(nexus_platform::bluetooth::DiscoveryPhase::Searching);
+        assert_eq!(
+            service.read().bluetooth_discovery,
+            Some(Discovery::Stopping),
+            "a delayed start acknowledgement cannot undo cancellation"
+        );
+        let queued = rx.try_recv().unwrap();
+        assert!(
+            rx.try_recv().is_err(),
+            "cancel must not enter the worker queue"
+        );
+        worker.handle(queued);
+        assert!(!service.read().busy);
+        assert_eq!(service.read().bluetooth_discovery, None);
+        assert!(!worker.bluetooth_cancel.load(Ordering::Acquire));
+        assert!(
+            service
+                .read()
+                .bluetooth_message
+                .contains("cancelled before")
+        );
+        service
+            .send(Command::Bluetooth(
+                nexus_platform::bluetooth::Action::Discover,
+            ))
+            .unwrap();
+        assert_eq!(
+            service.read().bluetooth_discovery,
+            Some(Discovery::Starting)
+        );
+    }
+    #[test]
+    fn starting_streaming_cancels_discovery_without_waiting_for_the_worker() {
+        let service = Maintenance::default();
+        {
+            let mut snapshot = service.snapshot.write();
+            snapshot.busy = true;
+            snapshot.bluetooth_discovery = Some(Discovery::Scanning);
+        }
+        service.set_streaming(true);
+        assert!(service.bluetooth_cancel.load(Ordering::Acquire));
+        assert_eq!(
+            service.read().bluetooth_discovery,
+            Some(Discovery::Stopping)
+        );
+        assert!(
+            service.read().busy,
+            "busy clears only after the owned scan is released"
+        );
     }
     fn image(dir: &Path) -> PathBuf {
         let path = dir.join("0123456789abcdef0123456789abcdef01234567.img");
@@ -432,6 +605,7 @@ mod tests {
             streaming: Arc::clone(&w.streaming),
             epoch: Arc::clone(&w.epoch),
             tx: None,
+            bluetooth_cancel: Arc::clone(&w.bluetooth_cancel),
         };
         w.apply(Command::ReviewArtworkCleanup).unwrap();
         let token = w.snapshot.read().review.as_ref().unwrap().token;

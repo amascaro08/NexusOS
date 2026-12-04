@@ -2,6 +2,56 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.4.1 — 2026-12-05
+
+Continue independent-shell usability while preparing v0.5.0. Audio enhancements remain
+last; native Xbox playback and existing power-mode defaults are preserved.
+
+- Add explicit native Bluetooth adapter power controls. Review power-off before
+  confirming that all devices on that adapter, including controllers/headphones,
+  may disconnect. B/Keep Bluetooth on cancels without a power change.
+- Add discovery progress and a Cancel action that bypasses the busy maintenance
+  queue. Leaving the Bluetooth page, opening the guide/advanced settings, starting
+  gaming or suspending requests scan cancellation. Releasing the owned discovery
+  session does not stop a scanner owned by another application.
+- Show Starting/Searching/Stopping and wait for system confirmation rather than
+  claiming a request already succeeded. Fresh adapter checks reject stale targets;
+  power changes remain explicit and blocked during tracked gaming. No idle poll,
+  automatic radio shutdown, new privileged helper or measured battery-saving claim.
+- Add deterministic discovery ownership/cancellation/deadline/error tests, busy-queue
+  cancellation tests and controller power-off review/Back coverage.
+
+### Test on the ROG Ally
+
+1. Check normal home/hotspot Remote Play and Cloud Gaming, controls, guide and
+   sleep/reconnect with the same settings as v0.4.0.
+2. Open Settings → Bluetooth → Refresh. Review Turn off, cancel with B and Keep
+   Bluetooth on, and verify your devices remain connected. Keep touch/built-in
+   controls available, then confirm power-off on a suitable adapter. Turn it on
+   again, refresh and reconnect your spare controller/headphones.
+3. Start discovery, cancel while searching, and verify Stopping changes to a result
+   rather than freezing navigation. Repeat and leave with B, switch tabs, open the
+   guide, start gaming or suspend. Confirm a new scan can start after completion.
+4. Compare reported power/device state with Bazzite's Bluetooth settings. An off or
+   blocked radio and denied permissions must not be shown as successful power-on.
+   Test alongside another scanner: NexusOS cancellation should release its own scan,
+   while the system may still report discovery active for the other client.
+5. Update in NexusOS Gaming Mode, leave the UI running at least twenty seconds, and
+   confirm it remains in NexusOS. Check retained-copy recovery before relying on it.
+
+### Risks and rollback
+
+A Bluetooth power-off can disconnect your controller and audio. Built-in/touch input
+must remain available. Hardware blocks or permissions can refuse changes, and system
+D-Bus request/confirmation time can exceed the fifteen-second search window. PIN/passkey
+pairing remains in Desktop Mode; no new audio processing is included. No physical Ally
+Bluetooth or battery benefit is claimed from software tests.
+
+Choose v0.4.0 in Settings → Updates → Choose another build, or close NexusOS and use
+`nexusos-recovery previous` / `restore-previous` if a retained copy exists. The first
+upgrade performed by a pre-v0.4 updater cannot retroactively preserve its old image;
+use the downloaded new AppImage's `--install` before that first upgrade for retention.
+
 ## 0.4.0 — 2026-12-04
 
 Begin the **independent gaming-shell** release series with guarded streaming power

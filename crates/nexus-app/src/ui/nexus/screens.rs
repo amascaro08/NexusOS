@@ -1669,38 +1669,82 @@ fn bluetooth_panel(
     cx: &DashCtx<'_>,
     actions: &mut Vec<DashAction>,
 ) {
+    use crate::maintenance::{Command, Discovery};
     use nexus_platform::bluetooth::Action;
     let send = |actions: &mut Vec<DashAction>, action| {
-        actions.push(DashAction::Maintenance(
-            crate::maintenance::Command::Bluetooth(action),
-        ))
+        actions.push(DashAction::Maintenance(Command::Bluetooth(action)))
     };
     info(
         ui,
-        "Devices stay local and are refreshed on request. Discovery lasts at most 15 seconds, stops when gaming starts, and releases only NexusOS's scan session.",
+        "Device information stays here and refreshes on request. Discovery uses a 15-second search window; Cancel, leaving this page or starting a game requests it to stop. System confirmation can take longer.",
     );
     if !cx.maintenance.bluetooth_message.is_empty() {
         info(ui, &cx.maintenance.bluetooth_message);
     }
+    if let Some(phase) = cx.maintenance.bluetooth_discovery {
+        info(
+            ui,
+            match phase {
+                Discovery::Starting => "Starting discovery…",
+                Discovery::Scanning => "Searching for nearby devices…",
+                Discovery::Stopping => "Stopping discovery… Waiting for confirmation.",
+            },
+        );
+        if phase != Discovery::Stopping
+            && row_button(ui, "Cancel Bluetooth discovery", Icon::Close).clicked()
+        {
+            actions.push(DashAction::Maintenance(Command::CancelBluetoothDiscovery));
+        }
+    }
     if cx.gaming_active {
         info(
             ui,
-            "Finish the current game before managing Bluetooth. Disconnecting the controller in use can remove your navigation controls.",
+            "Finish your game before changing Bluetooth devices or power. Discovery cancellation remains available.",
         );
     }
     ui.add_enabled_ui(!cx.maintenance.busy && !cx.gaming_active, |ui| {
-        if row_button(ui, "Refresh Bluetooth devices", Icon::Refresh).clicked() { dash.bluetooth_forget = None; send(actions, Action::Refresh); }
-        let Some(snapshot) = &cx.maintenance.bluetooth else { return };
-        for adapter in &snapshot.adapters {
-            info(ui, &format!("{} · {}{}", adapter.name, if adapter.powered { "powered" } else { "off or blocked" }, if adapter.discovering { " · discovery reported by BlueZ" } else { "" }));
+        if row_button(ui, "Refresh Bluetooth devices", Icon::Refresh).clicked() {
+            dash.bluetooth_forget = None;
+            dash.bluetooth_power_off = None;
+            send(actions, Action::Refresh);
         }
-        if snapshot.adapters.iter().any(|a| a.powered) && row_button(ui, "Discover nearby devices (15 seconds)", Icon::Refresh).clicked() { dash.bluetooth_forget = None; send(actions, Action::Discover); }
-        if snapshot.adapters.is_empty() { info(ui, "No BlueZ adapter was reported. Check hardware, service permissions or the sandbox."); }
+        let Some(snapshot) = &cx.maintenance.bluetooth else { return };
+        info(ui, "Reported at last refresh");
+        for adapter in &snapshot.adapters {
+            info(ui, &format!("{} · {}{}", adapter.name, if adapter.powered { "on" } else { "off or blocked" }, if adapter.discovering { " · system reports discovery active" } else { "" }));
+            if dash.bluetooth_power_off.as_deref() == Some(&adapter.path) {
+                let connected = snapshot.devices.iter().filter(|d| d.adapter == adapter.path && d.connected).count();
+                info(ui, &format!("Turn off {}? All devices on this adapter can disconnect, including controllers and headphones. {connected} connected devices were reported. Keep touch or built-in controls available.", adapter.name));
+                if row_button(ui, &format!("Confirm turn off {}", adapter.name), Icon::Close).clicked() {
+                    send(actions, Action::Power { adapter: adapter.path.clone(), powered: false });
+                    dash.bluetooth_power_off = None;
+                }
+                if row_button(ui, "Keep Bluetooth on", Icon::ChevronLeft).clicked() { dash.bluetooth_power_off = None; }
+                continue;
+            }
+            if adapter.powered {
+                if row_button(ui, &format!("Turn off {}…", adapter.name), Icon::Close).clicked() {
+                    dash.bluetooth_forget = None;
+                    dash.bluetooth_power_off = Some(adapter.path.clone());
+                }
+            } else if row_button(ui, &format!("Turn on {}", adapter.name), Icon::Refresh).clicked() {
+                dash.bluetooth_power_off = None;
+                dash.bluetooth_forget = None;
+                send(actions, Action::Power { adapter: adapter.path.clone(), powered: true });
+            }
+        }
+        if dash.bluetooth_power_off.is_some() { return; }
+        if snapshot.adapters.iter().any(|a| a.powered) && row_button(ui, "Discover nearby devices (15 seconds)", Icon::Refresh).clicked() {
+            dash.bluetooth_forget = None;
+            send(actions, Action::Discover);
+        }
+        if snapshot.adapters.is_empty() { info(ui, "No Bluetooth adapter was reported. Check hardware, service permissions or the sandbox."); }
         for device in &snapshot.devices {
             ui.separator();
             info(ui, &format!("{} · {} · {}{}", device.name, if device.paired { "paired" } else { "not paired" }, if device.connected { "connected" } else { "disconnected" }, device.battery.map(|v| format!(" · battery {v}%")).unwrap_or_default()));
+            if !snapshot.adapters.iter().any(|a| a.path == device.adapter && a.powered) { continue; }
             if dash.bluetooth_forget.as_deref() == Some(&device.path) {
-                info(ui, "Forgetting removes BlueZ's saved pairing. Pair again to use this device; this may disconnect your controller or headphones.");
+                info(ui, "Forgetting removes saved pairing. Pair again to use this device; this may disconnect your controller or headphones.");
                 if row_button(ui, &format!("Confirm forget {}", device.name), Icon::Close).clicked() { send(actions, Action::Forget(device.path.clone())); dash.bluetooth_forget = None; }
                 if row_button(ui, "Cancel forgetting device", Icon::Settings).clicked() { dash.bluetooth_forget = None; }
                 continue;
@@ -1713,7 +1757,7 @@ fn bluetooth_panel(
     });
     info(
         ui,
-        "Pairing supports devices that need no PIN or passkey. PIN/key confirmation and adapter power changes currently require Desktop Mode. Existing paired devices can reconnect here. NexusOS does not replace the system agent or make devices trusted automatically.",
+        "PIN/passkey pairing still requires Desktop Mode. A hardware radio block or denied permission can prevent power changes; the reported state is shown without assuming success. Power is never changed automatically, and no battery saving is claimed.",
     );
 }
 
@@ -1850,16 +1894,17 @@ pub fn settings(
     let selected = selected.unwrap();
     ui.horizontal(|ui| {
         ui.add_space(style::PAD);
-        let back_label =
-            if selected == SettingsSection::Bluetooth && dash.bluetooth_forget.is_some() {
-                "Back to Bluetooth"
-            } else if selected == SettingsSection::Storage && dash.cleanup_review {
-                "Back to storage"
-            } else if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
-                "All profiles"
-            } else {
-                "All settings"
-            };
+        let back_label = if selected == SettingsSection::Bluetooth
+            && (dash.bluetooth_forget.is_some() || dash.bluetooth_power_off.is_some())
+        {
+            "Back to Bluetooth"
+        } else if selected == SettingsSection::Storage && dash.cleanup_review {
+            "Back to storage"
+        } else if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
+            "All profiles"
+        } else {
+            "All settings"
+        };
         let back = style::button(ui, back_label, Some(Icon::Settings), false, 40.0);
         if dash.profile_enter_focus {
             crate::ui::focus_nav::focus_target(ui.ctx(), back.id);
@@ -1867,6 +1912,13 @@ pub fn settings(
             dash.pending_focus = false;
         }
         if back.clicked() {
+            if selected == SettingsSection::Bluetooth
+                && cx.maintenance.bluetooth_discovery.is_some()
+            {
+                actions.push(DashAction::Maintenance(
+                    crate::maintenance::Command::CancelBluetoothDiscovery,
+                ));
+            }
             dash.on_nav(ui.ctx(), super::DashNav::Back);
         }
         ui.label(
