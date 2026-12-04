@@ -2,6 +2,64 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.4 — 2026-12-04
+
+Strengthen Phase Two adviser acceptance before future automatic optimisation trials.
+[Use and limits](docs/NEXUS_INTELLIGENCE.md).
+
+- Require both 30 fresh observations and 30 real elapsed seconds. Bound evidence
+  counters even with accepted 750 ms sampling. Cooldown requires 60 fresh windows
+  and 60 uninterrupted seconds, then a separate full observation; interruptions reset it.
+- Retract completed advice after later stale video, lost connection/media evidence
+  or decoder queue/error evidence.
+  New launch, suspend and authentication loss discard unconfirmed advice without
+  changing selected tuning or accepted undo. Invalid clocks cannot reuse old evidence.
+- Save validated current stream/render requests to the shared Previous setup slot
+  when accepting different supported advice. Selected settings and backup persist
+  together before applying; rollback remains available after restarting NexusOS.
+- Stage Apply/Undo state and reuse the existing save/recheck/publish transaction.
+  Failed writes keep current tuning and the recommendation/undo action. Concurrent
+  manual changes, a connection starting during persistence, active streams, console
+  wake, pending recovery and open profile/
+  history reviews cannot be overwritten. Undo retains current saved-profile metadata.
+- Keep advice opt-in and manually accepted. No worker, probe, timer, dependency,
+  settings schema or public report field is added. No automatic trials or learning
+  are introduced; original Ally performance/battery improvements remain unmeasured.
+
+### Test on the ROG Ally
+
+1. With advice disabled, confirm normal home/hotspot Remote Play, Cloud Gaming,
+   controller input, guide and suspend/reconnect behaviour.
+2. Enable advice and allow at least 35 seconds of fresh playback. A no-change result
+   is valid. Advice must never apply during play. Note your current setup before
+   accepting a recommendation after disconnecting.
+3. When advice is available, Apply explicitly and check Session profiles → Previous
+   setup contains the before-change requests. Applying replaces this shared slot's
+   older backup; keep a separate saved setup if that older configuration is needed.
+4. Before restarting, optionally test Undo restoring original tuning. In either
+   case restart NexusOS and verify Previous setup remains reviewable/applicable.
+   Authentication, controls, power limits, other saved profiles and reporting consent
+   should remain. Manual tuning edits should suppress stale Apply/Undo.
+5. Confirm pending console wake/recovery blocks advice changes, and new connections,
+   suspend or sign-in recovery do not reuse an earlier recommendation. A later video
+   stall/decoder issue may retract advice; retain full marked diagnostics for faults.
+   Dismissed/accepted advice needs a fresh 60-second cooldown plus a new observation.
+
+### Risks and rollback
+
+Previous setup is shared with manual/profile-prompt applications and retains only
+one prior different stream/render setup. It is not a full settings/account/system
+backup or a permanent per-feature history. Session-only Undo still requires unchanged
+selected tuning; after restart use the normal Previous setup review. Restore may
+require a restart if decoder/presentation choices differ.
+
+Longer actual timing gates can delay or suppress advice previously produced by fast
+samples. Retraction is conservative and does not diagnose a visible stutter's cause.
+Automatic tuning, trial comparisons, learned network profiles and calibration remain
+planned. Disable advice to stop observations; accepted settings and saved profiles
+remain. Build rollback is Settings → Updates → Choose another build → v0.3.3.
+The existing settings/profile format is unchanged.
+
 ## 0.3.3 — 2026-12-04
 
 Continue Phase Two with an explicitly saved **local observation history**.

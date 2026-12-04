@@ -1,4 +1,4 @@
-# Nexus Intelligence — first Phase Two increment
+# Nexus Intelligence
 
 v0.3.0 introduces an optional deterministic local adviser, not a chatbot or an
 automatic tuner. It reuses Phase One telemetry on the existing one-second diagnostics
@@ -9,7 +9,7 @@ Existing report consent and contents are unchanged.
 
 Open Settings → Nexus Intelligence, enable advice and choose Responsiveness,
 Balanced or Smoothness. Connect normally and allow at least 30 uninterrupted fresh
-video observations (roughly 30 seconds after the first baseline observation).
+video observations and at least 30 elapsed seconds after the first baseline observation.
 Review the result in Settings after disconnecting. A result may recommend no change.
 
 Advice never changes the running stream. Apply explicitly for the next connection,
@@ -20,18 +20,35 @@ settings. Recommendations are heuristic possible improvements, not proven causes
 or claims of hardware performance gains.
 
 Undo last adviser change is available after disconnecting, during the current app
-run, only while settings still match the accepted change. Later manual edits are
-preserved. Reset observations/undo history or disabling advice clears this in-memory
-history. Disabling does not undo an accepted change. Accepted settings and the enable/preference controls persist through the
-normal atomic settings store; recommendations, counters and undo do not survive an
-application restart. No network names, addresses, console/account identifiers or
-learned profiles are stored by the adviser.
+run, only while settings still match the accepted change. Later manual tuning edits
+are preserved. Undo restores the before-change tuning and keeps the persistent backup
+and current saved-profile metadata. Reset observations/undo or disabling advice clears
+this session-only undo, without reverting selected settings or deleting saved profiles.
+
+Since v0.3.4, accepting a different supported recommendation also writes the current
+stream/render requests into Session profiles → Previous setup. The selected requests
+and backup are saved atomically before either runtime tuning or adviser state changes.
+Failed writes retain the recommendation or undo action; concurrent manual edits are
+rechecked and restored to disk before returning an error. A connection starting during
+persistence also prevents runtime publication and restores the baseline on disk. Streaming, console wake,
+pending connection/recovery and open profile/history reviews block Apply/Undo.
+
+After restarting, review/apply Previous setup through Session profiles for persistent
+rollback. This shared slot retains one prior different setup: applying another profile
+or recommendation replaces it. It contains stream/render requests, not a full settings,
+authentication, system-power or account backup. Applying it manually uses the existing
+restart guidance. Recommendations, counters and session undo still do not survive app
+restart; accepted settings and the backup do. No network/account identifiers are added.
 
 ## Initial rules and bounds
 
-- A baseline plus 30 fresh observations is required. Duplicate/too-fast observations
-  cannot accelerate the minimum window. Video stalls, counter resets, source changes,
+- A baseline plus 30 fresh observations and at least 30 elapsed seconds is required. Duplicate/too-fast observations
+  cannot accelerate the minimum window; accepted 750 ms sampling still needs 30 real seconds. Video stalls, counter resets, source changes,
   settings changes and observation gaps over 2.5 seconds break accumulated evidence.
+  A later video stall or loss of connection/media evidence retracts completed advice; later decoder queue/error evidence
+  retracts an outstanding recommendation without suggesting a network fix. New launch,
+  suspend or authentication loss discards pending advice, retaining selected settings
+  and any accepted undo. Non-finite/reversed clocks cannot reuse earlier evidence.
 - At least six windows containing increases in NACK/incomplete-frame counters, with
   no decoder queue overflow/error evidence, can suggest enabling the existing optional
   adaptive recovery/bitrate policy. High RTT alone does not qualify. A user bitrate
@@ -47,7 +64,9 @@ learned profiles are stored by the adviser.
 - Decoder queue/errors suppress network/pacing recommendations and direct the user
   toward diagnostics. At most one recommendation is retained; after assessment the
   adviser waits for a new session, reset or dismissal. Dismissal/acceptance introduces
-  a 60-fresh-observation cooldown before another assessment.
+  a cooldown of at least 60 fresh observations and 60 uninterrupted elapsed seconds,
+  followed by a separate 30-window/30-second observation. An interrupted cooldown
+  starts over; no running stream is changed. Counters remain bounded.
 
 The rule order is local pipeline pressure, network recovery, pacing, then optional
 upscaling work. Counters saturate at the assessment window; no unbounded history,
@@ -74,6 +93,13 @@ advice is enabled. After disconnecting, review and explicitly save up to eight r
 of bounded telemetry and typed setup requests. Saved entries survive restart; advice
 and undo remain session-only. Saved history is separate from settings, contains no
 network/account identifiers, and is not uploaded or used for automatic decisions.
+
+## Guarded adviser acceptance (v0.3.4)
+
+The timing and persistence guards above strengthen explicit adviser acceptance before
+any future automatic trials. Nothing applies on a timer or chooses a learned best
+setup. Reuse the saved observation history for manual comparisons; no measured original
+Ally performance, battery savings or display calibration is claimed.
 
 ## Remaining Phase Two work
 

@@ -2013,7 +2013,7 @@ mod tests {
     fn intelligence_advice_is_controller_accessible_accepts_and_undoes_after_disconnect() {
         use crate::ui::nexus::{Tab, screens::SettingsSection};
         let (fixture, mut app) = detached(AuthState::Authenticated);
-        let cfg = AppSettings {
+        let mut cfg = AppSettings {
             intelligence_enabled: true,
             ..Default::default()
         };
@@ -2047,6 +2047,7 @@ mod tests {
             .click_accesskit();
         h.run_steps(3);
         assert!(fixture.controllers.settings.read().adaptive_network);
+        cfg.session_profiles = fixture.controllers.settings.read().session_profiles;
         h.get_by_label("Undo last adviser change").focus();
         h.run_steps(2);
         h.get_by_label("Undo last adviser change").click_accesskit();
@@ -2603,6 +2604,18 @@ mod tests {
                 .unwrap()
                 .save(out.join(format!("settings-{section:?}.png")))
                 .unwrap();
+            if section == crate::ui::nexus::screens::SettingsSection::Intelligence {
+                h.get_by_label("Apply recommendation for next connection")
+                    .focus();
+                h.run_steps(2);
+                let id = h.ctx.memory(|m| m.focused()).expect("Apply has focus");
+                crate::ui::focus_nav::focus_target(&h.ctx, id);
+                h.run_steps(6);
+                h.render()
+                    .unwrap()
+                    .save(out.join("settings-Intelligence-apply.png"))
+                    .unwrap();
+            }
         }
         // Explicitly simulated telemetry, not physical hardware measurements.
         let cfg = AppSettings {

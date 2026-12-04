@@ -88,3 +88,11 @@ profiles improve performance.
 
 Automatic matching, learned per-device/network/source/power profiles, outcome history,
 automatic trial/rollback and comparative calibration remain later Phase Two work.
+
+## Accepted adviser changes (v0.3.4)
+
+Explicitly accepting Nexus Intelligence advice also saves the current typed tuning
+to Previous setup before applying. The shared slot holds one last different setup,
+not separate histories per feature. Save failure keeps the current settings and advice.
+Session-only adviser Undo retains this backup and saved profile metadata. After an
+app restart, review/apply Previous setup normally; its restart guidance still applies.

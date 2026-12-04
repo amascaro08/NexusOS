@@ -1,6 +1,12 @@
 # Development status
 
-_Last reviewed: 2026-12-04 · version 0.3.3_
+_Last reviewed: 2026-12-04 · version 0.3.4_
+
+v0.3.4 strengthens the optional adviser: real observation/cooldown time gates, stale
+advice retraction and persist-before-apply/undo. Accepted advice saves a validated
+Previous setup for rollback after app restart; failed writes keep current tuning and
+pending actions. See [NEXUS_INTELLIGENCE.md](NEXUS_INTELLIGENCE.md). Automatic tuning,
+trial evaluation and measured original Ally gains remain unimplemented/unverified.
 
 v0.3.3 adds explicitly saved local observation history. Bounded counters use the
 existing diagnostics gate while advice is enabled; idle review saves up to eight

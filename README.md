@@ -21,7 +21,8 @@ remain to be measured on the original Ally; the stable native path stays availab
 
 Optional [Nexus Intelligence advice](docs/NEXUS_INTELLIGENCE.md) helps review
 supported tuning choices using local streaming observations. It never changes live
-settings automatically; learned profiles and full calibration remain planned.
+settings automatically. Accepted advice saves Previous setup for rollback after restart;
+learned profiles and full calibration remain planned.
 
 [Manual session profiles](docs/SESSION_PROFILES.md) save reviewed home/hotspot/cloud/
 battery setups, with a persistent Previous setup for restoring stream/render requests.

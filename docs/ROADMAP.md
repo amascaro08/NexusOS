@@ -90,6 +90,10 @@ and comparative calibration remain planned.
 v0.3.3 adds explicitly saved local observation history with bounded telemetry and setup
 requests: [OBSERVATION_HISTORY.md](OBSERVATION_HISTORY.md). No automatic ranking or tuning
 uses this notebook.
+v0.3.4 strengthens adviser evidence with real observation/cooldown durations, retracts
+stale advice, and persists Previous setup before explicit acceptance. Apply/Undo
+retain their actions after failed persistence and reject pending wake/recovery.
+Automatic trial evaluation and comparative calibration remain planned.
 
 
 - [ ] Local deterministic optimiser with Responsiveness/Balanced/Smoothness, explicit
