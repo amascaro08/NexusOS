@@ -32,6 +32,7 @@ struct Callbacks {
 }
 unsafe extern "C" {
     fn nexus_pc_abi() -> u32;
+    fn nexus_pc_clock_us() -> u64;
     fn nexus_pc_config_size() -> usize;
     fn nexus_pc_callbacks_size() -> usize;
 }
@@ -71,6 +72,9 @@ pub struct VideoTiming {
     pub receive_us: u64,
     pub enqueue_us: u64,
     pub presentation_us: u64,
+    /// Observed callback time in the same native monotonic clock as receive/enqueue.
+    /// It is not compositor/display feedback or a Rust Instant epoch.
+    pub callback_us: u64,
     pub keyframe: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +296,8 @@ extern "C" fn video(
             receive_us: received,
             enqueue_us: enqueued,
             presentation_us: presentation,
+            // SAFETY: reads the native monotonic clock without changing session state.
+            callback_us: unsafe { nexus_pc_clock_us() },
             keyframe: keyframe != 0,
         };
         let VideoState { bytes, sink } = &mut *state;

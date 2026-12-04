@@ -67,6 +67,9 @@ raw-window-handle = "0.6"
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+nexus-pcstream = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 # AttachConsole for release builds, which use the GUI subsystem (main.rs).
 windows = { workspace = true, features = ["Win32_System_Console"] }

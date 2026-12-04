@@ -220,7 +220,21 @@ pub struct InputSourceStats {
     pub queued_a_samples: u64,
 }
 
-/// `StreamController` + `GamepadInputSource` properties the stream view and HUD read.
+/// Native PC counters; no host identity or transport secrets.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PcTransportStats {
+    /// Accepted decoder queue submissions, never presented/received packet counts.
+    pub decoder_submitted: u64,
+    pub decoder_queue_full: u64,
+    pub decoder_unavailable: u64,
+    pub recovery_gated: u64,
+    pub audio_decode_errors: u64,
+    pub audio_output_busy: u64,
+    pub audio_concealment_requests: u64,
+    pub callback_panics: u64,
+    pub keyframe_requests: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StreamSnapshot {
     pub lifecycle: StreamLifecycleState,
@@ -297,6 +311,9 @@ pub struct StreamSnapshot {
     pub stutter_mark_requests: u64,
     /// NexusOS: the active stream is Remote Play to a console (not Cloud Gaming).
     pub is_home: bool,
+    /// Native PC stream; Xbox service/network metrics are unavailable for this source.
+    pub is_pc: bool,
+    pub pc_stats: Option<PcTransportStats>,
     /// NexusOS: the command that started the current stream (to reconnect after sleep).
     pub last_start: Option<StreamCommand>,
     /// NexusOS: the stream is being reconnected automatically.
@@ -339,6 +356,12 @@ pub enum StreamCommand {
     StartHomeStream {
         server_id: String,
         console_name: String,
+    },
+    /// Saved host identifier only: private addresses, pins and keys stay off the UI contract.
+    StartPcStream {
+        host_id: String,
+        app_id: u32,
+        title_name: String,
     },
     StopStreaming,
     SetHudEnabled(bool),
@@ -462,6 +485,8 @@ pub struct AppSettings {
     pub power_mode: crate::power_policy::Mode,
     /// Experimental installed Steam provider; no scans until explicitly enabled.
     pub local_steam_enabled: bool,
+    /// Experimental native Sunshine provider; no host requests while disabled.
+    pub pc_streaming_enabled: bool,
     /// Before the system sleeps, end the stream cleanly; after waking, reconnect.
     pub sleep_reconnect: bool,
     /// Experimental: show VA-API frames without copying them through system memory.
@@ -535,6 +560,7 @@ impl Default for AppSettings {
             stream_tdp_watts: 0,
             power_mode: Default::default(),
             local_steam_enabled: false,
+            pc_streaming_enabled: false,
             sleep_reconnect: true,
             zero_copy_video: false,
             update_check: true,

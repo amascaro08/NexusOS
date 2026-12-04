@@ -37,6 +37,7 @@ nexus-media = { path = "crates/nexus-media" }
 nexus-stream = { path = "crates/nexus-stream" }
 nexus-gpu = { path = "crates/nexus-gpu" }
 nexus-input = { path = "crates/nexus-input" }
+nexus-pcstream = { path = "crates/nexus-pcstream" }
 nexus-platform = { path = "crates/nexus-platform" }
 nexus-diagnostics = { path = "crates/nexus-diagnostics" }
 

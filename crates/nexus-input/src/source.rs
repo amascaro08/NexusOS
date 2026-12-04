@@ -19,7 +19,7 @@ use std::sync::Arc;
 use nexus_proto::input::gamepad::{
     ChordDefinition, ChordRecognizer, GamepadHandler, RawGamepadState, ShortcutAction,
 };
-use nexus_proto::input::models::{ControllerSettings, GamepadButtons, Vec2};
+use nexus_proto::input::models::{ControllerSettings, GamepadButtons, GamepadInputFrame, Vec2};
 use nexus_proto::input::queue::InputQueue;
 use parking_lot::Mutex;
 use tracing::info;
@@ -43,6 +43,10 @@ pub type Sampler = Box<dyn FnMut() -> NativeGamepadSample + Send>;
 
 /// Shared handle to the queue the input channel flushes.
 pub type SharedInputQueue = Arc<Mutex<InputQueue>>;
+
+/// A protocol adapter receiving the same mapped/filtered frame as the Xbox queue.
+/// Runs synchronously on the input worker; it must not block or retain UI locks.
+pub type FrameSink = Box<dyn FnMut(GamepadInputFrame) + Send>;
 
 /// What one [`GamepadInputSource::tick`] changed, replacing the Qt signals.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -106,6 +110,7 @@ pub struct GamepadInputSource {
     pressed_samples: u64,
     a_samples: (u64, u64, u64),
     queue: Option<SharedInputQueue>,
+    frame_sink: Option<FrameSink>,
     handler: GamepadHandler,
     chords: ChordRecognizer,
     settings: ControllerSettings,
@@ -140,6 +145,7 @@ impl GamepadInputSource {
             pressed_samples: 0,
             a_samples: (0, 0, 0),
             queue: None,
+            frame_sink: None,
             handler: GamepadHandler::new(0),
             chords: ChordRecognizer::default(),
             settings: ControllerSettings::default(),
@@ -164,7 +170,25 @@ impl GamepadInputSource {
 
     /// `setInputQueue`: the queue frames are enqueued into; `None` detaches.
     pub fn set_input_queue(&mut self, queue: Option<SharedInputQueue>) {
+        self.release_all();
+        self.frame_sink = None;
         self.queue = queue;
+    }
+
+    /// Selects a non-Xbox protocol adapter exclusively. Release the old endpoint
+    /// before replacing it so a held button cannot leak across provider sessions.
+    pub fn set_frame_sink(&mut self, sink: Option<FrameSink>) {
+        self.release_all();
+        self.queue = None;
+        self.frame_sink = sink;
+    }
+
+    fn emit(&mut self, frame: GamepadInputFrame) {
+        if let Some(queue) = &self.queue {
+            queue.lock().enqueue_gamepad_frame(frame);
+        } else if let Some(sink) = &mut self.frame_sink {
+            sink(frame);
+        }
     }
 
     pub fn input_queue(&self) -> Option<&SharedInputQueue> {
@@ -358,12 +382,9 @@ impl GamepadInputSource {
     pub fn release_all(&mut self) {
         self.pressed.clear();
         self.state = RawGamepadState::default();
-        if self.active
-            && let Some(queue) = &self.queue
-        {
-            queue
-                .lock()
-                .enqueue_gamepad_frame(self.handler.idle_frame());
+        if self.active {
+            let idle = self.handler.idle_frame();
+            self.emit(idle);
         }
     }
 
@@ -384,9 +405,9 @@ impl GamepadInputSource {
         if !self.active {
             return report;
         }
-        let Some(queue) = self.queue.clone() else {
+        if self.queue.is_none() && self.frame_sink.is_none() {
             return report;
-        };
+        }
         let physical = (self.sampler)();
         self.a_samples.0 +=
             u64::from(physical.connected && physical.state.buttons.contains(GamepadButtons::A));
@@ -443,7 +464,7 @@ impl GamepadInputSource {
         let frame = self.handler.read_frame(&state, &self.settings);
         self.a_samples.2 += u64::from(frame.buttons.contains(GamepadButtons::A));
         report.shortcuts = self.chords.process(&frame, now_ms);
-        queue.lock().enqueue_gamepad_frame(frame);
+        self.emit(frame);
         report
     }
 }
@@ -524,6 +545,71 @@ mod tests {
     }
 
     // --- tst_gamepadinputsource.cpp -------------------------------------------
+
+    #[test]
+    fn frame_adapter_reuses_mapping_and_focus_release_without_an_xbox_queue() {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&frames);
+        let scripted = Scripted::new(NativeGamepadSample {
+            connected: true,
+            state: RawGamepadState {
+                buttons: GamepadButtons::A,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut source = GamepadInputSource::new(scripted.sampler());
+        source.set_frame_sink(Some(Box::new(move |frame| captured.lock().push(frame))));
+        source.set_swap_ab(true);
+        source.set_active(true);
+        source.tick(0);
+        assert_eq!(frames.lock().last().unwrap().buttons, GamepadButtons::B);
+        assert!(source.input_queue().is_none());
+        source.set_input_focused(false);
+        assert_eq!(frames.lock().last().unwrap(), &GamepadInputFrame::default());
+        source.tick(8);
+        assert_eq!(frames.lock().last().unwrap(), &GamepadInputFrame::default());
+        source.set_active(false);
+        let stopped = frames.lock().len();
+        let polls = scripted.polls();
+        source.tick(16);
+        assert_eq!(frames.lock().len(), stopped);
+        assert_eq!(scripted.polls(), polls);
+    }
+
+    #[test]
+    fn switching_protocol_endpoints_releases_old_input_and_never_sends_to_both() {
+        let old = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&old);
+        let mut source = GamepadInputSource::new(Box::new(NativeGamepadSample::default));
+        source.set_frame_sink(Some(Box::new(move |frame| captured.lock().push(frame))));
+        source.set_active(true);
+        source.set_key("a", true);
+        source.tick(0);
+        assert_eq!(old.lock().last().unwrap().buttons, GamepadButtons::A);
+        let queue = Arc::new(Mutex::new(InputQueue::new()));
+        source.set_input_queue(Some(Arc::clone(&queue)));
+        assert_eq!(old.lock().last().unwrap(), &GamepadInputFrame::default());
+        let old_count = old.lock().len();
+        source.set_key("b", true);
+        source.tick(8);
+        assert_eq!(old.lock().len(), old_count);
+        assert_eq!(
+            body(&flush(&queue).unwrap()),
+            payload(&GamepadInputFrame {
+                buttons: GamepadButtons::B,
+                ..Default::default()
+            })
+        );
+        source.set_frame_sink(None);
+        assert_eq!(
+            body(&flush(&queue).unwrap()),
+            payload(&GamepadInputFrame::default())
+        );
+        assert!(source.input_queue().is_none());
+        source.tick(16);
+        assert!(flush(&queue).is_none());
+    }
 
     #[test]
     fn a_counters_distinguish_detection_focus_and_game_button_remapping() {

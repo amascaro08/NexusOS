@@ -66,6 +66,7 @@ pub struct DashCtx<'a> {
     pub consoles: &'a ConsoleSnapshot,
     pub platform: Option<&'a StatusSnapshot>,
     pub maintenance: &'a crate::maintenance::Snapshot,
+    pub pc: &'a crate::pc_hosts::Snapshot,
     pub settings: &'a AppSettings,
     pub stream: &'a StreamSnapshot,
     pub artwork: &'a dyn ArtworkSource,
@@ -120,6 +121,13 @@ pub enum DashAction {
     },
     Platform(PlatformCommand),
     Maintenance(crate::maintenance::Command),
+    Pc(crate::pc_hosts::Command),
+    PcCancel,
+    PlayPc {
+        host_id: String,
+        app_id: u32,
+        title_name: String,
+    },
     SignOut,
     SignIn,
     ExportDiagnostics,
@@ -181,6 +189,9 @@ pub struct Dashboard {
     /// Library sort/filter.
     pub library_filter: screens::LibraryFilterKind,
     pub steam_tools: bool,
+    pub pc_panel: bool,
+    pub pc_address: String,
+    pub pc_forget: Option<String>,
     /// A console the user asked to wake and then connect to.
     pub pending_connect: Option<String>,
     pub toast: Option<(String, f64)>,
@@ -216,6 +227,9 @@ impl Dashboard {
             profile_enter_focus: false,
             library_filter: screens::LibraryFilterKind::All,
             steam_tools: false,
+            pc_panel: false,
+            pc_address: String::new(),
+            pc_forget: None,
             pending_connect: None,
             toast: None,
         }
@@ -230,6 +244,8 @@ impl Dashboard {
             self.focus_memory.insert(self.tab, id);
         }
         self.tab = tab;
+        self.pc_panel = false;
+        self.pc_forget = None;
         self.bluetooth_forget = None;
         self.bluetooth_power_off = None;
         self.cleanup_review = false;
@@ -276,6 +292,10 @@ impl Dashboard {
         self.wifi.is_some()
     }
 
+    pub fn pc_open(&self) -> bool {
+        self.pc_panel && self.tab == Tab::Library
+    }
+
     pub fn overlay_open(&self) -> bool {
         self.search.is_some() || self.wifi.is_some()
     }
@@ -313,6 +333,15 @@ impl Dashboard {
                 self.search = Some(s);
             }
             DashNav::Back => {
+                if self.pc_forget.take().is_some() {
+                    self.pending_focus = true;
+                    return;
+                }
+                if self.pc_panel {
+                    self.pc_panel = false;
+                    self.pending_focus = true;
+                    return;
+                }
                 if self.bluetooth_power_off.take().is_some() {
                     self.pending_focus = true;
                     ctx.request_repaint();

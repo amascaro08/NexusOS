@@ -51,6 +51,7 @@ static void audio(char *data, int length) {
     else if (data && length > 0 && length <= 65536) callbacks.audio(callbacks.context, (const uint8_t *)data, (size_t)length);
 }
 uint32_t nexus_pc_abi(void) { return 1; }
+uint64_t nexus_pc_clock_us(void) { return LiGetMicroseconds(); }
 size_t nexus_pc_config_size(void) { return sizeof(NpcConfig); }
 size_t nexus_pc_callbacks_size(void) { return sizeof(NpcCallbacks); }
 const char *nexus_pc_launch_parameters(void) { return LiGetLaunchUrlQueryParameters(); }

@@ -18,6 +18,7 @@ typedef struct {
     void (*event)(void *, int, int, int, int);
 } NpcCallbacks;
 uint32_t nexus_pc_abi(void);
+uint64_t nexus_pc_clock_us(void);
 size_t nexus_pc_config_size(void);
 size_t nexus_pc_callbacks_size(void);
 int nexus_pc_start(const NpcConfig *, const NpcCallbacks *);

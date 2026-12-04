@@ -10,6 +10,7 @@
 
 pub mod keyboard;
 pub mod native;
+pub mod pc;
 pub mod poller;
 pub mod source;
 pub mod system_buttons;

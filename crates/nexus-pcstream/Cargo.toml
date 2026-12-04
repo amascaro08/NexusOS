@@ -17,7 +17,7 @@ crossbeam-channel.workspace = true
 url.workspace = true
 uuid.workspace = true
 openssl = "0.10"
-quick-xml = "0.38"
+quick-xml = "0.41"
 libc = "0.2"
 tempfile = "3"
 

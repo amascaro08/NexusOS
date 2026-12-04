@@ -6,12 +6,14 @@ v0.4.1 is published with native adapter power review/confirmation and cancellabl
 Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five
 published asset hashes passed. Original Ally acceptance remains pending.
 
-v0.5.0 development: the isolated native PC-streaming foundation includes a pinned
-Moonlight C transport, bounded callback/session ownership, PIN/certificate challenge
-primitives, private host/identity storage and bounded pinned-TLS host control. Local
-offline/loopback tests are in progress. It is not yet connected to the dashboard or
-validated with a real Sunshine PC; no working PC playback is claimed yet. See
-[PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md). Audio enhancement remains last.
+v0.5.0 development: native PC host control, five-stage PIN pairing and private
+certificate storage are integrated with the dashboard's opt-in Library screen and
+existing decoder/mailbox/pacer/GPU/audio/input paths. Offline access does not require
+Microsoft sign-in. Protocol, privacy, controller, lifecycle and native ABI tests pass
+locally. Foundation Linux build/tests/package smoke passed; its parser advisory
+failure was addressed by moving to quick-xml 0.41.0. Integrated Linux/package gates
+are pending. No real Sunshine-PC/original-Ally playback or battery gain is claimed.
+See [PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md).
 
 v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive
 experimental/opt-in), on-demand storage with reviewed artwork cleanup, offline access,

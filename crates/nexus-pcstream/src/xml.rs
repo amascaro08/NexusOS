@@ -74,6 +74,17 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
                     return Err(Error);
                 }
                 nodes += 1;
+                // Host control uses very few attributes. Bound them on every
+                // element, including unknown nested fields, before building nodes.
+                for (index, attribute) in start.attributes().enumerate() {
+                    let attribute = attribute.map_err(|_| Error)?;
+                    if index >= 16
+                        || attribute.key.as_ref().len() > 64
+                        || attribute.value.len() > 1024
+                    {
+                        return Err(Error);
+                    }
+                }
                 if stack.is_empty() {
                     if root.is_some() || name != "root" {
                         return Err(Error);
@@ -138,6 +149,9 @@ pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
             }
             Event::GeneralRef(reference) => {
                 let name = reference.decode().map_err(|_| Error)?;
+                if name.len() > 16 {
+                    return Err(Error);
+                }
                 let escaped = format!("&{name};");
                 let text = quick_xml::escape::unescape(&escaped).map_err(|_| Error)?;
                 let node = stack.last_mut().ok_or(Error)?;

@@ -5,7 +5,7 @@
 #
 # Nothing but NexusOS itself is bundled: FFmpeg is linked statically (LGPL build from
 # scripts/build-ffmpeg.sh), and the binary's remaining dependencies (glibc, libva,
-# libdrm, libudev, alsa-lib; Vulkan/Wayland/X11 loaded at runtime) are provided by the
+# libdrm, libudev, alsa-lib, OpenSSL 3; Vulkan/Wayland/X11 loaded at runtime) are provided by the
 # host so the host's GPU and VA-API drivers are always used.
 set -euo pipefail
 
@@ -48,7 +48,7 @@ install -m 0755 "$ROOT/packaging/linux/nexusos-install.sh" "$ROOT/packaging/linu
 install -m 0644 "$ROOT/packaging/linux/steam_shortcut.py" "$ROOT/packaging/linux/nexusos-recovery.py" "$APPDIR/usr/share/nexusos/"
 
 # Refuse to package a binary that would need libraries Bazzite does not ship.
-allowed='^(linux-vdso|libc|libm|libgcc_s|libdl|libpthread|librt|ld-linux-x86-64|libva|libva-drm|libdrm|libudev|libasound|libcap)\.so'
+allowed='^(linux-vdso|libc|libm|libgcc_s|libdl|libpthread|librt|ld-linux-x86-64|libva|libva-drm|libdrm|libudev|libasound|libcap)\.so|^lib(ssl|crypto)\.so\.3$'
 unexpected="$(ldd "$APPDIR/usr/bin/nexusos" | awk '{print $1}' | sed 's#.*/##' | grep -Ev "$allowed" || true)"
 if [ -n "$unexpected" ]; then
   echo "Unexpected shared library dependencies:" >&2

@@ -1,6 +1,7 @@
 # Native PC streaming — v0.5 implementation audit
 
-Status: implementation in progress, not yet user-facing or validated against a PC.
+Status: implementation in progress on the v0.5 branch. Opt-in Library UI and shared
+media/controller integration are implemented; not yet released or validated against a PC.
 The existing native Xbox path remains the released baseline. No separate Moonlight
 frontend, browser wrapper, cloud intermediary or new audio DSP is introduced.
 
@@ -54,3 +55,19 @@ against Sunshine `src/nvhttp.cpp` on 2026-12-05 (research only, no Sunshine code
 No actual PC connection, Ally performance, power reduction or native provider
 completion is claimed by this audit. Advanced image choices and interpolation
 investigation follow the working PC integration; audio enhancement remains last.
+
+## Integrated checkpoint
+
+- Shared native decoder, source RTP timing, mailbox/pacer and GPU renderer; existing
+  stereo Opus/audio output, including negotiated-duration packet-loss concealment.
+- Exclusive controller output adapters preserve remapping, guide filtering and focus
+  release; a write/read admission guard excludes late Xbox decoder/audio callbacks.
+- Optional Library PC panel: numeric address keypad, PIN/cancel, saved hosts, current
+  app list, launch/resume, 720p/1080p and 30/60 FPS/bitrate requests, reviewed local
+  removal. No Microsoft login required; no idle host discovery/polling.
+- PC queue/audio counters have separate labels. Xbox RTT/loss/REMB measurements and
+  learned profiles are not repurposed as PC evidence. No display feedback fabricated.
+- quick-xml 0.41.0 replaces the advisory-affected initial parser; element attributes,
+  text, nesting and overall response size remain independently bounded.
+- Linux foundation CI passed build, tests, packaging and smoke. Integrated CI and
+  final AppImage/Flatpak validation remain required before v0.5.0.

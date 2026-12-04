@@ -1312,6 +1312,60 @@ mod tests {
         (fixture, app)
     }
 
+    #[test]
+    fn pc_library_opt_in_and_back_are_available_without_microsoft_login() {
+        use crate::ui::nexus::{DashNav, Tab};
+        let (fixture, mut app) = detached(AuthState::Unauthenticated);
+        let ctx = egui::Context::default();
+        app.browse_offline(&ctx);
+        app.nexus.dashboard.set_tab(&ctx, Tab::Library);
+        let mut h = harness(&mut app);
+        h.run_steps(2);
+        h.get_by_label("PC streaming (experimental)")
+            .click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Enable native PC streaming")
+            .click_accesskit();
+        h.run_steps(2);
+        assert!(fixture.controllers.settings.read().pc_streaming_enabled);
+        assert!(h.query_by_label("Pair with PC").is_some());
+        drop(h);
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(!app.nexus.dashboard.pc_open());
+        assert!(
+            app.nexus.pc.is_none(),
+            "detached UI must not start disk/network workers"
+        );
+        assert!(
+            fixture
+                .stream_commands
+                .try_iter()
+                .all(|c| !matches!(c, StreamCommand::StartPcStream { .. }))
+        );
+    }
+
+    #[test]
+    fn pc_pairing_pin_and_host_details_are_absent_from_exported_diagnostics() {
+        let (_, mut app) = detached(AuthState::Unauthenticated);
+        app.nexus.pc = Some(crate::pc_hosts::Service::fixture(
+            crate::pc_hosts::Snapshot {
+                busy: true,
+                pin: Some("secret-pairing-pin".into()),
+                hosts: vec![crate::pc_hosts::Host {
+                    id: "a".repeat(32),
+                    name: "private-machine-name".into(),
+                    address: "192.0.2.222".into(),
+                    preferences: Default::default(),
+                }],
+                ..Default::default()
+            },
+        ));
+        let report = app.diagnostics_report().render();
+        for private in ["secret-pairing-pin", "private-machine-name", "192.0.2.222"] {
+            assert!(!report.contains(private));
+        }
+    }
+
     fn drain<T>(rx: &Receiver<T>) -> Vec<T> {
         rx.try_iter().collect()
     }
@@ -3352,10 +3406,43 @@ mod tests {
             "bluetooth-stopping",
             "offline-home",
             "steam-library",
+            "pc-disabled",
+            "pc-pairing",
+            "pc-library",
         ] {
             let (_, mut shell) = detached(AuthState::Unauthenticated);
             shell.browse_offline(&egui::Context::default());
-            if name.starts_with("bluetooth") {
+            if name.starts_with("pc-") {
+                shell
+                    .nexus
+                    .dashboard
+                    .set_tab(&egui::Context::default(), Tab::Library);
+                shell.nexus.dashboard.pc_panel = true;
+                shell.controllers.settings.write().pc_streaming_enabled = name != "pc-disabled";
+                let host_id = "a".repeat(32);
+                shell.nexus.pc = Some(crate::pc_hosts::Service::fixture(
+                    crate::pc_hosts::Snapshot {
+                        busy: name == "pc-pairing",
+                        pin: (name == "pc-pairing").then(|| "1234".into()),
+                        hosts: if name == "pc-library" {
+                            vec![crate::pc_hosts::Host {
+                                id: host_id.clone(),
+                                name: "Example Sunshine PC".into(),
+                                address: "192.0.2.10".into(),
+                                preferences: Default::default(),
+                            }]
+                        } else {
+                            Vec::new()
+                        },
+                        apps_host: (name == "pc-library").then_some(host_id),
+                        apps: vec![crate::pc_hosts::App {
+                            id: 1,
+                            title: "Desktop".into(),
+                        }],
+                        ..Default::default()
+                    },
+                ));
+            } else if name.starts_with("bluetooth") {
                 shell.nexus.maintenance.snapshot.write().bluetooth =
                     Some(Arc::new(bluetooth_fixture()));
                 shell

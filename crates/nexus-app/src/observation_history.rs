@@ -1136,9 +1136,7 @@ mod tests {
         let mut other = before.1;
         other.nacks += 1;
         assert!(book.pin(before.0, other, false).is_err());
-        for index in 2..CAPACITY {
-            book.entries[index] = Some(other);
-        }
+        book.entries[2..CAPACITY].fill(Some(other));
         book.latest = Some(other);
         book.save(other, false).unwrap();
         assert!(book.baseline().is_none());

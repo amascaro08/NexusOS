@@ -170,10 +170,14 @@ mod imp {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub(crate) const STEAMOS_MANAGER: &str = "com.steampowered.SteamOSManager1";
+#[cfg(any(target_os = "linux", test))]
 pub(crate) const STEAMOS_MANAGER_PATH: &str = "/com/steampowered/SteamOSManager1";
+#[cfg(any(target_os = "linux", test))]
 pub(crate) const STEAMOS_PROFILE_IFACE: &str =
     "com.steampowered.SteamOSManager1.PerformanceProfile1";
+#[cfg(any(target_os = "linux", test))]
 pub(crate) const STEAMOS_TDP_IFACE: &str = "com.steampowered.SteamOSManager1.TdpLimit1";
 
 /// The power limit steamos-manager reports, in watts.
