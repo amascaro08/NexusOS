@@ -157,6 +157,7 @@ pub struct App {
     save_error_logged: bool,
     /// The route drawn last frame, to log screen changes once.
     last_route: Option<Route>,
+    guest: bool,
     /// Favourites and play history (`user_data.json`; in memory when detached).
     user_data: UserDataStore,
     /// The title streaming right now and when its play time was last booked.
@@ -363,6 +364,7 @@ impl App {
             stream_was_active: false,
             save_error_logged: false,
             last_route: None,
+            guest: false,
             user_data: UserDataStore::in_memory(UserData::default()),
             playing: None,
             nexus,
@@ -448,7 +450,21 @@ impl App {
 
     /// The route the shell draws this frame.
     pub fn route(&self) -> Route {
-        route_for(self.controllers.session.with(|s| s.state))
+        if self.guest {
+            Route::Library
+        } else {
+            route_for(self.controllers.session.with(|s| s.state))
+        }
+    }
+
+    fn browse_offline(&mut self, ctx: &egui::Context) {
+        self.guest = true;
+        self.controllers.session.send(SessionCommand::CancelSignIn);
+        self.nexus
+            .dashboard
+            .set_tab(ctx, crate::ui::nexus::Tab::Home);
+        self.pad_nav.suspend();
+        ctx.request_repaint();
     }
 
     /// `onPlayRequested`: starts the cloud stream of `card`.
@@ -507,7 +523,11 @@ impl App {
 
     /// A settings-panel change: publish it, re-apply the live settings
     /// (`StreamController::applySettings` / `refreshPreferences`) and save.
-    fn apply_settings(&mut self, settings: AppSettings) {
+    fn apply_settings(&mut self, mut settings: AppSettings) {
+        if self.controllers.stream.with(|stream| stream.active) {
+            // Mode changes are launch-scoped even if a stale settings action arrives.
+            settings.power_mode = self.controllers.settings.read().power_mode;
+        }
         let (locale_changed, licensed_only_changed) = {
             let current = self.controllers.settings.read();
             // Which fields changed, for the log (diagnostic reports show what was toggled).
@@ -626,12 +646,29 @@ impl App {
                         .then(|| s.status_text.clone())
                 });
                 loading_screen(ui, note.as_deref());
+                let rect = egui::Rect::from_center_size(
+                    ui.max_rect().center() + vec2(0.0, 125.0),
+                    vec2(360.0, 48.0),
+                );
+                let mut local = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                if crate::ui::kit::Button::new("Browse NexusOS offline")
+                    .height(46.0)
+                    .min_width(350.0)
+                    .show(&mut local)
+                    .clicked()
+                {
+                    self.browse_offline(&ctx);
+                }
             }
-            Route::SignIn => self.sign_in.show(
-                ui,
-                &self.controllers.session,
-                self.controllers.streaming_available,
-            ),
+            Route::SignIn => {
+                if self.sign_in.show_with_offline(
+                    ui,
+                    &self.controllers.session,
+                    self.controllers.streaming_available,
+                ) {
+                    self.browse_offline(&ctx);
+                }
+            }
             Route::DeviceCode => self.device_code.show(ui, &self.controllers.session),
             Route::Library => self.show_dashboard(ui),
         }
@@ -714,7 +751,11 @@ impl App {
         // A stream reads the controller itself (unless the guide or the dashboard is on
         // top of it); an unfocused window must not react.
         let stream_owns_pad = self.stream_owns_controller();
-        if stream_owns_pad || !raw_input.focused || !sample.connected {
+        if stream_owns_pad
+            || crate::local_game::status().captures_input()
+            || !raw_input.focused
+            || !sample.connected
+        {
             self.pad_nav.suspend();
             return;
         }
@@ -774,6 +815,7 @@ impl App {
                 .send(LibraryCommand::Refresh { force: true });
         }
         if out.sign_out {
+            self.guest = false;
             self.controllers.session.send(SessionCommand::SignOut);
             self.settings_open = false;
         }
@@ -835,7 +877,8 @@ impl eframe::App for App {
         // Inside gamescope NexusOS is the only visible app, but without Steam nothing
         // gives its X11 window input focus, so it never reports "focused" and the
         // controller (gated on focus) would be ignored. Treat it as focused there.
-        if self.in_gamescope {
+        let local_game = crate::local_game::status().captures_input();
+        if self.in_gamescope && !local_game {
             raw_input.focused = true;
             let id = raw_input.viewport_id;
             if let Some(v) = raw_input.viewports.get_mut(&id) {
@@ -846,6 +889,7 @@ impl eframe::App for App {
         self.keyboard_navigation(ctx, raw_input);
         if let Some(poller) = &self.pad_poller {
             poller.set_paused(self.stream_owns_controller());
+            poller.set_quiet(local_game || !raw_input.focused);
             let sample = poller.sample();
             self.controller_input(ctx, raw_input, &sample);
         }
@@ -1536,6 +1580,27 @@ mod tests {
             let missing = focus_nav::unreachable_by_controller(&h);
             assert!(missing.is_empty(), "{name}: not registered: {missing:#?}");
         }
+    }
+
+    #[test]
+    fn offline_browsing_preserves_credentials_and_survives_late_account_results() {
+        let (fixture, mut app) = detached(AuthState::Authenticating);
+        app.browse_offline(&egui::Context::default());
+        assert_eq!(app.route(), Route::Library);
+        assert_eq!(
+            drain(&fixture.session_commands),
+            [SessionCommand::CancelSignIn]
+        );
+        fixture.set_auth_state(AuthState::Authenticated);
+        assert_eq!(app.route(), Route::Library);
+        assert!(
+            app.guest,
+            "late account restoration cannot exit the offline choice"
+        );
+        fixture.set_auth_state(AuthState::Error);
+        assert_eq!(app.route(), Route::Library);
+        app.guest = false;
+        assert_eq!(app.route(), Route::SignIn);
     }
 
     #[test]
@@ -2672,6 +2737,217 @@ mod tests {
         assert_eq!(panic_message(&String::from("bang")), "bang");
     }
 
+    #[test]
+    fn streaming_power_modes_are_keyboard_accessible_and_do_not_change_picture_settings() {
+        use crate::power_policy::Mode;
+        let mut cfg = AppSettings::default();
+        let before = cfg.clone();
+        let limits = nexus_platform::perf::TdpLimits {
+            current: 15,
+            min: 5,
+            max: 30,
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 900.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                ui.set_width(860.0);
+                crate::ui::nexus::screens::power_modes(ui, &mut cfg, Some(limits), false, "");
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(2);
+        for mode in Mode::ALL {
+            h.get_by_label(mode.label());
+        }
+        h.get_by_label(Mode::Adaptive.label()).focus();
+        h.key_press_modifiers(Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+        drop(h);
+        assert_eq!(cfg.power_mode, Mode::Adaptive);
+        cfg.power_mode = Mode::Manual;
+        assert_eq!(cfg, before);
+    }
+    #[test]
+    fn unavailable_power_controls_and_active_streams_do_not_offer_mode_changes() {
+        use crate::power_policy::Mode;
+        for (limits, active) in [
+            (None, false),
+            (
+                Some(nexus_platform::perf::TdpLimits {
+                    current: 15,
+                    min: 0,
+                    max: 0,
+                }),
+                false,
+            ),
+            (
+                Some(nexus_platform::perf::TdpLimits {
+                    current: 15,
+                    min: 5,
+                    max: 30,
+                }),
+                true,
+            ),
+        ] {
+            let mut cfg = AppSettings::default();
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 900.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .build_ui(|ui| {
+                    crate::ui::nexus::screens::power_modes(ui, &mut cfg, limits, active, "");
+                });
+            h.run_steps(2);
+            assert!(h.query_by_label(Mode::Adaptive.label()).is_none());
+            assert!(h.query_by_label(Mode::Performance.label()).is_none());
+            drop(h);
+            assert_eq!(cfg.power_mode, Mode::Manual);
+        }
+    }
+    #[test]
+    fn stale_settings_actions_cannot_switch_power_mode_during_a_stream() {
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        fixture.stream.write().active = true;
+        let mut changed = app.controllers.settings.read().clone();
+        changed.power_mode = crate::power_policy::Mode::Adaptive;
+        app.apply_settings(changed);
+        assert_eq!(
+            app.controllers.settings.read().power_mode,
+            crate::power_policy::Mode::Manual
+        );
+    }
+
+    #[test]
+    fn storage_cleanup_review_has_a_safe_keyboard_cancel_and_requires_explicit_delete() {
+        let snapshot = crate::maintenance::Snapshot {
+            review: Some(crate::maintenance::Review {
+                token: 42,
+                files: 2,
+                bytes: 1000,
+                truncated: false,
+            }),
+            ..Default::default()
+        };
+        let mut open = true;
+        let mut actions = Vec::new();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                ui.set_width(860.0);
+                crate::ui::nexus::screens::storage_panel(
+                    ui,
+                    &mut open,
+                    &snapshot,
+                    false,
+                    &mut actions,
+                );
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(2);
+        h.get_by_label("Delete reviewed artwork files");
+        h.get_by_label("Cancel artwork cleanup").focus();
+        h.key_press_modifiers(Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+        drop(h);
+        assert!(!open);
+        assert_eq!(
+            actions,
+            vec![crate::ui::nexus::DashAction::Maintenance(
+                crate::maintenance::Command::CancelCleanup
+            )]
+        );
+    }
+    #[test]
+    fn storage_review_is_not_deletable_during_streaming_and_b_returns_to_storage_first() {
+        let snapshot = crate::maintenance::Snapshot {
+            review: Some(crate::maintenance::Review {
+                token: 42,
+                files: 2,
+                bytes: 1000,
+                truncated: false,
+            }),
+            ..Default::default()
+        };
+        let mut open = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                crate::ui::nexus::screens::storage_panel(
+                    ui,
+                    &mut open,
+                    &snapshot,
+                    true,
+                    &mut Vec::new(),
+                );
+            });
+        h.run_steps(2);
+        assert!(h.query_by_label("Delete reviewed artwork files").is_none());
+        let mut dash = crate::ui::nexus::Dashboard::new();
+        dash.set_tab(&h.ctx, crate::ui::nexus::Tab::Settings);
+        dash.settings_section = Some(crate::ui::nexus::screens::SettingsSection::Storage);
+        dash.cleanup_review = true;
+        dash.on_nav(&h.ctx, crate::ui::nexus::DashNav::Back);
+        assert!(!dash.cleanup_review);
+        assert_eq!(
+            dash.settings_section,
+            Some(crate::ui::nexus::screens::SettingsSection::Storage)
+        );
+        dash.on_nav(&h.ctx, crate::ui::nexus::DashNav::Back);
+        assert!(dash.settings_section.is_none());
+    }
+
+    fn bluetooth_fixture() -> nexus_platform::bluetooth::Snapshot {
+        use nexus_platform::bluetooth::{Adapter, Device, Snapshot};
+        Snapshot {
+            adapters: vec![Adapter {
+                path: "/org/bluez/hci0".into(),
+                name: "Bluetooth adapter".into(),
+                powered: true,
+                discovering: false,
+            }],
+            devices: vec![Device {
+                path: "/org/bluez/hci0/dev_TEST".into(),
+                adapter: "/org/bluez/hci0".into(),
+                name: "Test controller".into(),
+                paired: true,
+                connected: false,
+                battery: Some(70),
+            }],
+        }
+    }
+    #[test]
+    fn bluetooth_forget_requires_review_and_back_cancels_before_leaving_settings() {
+        use crate::ui::nexus::{DashNav, Tab, screens::SettingsSection};
+        let (_, mut app) = detached(AuthState::Authenticated);
+        app.nexus.maintenance.snapshot.write().bluetooth = Some(Arc::new(bluetooth_fixture()));
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Settings);
+        app.nexus.dashboard.settings_section = Some(SettingsSection::Bluetooth);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+        h.get_by_label("Forget Test controller…").click();
+        h.run_steps(3);
+        h.get_by_label("Confirm forget Test controller");
+        h.get_by_label("Cancel forgetting device");
+        let ctx = h.ctx.clone();
+        drop(h);
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(app.nexus.dashboard.bluetooth_forget.is_none());
+        assert_eq!(
+            app.nexus.dashboard.settings_section,
+            Some(SettingsSection::Bluetooth)
+        );
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(app.nexus.dashboard.settings_section.is_none());
+    }
+
     // Synthetic telemetry exercises the real System panel without touching hardware.
     fn battery_fixture() -> (
         nexus_platform::power::BatteryStatus,
@@ -2834,6 +3110,35 @@ mod tests {
                 .save(out.join(format!("battery-{case}.png")))
                 .unwrap();
         }
+        let mut power_settings = AppSettings {
+            power_mode: crate::power_policy::Mode::Adaptive,
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .wgpu()
+            .build_ui(|ui| {
+                ui.set_max_width(900.0);
+                crate::ui::nexus::screens::power_modes(
+                    ui,
+                    &mut power_settings,
+                    Some(nexus_platform::perf::TdpLimits {
+                        min: 7,
+                        max: 30,
+                        current: 15,
+                    }),
+                    false,
+                    "",
+                );
+            });
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(out.join("power-modes.png"))
+            .unwrap();
+        drop(h);
         let (fixture, mut app) = detached(AuthState::Authenticated);
         *fixture.library.write() = smoke_library();
         {
@@ -2949,6 +3254,63 @@ mod tests {
                     .save(out.join("settings-Intelligence-apply.png"))
                     .unwrap();
             }
+        }
+        // Synthetic independent-shell states, never hardware results.
+        for name in [
+            "bluetooth-devices",
+            "bluetooth-forget",
+            "offline-home",
+            "steam-library",
+        ] {
+            let (_, mut shell) = detached(AuthState::Unauthenticated);
+            shell.browse_offline(&egui::Context::default());
+            if name.starts_with("bluetooth") {
+                shell.nexus.maintenance.snapshot.write().bluetooth =
+                    Some(Arc::new(bluetooth_fixture()));
+                shell
+                    .nexus
+                    .dashboard
+                    .set_tab(&egui::Context::default(), Tab::Settings);
+                shell.nexus.dashboard.settings_section =
+                    Some(crate::ui::nexus::screens::SettingsSection::Bluetooth);
+                if name.ends_with("forget") {
+                    shell.nexus.dashboard.bluetooth_forget =
+                        Some("/org/bluez/hci0/dev_TEST".into());
+                }
+            } else if name == "steam-library" {
+                shell.controllers.settings.write().local_steam_enabled = true;
+                shell
+                    .nexus
+                    .dashboard
+                    .set_tab(&egui::Context::default(), Tab::Library);
+                let mut maintenance = shell.nexus.maintenance.snapshot.write();
+                maintenance.steam_loaded = true;
+                maintenance.steam = Some(Arc::new(crate::steam_library::Catalog {
+                    games: vec![crate::steam_library::Installed {
+                        app_id: 42,
+                        card: LibraryCard {
+                            title_id: "steam:42".into(),
+                            name: "Example installed app".into(),
+                            ..Default::default()
+                        },
+                        manifest: PathBuf::from("/fixture/appmanifest_42.acf"),
+                        update_required: false,
+                    }],
+                    libraries: 1,
+                    ..Default::default()
+                }));
+            }
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .wgpu()
+                .build_ui(|ui| shell.show_in(ui));
+            h.run_steps(5);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("{name}.png")))
+                .unwrap();
         }
         // Explicitly simulated telemetry, not physical hardware measurements.
         let cfg = AppSettings {

@@ -241,3 +241,26 @@ publication guards and serialization privacy. UI tests verify estimate withdrawa
 and keyboard-accessible measurement reset. Native screenshot fixtures cover stable,
 variable, charging, stale and missing-energy states; these are synthetic. Follow
 [BATTERY_MEASUREMENTS.md](BATTERY_MEASUREMENTS.md) for actual original Ally tests.
+
+## v0.4 independent-shell acceptance
+
+Follow the seven-step v0.4.0 CHANGELOG checklist and POWER_MODES.md, STEAM_LIBRARY.md,
+BLUETOOTH.md, STORAGE_MANAGEMENT.md, SYSTEM_UPDATES.md and RECOVERY.md. Keep Manual
+power/default-off Steam as the streaming baseline. Fixed modes need effective-cap
+and restoration checks; Adaptive needs matched, stable battery workloads over minutes.
+No software fixture establishes real energy savings or displayed FPS.
+
+Deterministic tests cover fresh/absent power evidence, trial acknowledgement and
+rollback ownership, bounded VDF scans, malformed shared-budget reads, source isolation,
+offline late-auth behaviour, quiet input sampling, nested Forget/cleanup Back navigation,
+BlueZ selected-device validation/agent refusal, deployment JSON privacy and timeout,
+update staging/health and independent installer/launcher recovery. Native screenshots
+include offline access, installed Steam fixtures and Bluetooth review states. Run
+`python3 -m unittest discover -s tests/packaging -v` as well as Rust workspace checks.
+Full Linux CI also runs strict clippy, shellcheck, actual installer/session tests, native
+UI smoke/screenshots, five independent display rollback tests and licence/advisory checks.
+The release pipeline builds and smoke-tests AppImage and Flatpak.
+
+Device pairing/focus, actual audio routing, OS service permissions and independent
+Gaming Mode startup still need original Ally validation. Use an isolated installation
+for deliberately failed starts; never damage the live image to test rollback.

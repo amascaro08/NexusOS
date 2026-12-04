@@ -23,6 +23,7 @@
 
 pub mod ally_hid;
 pub mod audio;
+pub mod bluetooth;
 pub mod color;
 pub mod detect;
 pub mod discharge;
@@ -40,6 +41,8 @@ pub mod refresh;
 pub mod rgb;
 pub mod sleep;
 pub mod status;
+pub mod storage_info;
+pub mod system_updates;
 pub mod wifi;
 
 use std::path::{Path, PathBuf};

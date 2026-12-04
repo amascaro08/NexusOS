@@ -1,6 +1,18 @@
 # Development status
 
-_Last reviewed: 2026-12-04 · version 0.3.6_
+_Last reviewed: 2026-12-04 · version 0.4.0_
+
+v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive
+experimental/opt-in), on-demand storage with reviewed artwork cleanup, offline access,
+experimental installed Steam discovery/launch, scoped no-PIN BlueZ device management,
+read-only Bazzite deployments and independent AppImage retention/startup recovery.
+See [release tests and rollback](../CHANGELOG.md), [POWER_MODES.md](POWER_MODES.md),
+[STEAM_LIBRARY.md](STEAM_LIBRARY.md), [BLUETOOTH.md](BLUETOOTH.md),
+[SYSTEM_UPDATES.md](SYSTEM_UPDATES.md), [STORAGE_MANAGEMENT.md](STORAGE_MANAGEMENT.md)
+and [RECOVERY.md](RECOVERY.md). Software gates are required before publication;
+original Ally acceptance and measured efficiency remain pending. New audio expansion
+is last by owner priority. Full PIN pairing, native OS update progress, advanced
+controller calibration and remaining roadmap features are not claimed complete.
 
 v0.3.6 adds passive battery discharge measurements and conditional remaining-use
 estimates in System settings, reusing the existing poll. Freshness, stable workload,

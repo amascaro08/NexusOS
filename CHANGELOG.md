@@ -2,6 +2,94 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.4.0 — 2026-12-04
+
+Begin the **independent gaming-shell** release series with guarded streaming power
+modes, local Steam access, Bluetooth management, storage and independent recovery.
+Audio expansion remains last. Existing streaming settings and native playback are
+preserved; experimental features require opt-in.
+
+- Add **Performance / Balanced / Endurance** streaming APU limits (25/15/10 W, clamped
+  to valid advertised limits). Manual remains the default. **Adaptive**, experimental
+  and opt-in, uses fresh quality/load/thermal/battery evidence, conservative one-watt
+  trials, cooldowns, bounded attempts and ownership-preserving conditional rollback.
+  It does not lower selected video quality. [Policy and limits](docs/POWER_MODES.md).
+- Add offline dashboard access without deleting Microsoft credentials, and an opt-in
+  installed Steam library with separate source IDs, favourites, launch records, bounded
+  local discovery and supported Steam runtime launch. Own X11 Gaming Mode supports
+  experimental game-window focus and a View + Menu return chord. Hidden dashboard
+  input remains sampled for escape without repainting for game input. Desktop launch
+  uses the normal window manager. [Capabilities and restrictions](docs/STEAM_LIBRARY.md).
+- Add on-demand BlueZ refresh, short discovery, connect/disconnect, selected-device
+  no-PIN pairing, reported battery and reviewed Forget. No default-agent takeover,
+  automatic trust or idle polling. PIN/passkey pairing and adapter power controls
+  remain outside this increment. [Bluetooth](docs/BLUETOOTH.md).
+- Add filesystem capacity inspection and a reviewed, artwork-only cache cleanup with
+  changed-file/symlink/session guards. Account data, captures and logs are preserved.
+  [Storage](docs/STORAGE_MANAGEMENT.md).
+- Show read-only Bazzite deployment versions, reported booted/staged/pinned state and
+  cached update metadata. This is not a remote update check or native OS update
+  installer; use Bazzite's updater for system changes. [System status](docs/SYSTEM_UPDATES.md).
+- Retain the previous AppImage with bounded verified downloads, free-space checks,
+  create-new staging and atomic replacement. Add a bundled, user-local independent
+  recovery helper, candidate-specific startup acknowledgement and bounded rollback
+  supervision after repeated failed graphical startup. Legacy builds remain selectable.
+  [Recovery and commands](docs/RECOVERY.md).
+- Extend deterministic tests for power ownership/evidence, Steam manifests and source
+  isolation, hidden input/escape, controller review/Back, storage review expiry,
+  installer/launcher retention and startup recovery. Package checks use the existing
+  AppImage/Flatpak pipeline; no Xbox credentials are needed in CI.
+
+### Test on the ROG Ally
+
+1. Start with **Manual power settings** and Steam integration disabled. Compare normal
+   home Wi-Fi and hotspot Remote Play/Cloud Gaming with v0.3.6: connection time, actual
+   source resolution, visible pauses, controls, guide, reconnect and suspend/resume.
+   Keep a competing physical Xbox controller off during Remote Play input tests.
+2. While disconnected, select each supported fixed power mode. Verify the effective
+   APU cap and original-cap restoration after disconnect. Repeat on battery and AC.
+   Keep scene, brightness, refresh, audio, network and quality matched; record battery
+   watts separately from APU watts. Missing system controls must show as unavailable.
+3. Opt into **Adaptive** on battery for a steady several-minute session. Keep menus
+   closed during observation. Check the explanation and effective cap, preserve source
+   resolution/FPS, and record visible pauses, stage timings, audio, load and battery draw.
+   Open/close the guide, disconnect/reconnect and test restoration. Missing evidence may
+   legitimately prevent a trial; do not treat that as measured battery improvement.
+4. Choose offline access, browse settings, then return to Microsoft sign-in. Enable
+   Steam in Library, refresh native/removable libraries, open details, favourite and
+   search. Launch a configured Steam game in Desktop Mode, then the independent X11
+   session: test game controls, **View + Menu for two seconds then release**, Show last
+   launched app, quitting and crash return. Keep the five-second Steam escape available.
+5. In Bluetooth, refresh/discover a spare controller/headset, pair a no-PIN device,
+   connect, refresh status/battery and reconnect. Cancel Forget before confirming on
+   a spare device. Keep built-in controls available. Verify actual headphone sound;
+   BlueZ connection success alone does not establish audio routing.
+6. Inspect Storage, review cleanup, cancel with B, then review again before deleting
+   recognised artwork. Confirm authentication/favourites/captures remain. Inspect
+   Bazzite deployments and compare with its updater; absent cached metadata must not
+   be shown as up to date. OS installation remains in Bazzite's updater.
+7. Update through NexusOS's own Gaming Mode and leave the new UI running at least
+   twenty seconds. Confirm NexusOS stays open instead of falling back to Steam.
+   Check `nexusos-recovery status` and the previous copy; test Steam/Desktop escape.
+   Exercise deliberately failed startup only in an isolated installation. Export
+   sanitised diagnostics and mark any visible streaming pause for comparison.
+
+### Risks and rollback
+
+No original Ally battery saving, best-quality result, faster connection or measured
+presentation gain is claimed. Adaptive and local Steam focus are experimental. Local
+window tracking is not process lifetime and does not cover native Wayland games;
+NexusOS launched inside Steam Gaming Mode and Flatpak do not enable local Steam
+launch here. Bluetooth PIN/adapter controls, full system-update progress, advanced
+controller calibration and remaining roadmap capabilities continue in later increments.
+
+Use **Settings → Updates → Choose another build → v0.3.6**, or close NexusOS and run
+`~/.local/bin/nexusos-recovery previous` / `restore-previous` for the retained copy.
+Restore Manual power and disable experimental Steam independently when narrowing a
+regression. Retention requires hard-link support; failed updates preserve the current
+image. Startup acknowledgement proves basic UI responsiveness, not successful streaming.
+Checksums detect corruption; independently trusted signed releases remain planned.
+
 ## 0.3.6 — 2026-12-04
 
 Add **passive battery discharge measurements** to Settings → System, providing a

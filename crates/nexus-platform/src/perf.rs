@@ -210,26 +210,77 @@ pub fn set_tdp(watts: u32) -> Result<(), String> {
 #[derive(Debug, Default)]
 pub struct TdpGuard {
     previous: Option<u32>,
+    last_set: Option<u32>,
 }
 
 impl TdpGuard {
     pub fn apply(&mut self, watts: u32) -> Result<(), String> {
-        if self.previous.is_none() {
-            self.previous = read_tdp().map(|l| l.current);
+        self.apply_with(None, watts, read_tdp, imp::tdp_set)
+    }
+
+    /// Compare the freshly read limit before an adaptive change. Never overwrite a
+    /// different user/daemon limit observed since the preceding sample.
+    pub fn apply_if(&mut self, expected: u32, watts: u32) -> Result<(), String> {
+        self.apply_with(Some(expected), watts, read_tdp, imp::tdp_set)
+    }
+
+    pub fn restore_step(&mut self, expected: u32, watts: u32) -> Result<(), String> {
+        if self.last_set != Some(expected) || self.previous.is_none() {
+            return Err("Adaptive rollback has no matching owned power change; preserving external settings".into());
         }
-        set_tdp(watts)
+        self.apply_if(expected, watts)
+    }
+
+    fn apply_with(
+        &mut self,
+        expected: Option<u32>,
+        watts: u32,
+        mut read: impl FnMut() -> Option<TdpLimits>,
+        mut write: impl FnMut(u32) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let limits = read().ok_or("Power limit unavailable; cannot retain a restore point")?;
+        if expected.is_some_and(|value| value != limits.current) {
+            return Err("Power changed externally; adaptive change cancelled".into());
+        }
+        if expected.is_some()
+            && (limits.min == 0
+                || limits.max <= limits.min
+                || !(limits.min..=limits.max).contains(&watts))
+        {
+            return Err("Adaptive target is outside valid advertised power limits".into());
+        }
+        let target = limits.clamp(watts);
+        write(target)?;
+        if self.previous.is_none() || self.last_set.is_some_and(|last| last != limits.current) {
+            self.previous = Some(limits.current);
+        }
+        self.last_set = Some(target);
+        Ok(())
+    }
+
+    fn restore_with(
+        &mut self,
+        mut read: impl FnMut() -> Option<TdpLimits>,
+        mut write: impl FnMut(u32) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (Some(previous), Some(last)) = (self.previous.take(), self.last_set.take()) else {
+            return Ok(());
+        };
+        let Some(limits) = read() else {
+            return Err("Cannot verify power ownership for restoration".into());
+        };
+        if limits.current != last {
+            return Ok(());
+        }
+        if limits.max > limits.min && !(limits.min..=limits.max).contains(&previous) {
+            return Err("Previous power limit is no longer advertised; not restored".into());
+        }
+        write(previous)
     }
 
     pub fn restore(&mut self) {
-        if let Some(previous) = self.previous.take() {
-            match set_tdp(previous) {
-                Ok(()) => {
-                    tracing::info!(target: "Platform", "power limit restored to {previous} W")
-                }
-                Err(error) => {
-                    tracing::warn!(target: "Platform", "cannot restore power limit: {error}")
-                }
-            }
+        if let Err(error) = self.restore_with(read_tdp, imp::tdp_set) {
+            tracing::warn!(target: "Platform", "cannot restore owned power limit: {error}");
         }
     }
 }
@@ -288,6 +339,127 @@ impl Drop for ProfileGuard {
 mod tests {
     use super::*;
 
+    #[test]
+    fn power_guard_preserves_external_changes_and_only_retains_successful_writes() {
+        let l = TdpLimits {
+            current: 15,
+            min: 5,
+            max: 30,
+        };
+        let mut guard = TdpGuard::default();
+        assert!(
+            guard
+                .apply_with(Some(15), 14, || Some(l), |_| Err("denied".into()))
+                .is_err()
+        );
+        assert!(guard.previous.is_none());
+        assert!(
+            guard
+                .apply_with(
+                    Some(14),
+                    13,
+                    || Some(l),
+                    |_| panic!("external change must not be overwritten")
+                )
+                .is_err()
+        );
+        guard
+            .apply_with(
+                Some(15),
+                14,
+                || Some(l),
+                |w| {
+                    assert_eq!(w, 14);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        guard
+            .restore_with(
+                || Some(TdpLimits { current: 17, ..l }),
+                |_| panic!("preserve external override"),
+            )
+            .unwrap();
+        assert!(guard.previous.is_none());
+    }
+    #[test]
+    fn power_guard_restores_original_across_multiple_trials_and_queued_cancellation() {
+        let l = TdpLimits {
+            current: 15,
+            min: 5,
+            max: 30,
+        };
+        let mut guard = TdpGuard::default();
+        let mut current = 15;
+        for (expected, watts) in [(15, 14), (14, 13), (13, 14)] {
+            let reading = TdpLimits { current, ..l };
+            guard
+                .apply_with(
+                    Some(expected),
+                    watts,
+                    || Some(reading),
+                    |w| {
+                        current = w;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+        let reading = TdpLimits { current, ..l };
+        guard
+            .restore_with(
+                || Some(reading),
+                |w| {
+                    current = w;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(current, 15);
+        guard
+            .restore_with(
+                || panic!("already restored"),
+                |_| panic!("already restored"),
+            )
+            .unwrap();
+    }
+    #[test]
+    fn unsupported_adaptive_targets_and_lost_restore_capabilities_do_not_write() {
+        let l = TdpLimits {
+            current: 15,
+            min: 5,
+            max: 30,
+        };
+        let mut guard = TdpGuard::default();
+        for reading in [
+            None,
+            Some(TdpLimits {
+                min: 0,
+                max: 0,
+                ..l
+            }),
+            Some(l),
+        ] {
+            assert!(
+                guard
+                    .apply_with(Some(15), 100, || reading, |_| panic!("unsupported"))
+                    .is_err()
+            );
+        }
+        guard.apply_with(None, 10, || Some(l), |_| Ok(())).unwrap();
+        assert!(
+            guard
+                .restore_with(
+                    || Some(TdpLimits {
+                        current: 10,
+                        max: 12,
+                        ..l
+                    }),
+                    |_| panic!("original no longer supported")
+                )
+                .is_err()
+        );
+    }
     #[test]
     fn labels() {
         assert_eq!(profile_label("power-saver"), "Battery saver");

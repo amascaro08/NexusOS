@@ -29,6 +29,8 @@ struct Shared {
     changed: Condvar,
     /// Wake on every change, not only on engaged input (a live controller view).
     live: AtomicBool,
+    /// Keep the emergency-chord sample current without waking a hidden UI.
+    quiet: AtomicBool,
 }
 
 #[derive(Default)]
@@ -75,6 +77,15 @@ impl GamepadPoller {
         let mut state = self.shared.lifecycle.lock();
         if state.paused != paused {
             state.paused = paused;
+            self.shared.changed.notify_one();
+        }
+    }
+
+    /// Background/local-game mode: retain 10 Hz escape-chord sampling, without
+    /// redrawing the hidden dashboard for every game-controller change.
+    pub fn set_quiet(&self, quiet: bool) {
+        let _state = self.shared.lifecycle.lock();
+        if self.shared.quiet.swap(quiet, Ordering::AcqRel) != quiet {
             self.shared.changed.notify_one();
         }
     }
@@ -142,14 +153,19 @@ fn run(
             *current = sample;
             woke
         };
-        if woke {
+        if woke && !shared.quiet.load(Ordering::Acquire) {
             wake();
         }
         let mut state = shared.lifecycle.lock();
         if !state.paused && !state.stop {
             // Retain the active sampling interval, but interrupt it immediately
             // for pause/shutdown rather than waiting for the next poll.
-            shared.changed.wait_for(&mut state, POLL_INTERVAL);
+            let interval = if shared.quiet.load(Ordering::Acquire) {
+                Duration::from_millis(100)
+            } else {
+                POLL_INTERVAL
+            };
+            shared.changed.wait_for(&mut state, interval);
         }
     }
 }
@@ -210,6 +226,60 @@ mod tests {
         poller.set_paused(true);
         release_tx.send(()).unwrap();
         assert!(sampled_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        drop(poller);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn quiet_sampling_keeps_escape_state_current_without_waking_the_hidden_ui() {
+        use std::sync::atomic::AtomicUsize;
+        let shared = Arc::new(Shared::default());
+        let poller = GamepadPoller {
+            shared: Arc::clone(&shared),
+        };
+        poller.set_quiet(true);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let worker_shared = Arc::clone(&shared);
+        let sampled = Arc::clone(&calls);
+        let woke = Arc::clone(&wakes);
+        let worker = std::thread::spawn(move || {
+            run(
+                &worker_shared,
+                &|| {
+                    let n = sampled.fetch_add(1, Ordering::SeqCst);
+                    let extra = if n.is_multiple_of(2) {
+                        GamepadButtons::A
+                    } else {
+                        GamepadButtons::NONE
+                    };
+                    sample(GamepadButtons::VIEW | GamepadButtons::MENU | extra, 0.0)
+                },
+                &|| {
+                    woke.fetch_add(1, Ordering::SeqCst);
+                },
+                stick_engaged,
+            )
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while calls.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(calls.load(Ordering::SeqCst) >= 2);
+        assert!(
+            poller.sampler()()
+                .state
+                .buttons
+                .contains(GamepadButtons::VIEW | GamepadButtons::MENU)
+        );
+        assert_eq!(wakes.load(Ordering::SeqCst), 0);
+        poller.set_live(true);
+        poller.set_quiet(false);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while wakes.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(wakes.load(Ordering::SeqCst) > 0);
         drop(poller);
         worker.join().unwrap();
     }

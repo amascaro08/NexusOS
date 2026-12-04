@@ -41,7 +41,7 @@ install -m 0644 "$ROOT/vendor/egui-wgpu/LICENSE-MIT" "$ROOT/vendor/egui-wgpu/LIC
 mkdir -p "$APPDIR/usr/share/nexusos"
 install -m 0755 "$ROOT/packaging/linux/nexusos-install.sh" "$ROOT/packaging/linux/nexusos-session" \
   "$APPDIR/usr/share/nexusos/"
-install -m 0644 "$ROOT/packaging/linux/steam_shortcut.py" "$APPDIR/usr/share/nexusos/"
+install -m 0644 "$ROOT/packaging/linux/steam_shortcut.py" "$ROOT/packaging/linux/nexusos-recovery.py" "$APPDIR/usr/share/nexusos/"
 
 # Refuse to package a binary that would need libraries Bazzite does not ship.
 allowed='^(linux-vdso|libc|libm|libgcc_s|libdl|libpthread|librt|ld-linux-x86-64|libva|libva-drm|libdrm|libudev|libasound|libcap)\.so'

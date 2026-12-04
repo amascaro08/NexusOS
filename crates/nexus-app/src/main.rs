@@ -176,6 +176,9 @@ fn main() -> ExitCode {
         nexus_app::services::preselect_token_store();
     }
 
+    if !cli.smoke {
+        nexus_app::updater::capture_startup_health();
+    }
     let store = SettingsStore::open();
     // Desktop Mode with Steam running: let Steam launch NexusOS so the controller uses
     // NexusOS's Steam configuration rather than Steam's Desktop Layout.

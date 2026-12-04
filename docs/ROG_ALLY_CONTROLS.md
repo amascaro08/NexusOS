@@ -95,3 +95,14 @@ stops NexusOS connecting automatically; the Xbox may still finish waking because
 the wake command was already sent. Waiting stops after 45 seconds. Refresh My Xbox
 and connect manually when the console is ready. Starting a different game or signing
 out also clears the old automatic connection intent.
+
+## Experimental local Steam games (v0.4)
+
+In NexusOS's own X11 Gaming Mode, a tracked local Steam window receives normal game
+input. The dashboard does not consume it as navigation. Hold **View + Menu for two
+seconds, then release**, to return to NexusOS while the game may continue running.
+Holding for five seconds retains the emergency Steam switch. Select Show last
+launched Steam app from Library to request it again. This is window/focus recovery,
+not proof the process exited. Desktop games use the normal window manager. See
+STEAM_LIBRARY.md for supported sessions and hardware acceptance. Existing Remote
+Play and Cloud Gaming controller mappings remain unchanged.

@@ -20,6 +20,13 @@ use crate::power::{self, BatteryStatus};
 const LOG: &str = "Platform";
 const POLL: Duration = Duration::from_secs(5);
 
+#[derive(Debug, Clone, Copy)]
+pub struct PowerAck {
+    pub requested_at: std::time::Instant,
+    pub watts: u32,
+    pub accepted: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusSnapshot {
     pub system: SystemInfo,
@@ -38,9 +45,13 @@ pub struct StatusSnapshot {
     pub backlight: Option<Backlight>,
     pub refresh: crate::refresh::Status,
     pub load: crate::load::Load,
+    #[serde(skip)]
+    pub load_sampled_at: Option<std::time::Instant>,
     pub profiles: Option<PowerProfiles>,
     /// steamos-manager's power limit, when available.
     pub tdp: Option<TdpLimits>,
+    #[serde(skip)]
+    pub power_ack: Option<PowerAck>,
     pub mixer: MixerBackend,
     /// The last control error, for a toast.
     pub last_error: String,
@@ -65,6 +76,11 @@ pub enum PlatformCommand {
     RestoreProfile,
     /// Set the power limit in watts (remembering the original for [`PlatformCommand::RestoreTdp`]).
     SetTdp(u32),
+    AdaptiveTdp {
+        expected: u32,
+        watts: u32,
+        requested_at: std::time::Instant,
+    },
     RestoreTdp,
     /// Turn Wi-Fi power saving off while streaming (restored by [`PlatformCommand::RestoreWifi`]).
     WifiStreaming,
@@ -81,6 +97,7 @@ fn resets_battery(command: &PlatformCommand) -> bool {
             | PlatformCommand::SetProfile(_)
             | PlatformCommand::RestoreProfile
             | PlatformCommand::SetTdp(_)
+            | PlatformCommand::AdaptiveTdp { .. }
             | PlatformCommand::RestoreTdp
             | PlatformCommand::SetBrightness(_)
             | PlatformCommand::PreviewRefresh { .. }
@@ -137,7 +154,9 @@ impl PlatformMonitor {
             },
             profiles: None,
             load: Default::default(),
+            load_sampled_at: None,
             tdp: None,
+            power_ack: None,
             mixer,
             last_error: String::new(),
         }));
@@ -204,6 +223,7 @@ impl PlatformMonitor {
                         let mut s = shared.write();
                         if let Some(load) = load {
                             s.load = load;
+                            s.load_sampled_at = last_load;
                         }
                         if let Some(Ok(link)) = &observation {
                             let before = s.wifi_history.clone();
@@ -245,6 +265,7 @@ impl PlatformMonitor {
                     };
                     let reset_battery = command.as_ref().is_some_and(resets_battery);
                     let battery_only = command == Some(PlatformCommand::ResetBatteryObservation);
+                    let power_request = match command.as_ref() { Some(PlatformCommand::AdaptiveTdp { watts, requested_at, .. }) => Some((*watts, *requested_at)), _ => None };
                     let error = match command {
                         None | Some(PlatformCommand::Refresh) => refresh_control.poll().err(),
                         Some(PlatformCommand::ResetBatteryObservation) => None,
@@ -269,6 +290,21 @@ impl PlatformMonitor {
                             None
                         }
                         Some(PlatformCommand::SetTdp(w)) => tdp_guard.apply(w).err(),
+                        Some(PlatformCommand::AdaptiveTdp {
+                            expected,
+                            watts,
+                            requested_at,
+                        }) => {
+                            if watts < expected && requested_at.elapsed() > Duration::from_secs(10) {
+                                Some("Adaptive command expired; no power change applied".into())
+                            } else if watts > expected {
+                                let thermal = crate::load::Observer::default().sample(&root).highest_thermal_zone_celsius;
+                                if thermal.is_some_and(|t| t.is_finite() && t < 85.0) { tdp_guard.restore_step(expected, watts).err() }
+                                else { Some("Adaptive restore deferred: fresh thermal evidence is unavailable or hot".into()) }
+                            } else {
+                                tdp_guard.apply_if(expected, watts).err()
+                            }
+                        }
                         Some(PlatformCommand::RestoreTdp) => {
                             tdp_guard.restore();
                             None
@@ -291,6 +327,9 @@ impl PlatformMonitor {
                         }
                     };
                     refresh(&shared, reset_battery, battery_only);
+                    if let Some((watts, requested_at)) = power_request {
+                        shared.write().power_ack = Some(PowerAck { requested_at, watts, accepted: error.is_none() });
+                    }
                     shared.write().refresh = refresh_control.status.clone();
                     if let Some(e) = &error {
                         tracing::warn!(target: LOG, "platform control failed: {e}");
@@ -375,7 +414,9 @@ mod tests {
             refresh: Default::default(),
             profiles: None,
             load: Default::default(),
+            load_sampled_at: None,
             tdp: None,
+            power_ack: None,
             mixer: MixerBackend::None,
             last_error: "keep control error".into(),
         };
@@ -459,6 +500,11 @@ mod tests {
         for cmd in [
             PlatformCommand::ResetBatteryObservation,
             PlatformCommand::SetTdp(7),
+            PlatformCommand::AdaptiveTdp {
+                expected: 15,
+                watts: 14,
+                requested_at: std::time::Instant::now(),
+            },
             PlatformCommand::RestoreTdp,
             PlatformCommand::SetProfile("power-saver".into()),
             PlatformCommand::RestoreProfile,

@@ -199,3 +199,26 @@ Counts are local observations, not Xbox receipt. Record the game and whether the
 dashboard and Cloud Gaming respond. Use Settings → Updates → Choose another build /
 roll back for a controlled comparison; install an older AppImage manually if NexusOS
 cannot start. Keep the same settings and save progress before restarting a game.
+
+## v0.4 power, devices and local games
+
+If Adaptive does not lower the APU limit, read its explanation: fresh discharge,
+load/thermal sensors, valid service limits and sustained healthy media are required.
+Use Manual to compare baseline behaviour. APU watts and battery watts differ; no
+estimate or automated test proves longer runtime. See POWER_MODES.md.
+
+For Steam, explicitly enable and refresh Library, set Steam up once, and use a
+supported Desktop or own-X11-session AppImage launch. Native Wayland game-window
+tracking and nested Steam Gaming Mode launch are not claimed. A manifest reports
+installation, not verified files/ownership. Hold View + Menu two seconds then release
+to return; five seconds switches to Steam. See STEAM_LIBRARY.md.
+
+Bluetooth failure can mean an off/blocked radio, missing BlueZ, sandbox/permissions,
+or unsupported PIN/confirmation pairing. Pair those devices in Desktop Mode once,
+then use native reconnect here. Refresh after changes; actual sound still depends on
+PipeWire routing. See BLUETOOTH.md. B cancels Forget without removing a device.
+
+System deployment inspection does not check internet availability or install updates.
+An absent cached version is unknown, never proof the host is current. Use Bazzite's
+updater for system changes. If the main application fails, use the independent
+`nexusos-recovery` command: RECOVERY.md lists rollback and safe session escape.

@@ -142,3 +142,14 @@ code; installing v0.1.27 may therefore need one final manual reopen. Subsequent
 updates initiated from v0.1.27 use the corrected path. The process handoff has a
 subprocess regression test; the complete AppImage/gamescope transition still needs
 validation on the Ally.
+
+## Independent recovery (v0.4+)
+
+User-local AppImage installations include `~/.local/bin/nexusos-recovery`, independent
+of the native UI. Updates retain the previous image and require candidate-specific
+startup health before another install. Leave a new UI open at least twenty seconds.
+Use `nexusos-recovery status`, `previous` or `restore-previous` if startup fails;
+[recovery instructions](RECOVERY.md) explain failure counting, legacy versions,
+filesystem hard-link requirements and settings/auth preservation. Close NexusOS before
+reset/cleanup/uninstall operations. Flatpak remains managed by Flatpak rather than
+AppImage self-update/recovery.

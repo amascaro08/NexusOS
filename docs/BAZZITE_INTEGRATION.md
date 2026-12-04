@@ -123,3 +123,19 @@ automatically install this rule. Optional controller mappings are also separate.
 | RGB | kernel LED class or hhd settings API | off by default; original lighting restored |
 
 NexusOS installs no daemons and does not take exclusive control of any device.
+
+## v0.4 system integration boundaries
+
+The native Bluetooth panel uses installed BlueZ without replacing the default agent
+or installing daemons. Discovery is short and explicit; no-PIN pairing is supported,
+while PIN/adapter power controls remain in Desktop Mode. See BLUETOOTH.md.
+System deployment inspection is read-only rpm-ostree status on a detected atomic
+Bazzite host. Native OS update progress/cancellation is not included: continue using
+Bazzite's supported updater and boot recovery. See SYSTEM_UPDATES.md.
+
+Experimental local Steam focus supports the AppImage in NexusOS's own X11 session,
+with Steam installed, not a shortcut running inside Steam Gaming Mode. Keep View +
+Menu escape available and validate the launch/return path before relying on it.
+See STEAM_LIBRARY.md. The independent installed recovery helper and supervised
+exec-based restart are documented in RECOVERY.md. These integrations retain the
+existing OS/session infrastructure; physical cold-boot acceptance is still required.

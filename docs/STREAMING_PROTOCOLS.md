@@ -110,3 +110,12 @@ buttons (A/B/X/Y, View, Menu, Nexus/guide, D-pad, bumpers, stick clicks), two st
 (16-bit), two triggers. Rear paddles have no field in this format, so NexusOS only remaps
 them locally (see [ROG_ALLY_CONTROLS.md](ROG_ALLY_CONTROLS.md)). Vibration reports from the
 service drive the controller's rumble through evdev force feedback.
+
+## v0.4 integration boundary
+
+Power modes, local Steam support and Bluetooth do not replace the native Xbox engine
+or add a browser/intermediary service. Steam IDs have a separate namespace and cannot
+enter the Xbox Cloud launch handler. Offline dashboard access preserves stored
+credentials but cannot launch Xbox streams without authenticated account access.
+Adaptive streaming power changes supported local APU limits, not Microsoft-negotiated
+quality or server capabilities. See STEAM_LIBRARY.md and POWER_MODES.md.

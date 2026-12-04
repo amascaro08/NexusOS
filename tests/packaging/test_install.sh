@@ -15,10 +15,11 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 FAKE="$T/NexusOS-test.AppImage"
 cat >"$FAKE" <<FAKEEOF
 #!/usr/bin/env bash
+if [ "\${1:-}" = "--version" ]; then echo 'nexusos 0.4.0'; exit 0; fi
 if [ "\${1:-}" = "--appimage-extract" ]; then
   mkdir -p squashfs-root/usr/share/icons/hicolor/256x256/apps squashfs-root/usr/share/nexusos
   echo png > squashfs-root/usr/share/icons/hicolor/256x256/apps/io.github.amascaro08.NexusOS.png
-  cp "$ROOT/packaging/linux/"{nexusos-install.sh,nexusos-session,steam_shortcut.py} squashfs-root/usr/share/nexusos/
+  cp "$ROOT/packaging/linux/"{nexusos-install.sh,nexusos-session,steam_shortcut.py,nexusos-recovery.py} squashfs-root/usr/share/nexusos/
   exit 0
 fi
 echo "fake nexusos \$*"

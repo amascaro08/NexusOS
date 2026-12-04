@@ -90,17 +90,51 @@ for a in assets:
 
 write_launcher() {
   mkdir -p "$BIN_DIR"
-  cat >"$LAUNCHER" <<EOF
-#!/usr/bin/env bash
-# NexusOS launcher (installed by nexusos-install). Uses FUSE when available and falls
-# back to extract-and-run otherwise (e.g. inside restricted sessions).
-APPIMAGE="$APPIMAGE_DEST"
-if command -v fusermount3 >/dev/null 2>&1 || command -v fusermount >/dev/null 2>&1; then
-  exec "\$APPIMAGE" "\$@"
+  {
+    echo '#!/usr/bin/env bash'
+    printf 'APPIMAGE=%q\n' "$APPIMAGE_DEST"
+    printf 'RECOVERY=%q\n' "$SUPPORT_DIR/nexusos-recovery.py"
+    cat <<'LAUNCHER_BODY'
+# Keep one supervisor across exec-based updates; preserve the session wrapper's PID.
+run_image() {
+  if command -v fusermount3 >/dev/null 2>&1 || command -v fusermount >/dev/null 2>&1; then
+    "$APPIMAGE" "$@"
+  else
+    "$APPIMAGE" --appimage-extract-and-run "$@"
+  fi
+}
+exec_image() {
+  if command -v fusermount3 >/dev/null 2>&1 || command -v fusermount >/dev/null 2>&1; then
+    exec "$APPIMAGE" "$@"
+  fi
+  exec "$APPIMAGE" --appimage-extract-and-run "$@"
+}
+# Installer, diagnostic and help exits are not graphical startup failures.
+case "${1:-}" in
+  --install|--update|--uninstall|--steam-shortcut|--enable-*|--disable-*|--session-status|--steam-once|--diagnose|--help|--version|--smoke|--test-rgb|--configure-github-reporting|--display-refresh-guardian) exec_image "$@" ;;
+esac
+if [ "${NEXUSOS_LAUNCH_SUPERVISED:-0}" = 1 ]; then exec_image "$@"; fi
+export NEXUSOS_LAUNCH_SUPERVISED=1
+run_image "$@"
+status=$?
+if [ "$status" -ne 0 ] && [ -f "$RECOVERY" ]; then
+  python3 "$RECOVERY" startup-failed
+  recovered=$?
+  if [ "$recovered" -eq 10 ]; then
+    # At most one retry; an unhealthy previous copy still exits to Steam safely.
+    run_image "$@"
+    status=$?
+  fi
 fi
-exec "\$APPIMAGE" --appimage-extract-and-run "\$@"
-EOF
+exit "$status"
+LAUNCHER_BODY
+  } >"$LAUNCHER"
   chmod +x "$LAUNCHER"
+  {
+    echo '#!/usr/bin/env bash'
+    printf 'exec python3 %q "$@"\n' "$SUPPORT_DIR/nexusos-recovery.py"
+  } >"$BIN_DIR/nexusos-recovery"
+  chmod +x "$BIN_DIR/nexusos-recovery"
 }
 
 install_icons_and_desktop() {
@@ -116,7 +150,7 @@ install_icons_and_desktop() {
   if [ -d "$tmp/squashfs-root/usr/share/nexusos" ]; then
     cp -r "$tmp/squashfs-root/usr/share/nexusos/." "$SUPPORT_DIR/"
   else
-    for f in steam_shortcut.py nexusos-session nexusos-install.sh; do
+    for f in steam_shortcut.py nexusos-session nexusos-install.sh nexusos-recovery.py; do
       [ -f "$SELF_DIR/$f" ] && cp "$SELF_DIR/$f" "$SUPPORT_DIR/"
     done
   fi
@@ -140,7 +174,7 @@ EOF
 }
 
 cmd_install() {
-  local source="" steam=0
+  local source="" steam=0 recovery="" extract="" downloaded=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --appimage) source="$2"; shift 2 ;;
@@ -150,27 +184,43 @@ cmd_install() {
   done
   [ -z "$source" ] && [ -n "${APPIMAGE:-}" ] && source="$APPIMAGE"
   mkdir -p "$APP_DIR"
-  if [ -n "$source" ]; then
-    [ -f "$source" ] || die "$source not found"
-    if [ "$(readlink -f "$source")" != "$(readlink -f "$APPIMAGE_DEST")" ]; then
-      say "Installing $(basename "$source")"
-      cp "$source" "$APPIMAGE_DEST.new"
-      mv "$APPIMAGE_DEST.new" "$APPIMAGE_DEST"
-    fi
-  else
-    download_latest "$APPIMAGE_DEST.new"
-    mv "$APPIMAGE_DEST.new" "$APPIMAGE_DEST"
+  if [ -z "$source" ]; then
+    downloaded="$(mktemp "$APP_DIR/.download-XXXXXX")"
+    download_latest "$downloaded"
+    chmod +x "$downloaded"
+    source="$downloaded"
   fi
-  chmod +x "$APPIMAGE_DEST"
-  write_launcher
+  [ -f "$source" ] || die "$source not found"
+  source="$(readlink -f "$source")" || die "cannot resolve the AppImage path"
+  recovery="$(support_file nexusos-recovery.py || true)"
+  if [ -z "$recovery" ]; then
+    # Standalone installer: obtain the helper from the selected verified AppImage.
+    extract="$(mktemp -d)"
+    if ! (cd "$extract" && "$source" --appimage-extract 'usr/share/nexusos/nexusos-recovery.py' >/dev/null 2>&1); then
+      rm -rf "$extract"
+      die "selected AppImage has no recovery helper; use its bundled installer for legacy builds"
+    fi
+    recovery="$extract/squashfs-root/usr/share/nexusos/nexusos-recovery.py"
+  fi
+  [ -f "$recovery" ] || die "recovery helper missing; current AppImage preserved"
+  [ "$(python3 "$recovery" api-version)" = 1 ] || die "unsupported recovery helper version"
+  if ! python3 "$recovery" install "$source"; then
+    [ -n "$extract" ] && rm -rf "$extract"
+    [ -n "$downloaded" ] && rm -f "$downloaded"
+    die "installation failed; current/previous copies remain available"
+  fi
   install_icons_and_desktop
+  # Keep recovery available even if extraction of ancillary icons failed.
+  if ! [ "$recovery" -ef "$SUPPORT_DIR/nexusos-recovery.py" ]; then
+    install -m 0644 "$recovery" "$SUPPORT_DIR/nexusos-recovery.py"
+  fi
+  write_launcher
+  [ -n "$extract" ] && rm -rf "$extract"
+  [ -n "$downloaded" ] && rm -f "$downloaded"
   say "NexusOS installed. Launch it from your application menu or run: $LAUNCHER"
   case ":$PATH:" in *":$BIN_DIR:"*) ;; *) warn "$BIN_DIR is not on your PATH" ;; esac
-  if [ "$steam" -eq 1 ]; then
-    cmd_steam_shortcut add
-  else
-    echo "Tip: add NexusOS to Steam Gaming Mode with:  $LAUNCHER --install --steam"
-  fi
+  if [ "$steam" -eq 1 ]; then cmd_steam_shortcut add
+  else echo "Tip: add NexusOS to Steam Gaming Mode with:  $LAUNCHER --install --steam"; fi
 }
 
 cmd_update() {
@@ -418,7 +468,7 @@ cmd_uninstall() {
   if [ -f "$(support_file steam_shortcut.py 2>/dev/null || echo /nonexistent)" ]; then
     python3 "$(support_file steam_shortcut.py)" remove || warn "could not remove the Steam shortcut (is Steam running?)"
   fi
-  rm -f "$LAUNCHER" "$DESKTOP_FILE" "$BIN_DIR/nexusos-session"
+  rm -f "$LAUNCHER" "$DESKTOP_FILE" "$BIN_DIR/nexusos-session" "$BIN_DIR/nexusos-recovery"
   find "$DATA/icons/hicolor" -name "$ID.png" -delete 2>/dev/null || true
   rm -rf "$DATA/nexusos/app" "$SUPPORT_DIR"
   if [ "$purge" -eq 1 ]; then
