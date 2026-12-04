@@ -877,9 +877,8 @@ impl App {
                     ui.label("This read-only comparison does not rank setups or change tuning.");
                     if let Some(reason)=comparison.reason() { ui.label(reason); }
                     else if !comparison.confirmed() {
-                        if profile_button(ui,"Confirm matching test conditions").clicked() && !back_clicked {
-                            if let Err(error)=comparison.confirm(book) { review.error=Some(error); }
-                        }
+                        if profile_button(ui,"Confirm matching test conditions").clicked() && !back_clicked
+                            && let Err(error)=comparison.confirm(book) { review.error=Some(error); }
                     } else if profile_button(ui,"Withdraw conditions confirmation").clicked() { comparison.withdraw(); }
                     let next=match comparison.page { ComparisonPage::Differences=>"Show baseline setup",ComparisonPage::Baseline=>"Show comparison setup",ComparisonPage::Candidate=>"Show observed differences" };
                     if profile_button(ui,next).clicked() { comparison.cycle(); }
@@ -892,13 +891,12 @@ impl App {
                 let label=match review.kind { ReviewKind::Latest(_)=>"Save reviewed observation locally",ReviewKind::Saved(_,_)=>"Delete reviewed observation",ReviewKind::Clear=>"Delete all saved observations" };
                 if !busy { apply=profile_button(ui,label).clicked() && !back_clicked; }
                 else { ui.label("Finish the current connection or recovery before changing history."); }
-                if let ReviewKind::Saved(index,entry)=review.kind {
-                    if !busy && book.entry(index)==Some(entry) {
-                        if profile_button(ui,"Use this record as comparison baseline").clicked() && !back_clicked { pin=Some((index,entry)); }
-                        if let Some(baseline)=book.baseline() {
-                            if baseline.0 != index && profile_button(ui,"Compare with selected baseline").clicked() && !back_clicked { compare=Some((index,entry)); }
-                            else if baseline.0 == index { ui.label("This is the selected baseline. Open another saved record to compare."); }
-                        }
+                if let ReviewKind::Saved(index,entry)=review.kind
+                    && !busy && book.entry(index)==Some(entry) {
+                    if profile_button(ui,"Use this record as comparison baseline").clicked() && !back_clicked { pin=Some((index,entry)); }
+                    if let Some(baseline)=book.baseline() {
+                        if baseline.0 != index && profile_button(ui,"Compare with selected baseline").clicked() && !back_clicked { compare=Some((index,entry)); }
+                        else if baseline.0 == index { ui.label("This is the selected baseline. Open another saved record to compare."); }
                     }
                 }
                 match review.kind {
