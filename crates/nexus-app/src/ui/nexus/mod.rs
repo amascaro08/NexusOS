@@ -105,6 +105,7 @@ pub enum DashAction {
     },
     ReviewObservation(Option<usize>),
     ReviewClearObservations,
+    ClearObservationBaseline,
     ResetIntelligence,
     DismissIntelligence,
     ApplyIntelligence,

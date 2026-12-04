@@ -187,3 +187,14 @@ saves Previous setup in that same settings document. No schema/dependency is add
 The existing diagnostics gate enforces sample counts plus elapsed monotonic time;
 bounded counters, discontinuity/retraction and restartable cooldown guards prevent
 fast samples, stale sessions or later decoder pressure from authorising old advice.
+
+## Saved observation comparisons (v0.3.5)
+
+`Notebook` keeps a session-only selected slot and runtime revision outside its saved
+document. Successful history mutations clear selection; read-only comparisons cache
+fixed-size readouts and validate revision, slot and contents before exposing data.
+Compatibility checks precede rate calculations; integer cadence bounds and explicit
+conditions confirmation prevent incompatible or unconfirmed numerical comparisons.
+Saved rows have stable explicit egui scopes so adding/removing baseline controls
+does not move return focus. The existing history modal owns nested Back and input
+isolation. No new worker, probe, dependency, settings field or report payload is added.

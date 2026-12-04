@@ -169,6 +169,8 @@ pub struct Notebook {
     run: Option<Run>,
     path: Option<PathBuf>,
     pub load_failed: bool,
+    baseline: Option<(usize, Entry)>,
+    revision: u64,
 }
 impl Notebook {
     pub fn open(path: Option<PathBuf>) -> Self {
@@ -211,6 +213,35 @@ impl Notebook {
     }
     pub fn entry(&self, index: usize) -> Option<Entry> {
         self.entries.get(index).copied().flatten()
+    }
+    /// Session-only selection; validate the exact slot before every use.
+    pub fn baseline(&self) -> Option<(usize, Entry)> {
+        self.baseline
+            .filter(|(index, entry)| self.entry(*index) == Some(*entry))
+    }
+    pub fn pin(&mut self, index: usize, entry: Entry, busy: bool) -> Result<(), &'static str> {
+        if busy || self.run.is_some() {
+            return Err("Disconnect before choosing a comparison baseline.");
+        }
+        if self.entry(index) != Some(entry) {
+            return Err("History changed. Open the record again.");
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.baseline = Some((index, entry));
+        Ok(())
+    }
+    pub fn clear_baseline(&mut self, busy: bool) -> Result<(), &'static str> {
+        if busy {
+            return Err("Disconnect before clearing the comparison baseline.");
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.baseline = None;
+        Ok(())
+    }
+    pub fn comparison(&self, index: usize, entry: Entry) -> Option<Comparison> {
+        let before = self.baseline()?;
+        (self.entry(index) == Some(entry))
+            .then(|| Comparison::new(before, (index, entry), self.revision))
     }
     pub fn discard_pending(&mut self) {
         self.run = None;
@@ -379,6 +410,8 @@ impl Notebook {
             result.map_err(|_| "Could not save observation history. Existing history was kept.")?;
         }
         self.entries = entries;
+        self.revision = self.revision.wrapping_add(1);
+        self.baseline = None;
         self.load_failed = false;
         Ok(())
     }
@@ -429,6 +462,199 @@ impl Notebook {
         self.persist([None; CAPACITY])
     }
 }
+/// A read-only pair of saved observations. Conditions are user-confirmed, never
+/// inferred from AC/source or treated as a controlled hardware benchmark.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ComparisonPage {
+    #[default]
+    Differences,
+    Baseline,
+    Candidate,
+}
+pub struct Comparison {
+    before: (usize, Entry),
+    after: (usize, Entry),
+    revision: u64,
+    reason: Option<&'static str>,
+    confirmed: bool,
+    pub page: ComparisonPage,
+    pub labels: [String; 2],
+    pub context: String,
+    differences: [String; 5],
+    before_setup: [String; 5],
+    after_setup: [String; 5],
+}
+impl Comparison {
+    fn new(before: (usize, Entry), after: (usize, Entry), revision: u64) -> Self {
+        let reason = Self::compatibility(before, after);
+        let a = before.1;
+        let b = after.1;
+        let differences = if reason.is_none() {
+            let rate = |count: u64, ms: u32| count as f64 * 60_000.0 / f64::from(ms);
+            let fps = |count: u64, ms: u32| count as f64 * 1000.0 / f64::from(ms);
+            let stale = |e: Entry| f64::from(e.stale) * 100.0 / f64::from(e.windows);
+            let gap = |e: Entry| {
+                e.assembly_gap_ms
+                    .map_or_else(|| "unavailable".into(), |ms| format!("{ms} ms"))
+            };
+            [
+                format!(
+                    "Duration: {:.1} → {:.1} s · stale sampled windows: {:.1}% → {:.1}%",
+                    f64::from(a.duration_ms) / 1000.0,
+                    f64::from(b.duration_ms) / 1000.0,
+                    stale(a),
+                    stale(b)
+                ),
+                format!(
+                    "Decoded FPS: {:.1} → {:.1} · mailbox-publication FPS: {:.1} → {:.1}",
+                    fps(a.decoded, a.duration_ms),
+                    fps(b.decoded, b.duration_ms),
+                    fps(a.published, a.duration_ms),
+                    fps(b.published, b.duration_ms)
+                ),
+                format!(
+                    "NACKs/min: {:.1} → {:.1} · incomplete frames/min: {:.1} → {:.1}",
+                    rate(u64::from(a.nacks), a.duration_ms),
+                    rate(u64::from(b.nacks), b.duration_ms),
+                    rate(u64::from(a.incomplete), a.duration_ms),
+                    rate(u64::from(b.incomplete), b.duration_ms)
+                ),
+                format!(
+                    "Queue drops/min: {:.1} → {:.1} · decode errors/min: {:.1} → {:.1}",
+                    rate(u64::from(a.queue_drops), a.duration_ms),
+                    rate(u64::from(b.queue_drops), b.duration_ms),
+                    rate(u64::from(a.errors), a.duration_ms),
+                    rate(u64::from(b.errors), b.duration_ms)
+                ),
+                format!(
+                    "Sampled AU-release window maxima: {} → {} (not display timing)",
+                    gap(a),
+                    gap(b)
+                ),
+            ]
+        } else {
+            Default::default()
+        };
+        Self {
+            before,
+            after,
+            revision,
+            reason,
+            confirmed: false,
+            page: ComparisonPage::Differences,
+            labels: [
+                format!("Baseline {} · {}", before.0 + 1, a.label()),
+                format!("Comparison {} · {}", after.0 + 1, b.label()),
+            ],
+            context: format!(
+                "Observed decode: {} → {} · requested frame rate: {} → {} FPS",
+                a.decoded_size
+                    .map_or_else(|| "unavailable".into(), |(w, h)| format!("{w}×{h}")),
+                b.decoded_size
+                    .map_or_else(|| "unavailable".into(), |(w, h)| format!("{w}×{h}")),
+                a.requests.requested_frame_rate(),
+                b.requests.requested_frame_rate()
+            ),
+            differences,
+            before_setup: a.requests.summary(),
+            after_setup: b.requests.summary(),
+        }
+    }
+    fn compatibility(before: (usize, Entry), after: (usize, Entry)) -> Option<&'static str> {
+        let a = before.1;
+        let b = after.1;
+        if before.0 == after.0 {
+            return Some("Choose two different saved records.");
+        }
+        if !a.valid() || !b.valid() {
+            return Some("Observation evidence is invalid or incomplete.");
+        }
+        if a.source != b.source {
+            return Some(
+                "Sources differ. Compare Remote Play with Remote Play, or Cloud Gaming with Cloud Gaming.",
+            );
+        }
+        if !matches!(a.power, Power::Ac | Power::Battery)
+            || !matches!(b.power, Power::Ac | Power::Battery)
+        {
+            return Some(
+                "Power was unknown or changed. Save observations with a stable known power state.",
+            );
+        }
+        if a.power != b.power {
+            return Some("Power states differ. Compare AC with AC or battery with battery.");
+        }
+        if a.size_changed || b.size_changed || a.decoded_size.is_none() || b.decoded_size.is_none()
+        {
+            return Some(
+                "Decoded size was unavailable or changed. Save stable decoded-size observations.",
+            );
+        }
+        if a.decoded_size != b.decoded_size {
+            return Some("Decoded sizes differ. Received quality must match for this comparison.");
+        }
+        if a.requests.requested_frame_rate() != b.requests.requested_frame_rate() {
+            return Some("Requested frame rates differ. Use the same frame-rate target.");
+        }
+        if a.duration_ms.max(b.duration_ms) > a.duration_ms.min(b.duration_ms) * 2 {
+            return Some(
+                "Durations differ by more than two times. Save similarly long observations.",
+            );
+        }
+        let cadence_a = u64::from(a.windows) * u64::from(b.duration_ms);
+        let cadence_b = u64::from(b.windows) * u64::from(a.duration_ms);
+        if cadence_a.max(cadence_b) * 4 > cadence_a.min(cadence_b) * 5 {
+            return Some(
+                "Sampling cadences differ too much. Save observations with matching sampling conditions.",
+            );
+        }
+        None
+    }
+    pub fn reason(&self) -> Option<&'static str> {
+        self.reason
+    }
+    pub fn confirmed(&self) -> bool {
+        self.confirmed
+    }
+    pub fn is_current(&self, book: &Notebook) -> bool {
+        book.revision == self.revision
+            && book.baseline() == Some(self.before)
+            && book.entry(self.after.0) == Some(self.after.1)
+    }
+    pub fn confirm(&mut self, book: &Notebook) -> Result<(), &'static str> {
+        if !self.is_current(book) {
+            return Err("History or baseline changed. Select the records again.");
+        }
+        if let Some(reason) = self.reason {
+            return Err(reason);
+        }
+        self.confirmed = true;
+        self.page = ComparisonPage::Differences;
+        Ok(())
+    }
+    pub fn withdraw(&mut self) {
+        self.confirmed = false;
+    }
+    pub fn lines(&self, book: &Notebook) -> Option<&[String; 5]> {
+        if !self.is_current(book) {
+            return None;
+        }
+        match self.page {
+            ComparisonPage::Differences => {
+                (self.confirmed && self.reason.is_none()).then_some(&self.differences)
+            }
+            ComparisonPage::Baseline => Some(&self.before_setup),
+            ComparisonPage::Candidate => Some(&self.after_setup),
+        }
+    }
+    pub fn cycle(&mut self) {
+        self.page = match self.page {
+            ComparisonPage::Differences => ComparisonPage::Baseline,
+            ComparisonPage::Baseline => ComparisonPage::Candidate,
+            ComparisonPage::Candidate => ComparisonPage::Differences,
+        };
+    }
+}
 #[derive(Clone, Copy)]
 pub enum ReviewKind {
     Latest(Entry),
@@ -443,6 +669,7 @@ pub struct Review {
     pub error: Option<&'static str>,
     pub metrics: [String; 5],
     pub setup: [String; 5],
+    pub comparison: Option<Comparison>,
 }
 
 #[cfg(test)]
@@ -739,6 +966,199 @@ mod tests {
         assert!(e.summary()[1].contains("1920×1080 (size changed)"));
         assert!(!e.summary()[1].contains("1440"));
         assert_eq!(e.requests, Values::capture(&cfg).unwrap());
+    }
+    fn comparison_book() -> Notebook {
+        let mut book = Notebook::default();
+        let mut a = record(&mut book, &settings());
+        a.decoded_size = Some((1280, 720));
+        a.nacks = 30;
+        a.incomplete = 3;
+        a.queue_drops = 1;
+        let mut b = a;
+        b.duration_ms = 60_000;
+        b.windows = 60;
+        b.fresh = 56;
+        b.stale = 4;
+        b.decoded = 3360;
+        b.published = 3300;
+        b.nacks = 60;
+        b.incomplete = 6;
+        b.queue_drops = 2;
+        book.entries[0] = Some(a);
+        book.entries[1] = Some(b);
+        book.latest = None;
+        book.pin(0, a, false).unwrap();
+        book
+    }
+    #[test]
+    fn comparison_requires_confirmation_and_normalizes_counts_by_real_duration() {
+        let book = comparison_book();
+        let mut pair = book.comparison(1, book.entry(1).unwrap()).unwrap();
+        assert!(pair.reason().is_none());
+        assert!(pair.lines(&book).is_none());
+        pair.confirm(&book).unwrap();
+        let lines = pair.lines(&book).unwrap();
+        assert!(lines[0].contains("0.0% → 6.7%"));
+        assert!(lines[1].contains("60.0 → 56.0"));
+        assert!(lines[2].contains("NACKs/min: 60.0 → 60.0"));
+        assert!(lines[2].contains("incomplete frames/min: 6.0 → 6.0"));
+        assert!(lines[3].contains("Queue drops/min: 2.0 → 2.0"));
+        assert!(lines[4].contains("unavailable → unavailable"));
+        assert!(pair.context.contains("1280×720 → 1280×720"));
+        pair.withdraw();
+        assert!(pair.lines(&book).is_none());
+        pair.cycle();
+        assert!(pair.lines(&book).is_some());
+        pair.cycle();
+        assert!(pair.lines(&book).is_some());
+        pair.cycle();
+        assert!(pair.lines(&book).is_none());
+    }
+    #[test]
+    fn incompatible_comparisons_never_expose_numerical_difference_results() {
+        for cause in 0..13 {
+            let mut book = comparison_book();
+            let mut b = book.entry(1).unwrap();
+            match cause {
+                0 => {}
+                1 => b.duration_ms = 0,
+                2 => b.source = Source::Cloud,
+                3 => b.power = Power::Unknown,
+                4 => b.power = Power::Mixed,
+                5 => b.power = Power::Battery,
+                6 => b.decoded_size = None,
+                7 => b.size_changed = true,
+                8 => b.decoded_size = Some((1920, 1080)),
+                9 => {
+                    b.requests = Values::capture(&AppSettings {
+                        preferred_frame_rate: 30,
+                        ..settings()
+                    })
+                    .unwrap()
+                }
+                10 => {
+                    b.duration_ms = 90_000;
+                    b.windows = 90;
+                    b.fresh = 90;
+                    b.stale = 0;
+                }
+                11 => {
+                    b.windows = 80;
+                    b.fresh = 80;
+                    b.stale = 0;
+                }
+                _ => b.decoded_size = Some((0, 0)),
+            }
+            book.entries[1] = Some(b);
+            let after = if cause == 0 {
+                book.baseline().unwrap()
+            } else {
+                (1, b)
+            };
+            let mut pair = book.comparison(after.0, after.1).unwrap();
+            assert!(pair.reason().is_some(), "cause {cause}");
+            assert!(pair.confirm(&book).is_err());
+            assert!(pair.lines(&book).is_none());
+        }
+    }
+    #[test]
+    fn comparison_selection_and_confirmation_are_invalidated_by_history_edits() {
+        for cause in 0..5 {
+            let mut book = comparison_book();
+            let before = book.baseline().unwrap();
+            let after = (1, book.entry(1).unwrap());
+            let mut pair = book.comparison(after.0, after.1).unwrap();
+            pair.confirm(&book).unwrap();
+            match cause {
+                0 => book.delete(before.0, before.1, false).unwrap(),
+                1 => book.delete(after.0, after.1, false).unwrap(),
+                2 => book.clear_baseline(false).unwrap(),
+                3 => book.pin(after.0, after.1, false).unwrap(),
+                _ => book.clear(false).unwrap(),
+            }
+            assert!(pair.lines(&book).is_none());
+            assert!(pair.confirm(&book).is_err());
+        }
+    }
+    #[test]
+    fn comparison_boundaries_are_deterministic_and_missing_values_stay_unavailable() {
+        let mut book = comparison_book();
+        let mut b = book.entry(1).unwrap();
+        b.windows = 75;
+        b.fresh = 75;
+        b.stale = 0;
+        book.entries[1] = Some(b);
+        assert!(
+            book.comparison(1, b).unwrap().reason().is_none(),
+            "exactly 2x duration and 1.25x cadence"
+        );
+        b.windows = 76;
+        b.fresh = 76;
+        book.entries[1] = Some(b);
+        assert!(book.comparison(1, b).unwrap().reason().is_some());
+        b.windows = 60;
+        b.fresh = 60;
+        b.duration_ms = 60_001;
+        book.entries[1] = Some(b);
+        assert!(
+            book.comparison(1, b).unwrap().reason().is_some(),
+            "one millisecond over duration limit"
+        );
+    }
+    #[test]
+    fn comparison_and_pinning_are_read_only_and_selection_does_not_survive_restart() {
+        let path = path("comparison-read-only");
+        let mut book = comparison_book();
+        book.path = Some(path.clone());
+        book.persist(book.entries).unwrap();
+        book.pin(0, book.entry(0).unwrap(), false).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let before = book.baseline().unwrap();
+        assert!(book.pin(1, book.entry(1).unwrap(), true).is_err());
+        assert!(book.clear_baseline(true).is_err());
+        assert_eq!(book.baseline(), Some(before));
+        let mut pair = book.comparison(1, book.entry(1).unwrap()).unwrap();
+        pair.confirm(&book).unwrap();
+        pair.cycle();
+        pair.withdraw();
+        book.clear_baseline(false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let loaded = Notebook::open(Some(path.clone()));
+        assert!(loaded.baseline().is_none());
+        assert_eq!(loaded.entries().count(), 2);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+    #[test]
+    fn stale_or_evicted_comparison_baseline_cannot_silently_select_a_different_record() {
+        let mut book = comparison_book();
+        let before = book.baseline().unwrap();
+        assert!(book.pin(99, before.1, false).is_err());
+        let mut other = before.1;
+        other.nacks += 1;
+        assert!(book.pin(before.0, other, false).is_err());
+        for index in 2..CAPACITY {
+            book.entries[index] = Some(other);
+        }
+        book.latest = Some(other);
+        book.save(other, false).unwrap();
+        assert!(book.baseline().is_none());
+    }
+    #[test]
+    fn identical_record_replacement_or_reselection_cannot_revive_confirmed_comparison() {
+        let mut book = comparison_book();
+        let a = book.entry(0).unwrap();
+        let b = book.entry(1).unwrap();
+        let mut pair = book.comparison(1, b).unwrap();
+        pair.confirm(&book).unwrap();
+        book.delete(0, a, false).unwrap();
+        book.entries[0] = Some(a);
+        book.pin(0, a, false).unwrap();
+        assert!(pair.lines(&book).is_none());
+        assert!(pair.confirm(&book).is_err());
+        let mut fresh = book.comparison(1, b).unwrap();
+        fresh.confirm(&book).unwrap();
+        book.pin(0, a, false).unwrap();
+        assert!(fresh.lines(&book).is_none());
     }
     #[test]
     fn private_identifiers_never_enter_the_document_and_invalid_requests_do_not_load() {

@@ -101,6 +101,14 @@ any future automatic trials. Nothing applies on a timer or chooses a learned bes
 setup. Reuse the saved observation history for manual comparisons; no measured original
 Ally performance, battery savings or display calibration is claimed.
 
+## Read-only observation comparisons (v0.3.5)
+
+[Saved observation comparisons](OBSERVATION_COMPARISONS.md) show normalised evidence
+from two saved segments, with source/power/size/cadence guards and explicit user
+confirmation of external conditions. They neither rank setups nor apply tuning.
+This is a manual evidence view; automatic trial evaluation and actual hardware
+calibration remain future work.
+
 ## Remaining Phase Two work
 
 Automatic adjustments require additional observation/cooldown/rollback acceptance

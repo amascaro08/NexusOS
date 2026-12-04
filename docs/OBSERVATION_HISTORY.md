@@ -14,6 +14,13 @@ stored. Saving a ninth record evicts the oldest saved record; deleting a record
 allows another to fill the space. Unsaved observations do not survive an app restart. A new connection attempt clears
 the previous unsaved candidate, including when the new attempt fails.
 
+## Compare two saved records (v0.3.5)
+
+[Saved observation comparisons](OBSERVATION_COMPARISONS.md) add a session-only baseline
+selection and guarded read-only pair view. Save both runs first, select a baseline,
+open another saved record and explicitly confirm matching conditions. No settings,
+file formats or automatic tuning decisions change.
+
 ## What the record means
 
 - Remote Play or Cloud Gaming source; sampled AC/battery state, with unknown or

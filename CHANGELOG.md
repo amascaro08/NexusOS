@@ -2,6 +2,61 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.5 — 2026-12-04
+
+Continue Phase Two with **read-only saved observation comparisons**.
+[Use, guards and measurement limits](docs/OBSERVATION_COMPARISONS.md).
+
+- Select a saved record as baseline, open another and explicitly confirm matching
+  external test conditions before viewing numerical differences. Compare telemetry
+  or either requested setup; Back/B returns through the review to the original row.
+- Require matching source, stable known power, stable equal decoded size and requested
+  frame rate. Refuse duration ratios over two times or cadence differences over 25%.
+  Use deterministic integer bounds and preserve unavailable measurements.
+- Normalise NACK/incomplete/decoder-drop/error counts per observed minute. Show decoded
+  and mailbox-publication rates separately from requested quality, plus stale sampled
+  windows and AU-release window maxima. No displayed FPS, input latency, power or
+  causal improvement is invented; no automatic winner or tuning change is offered.
+- Keep selection/confirmation in memory. History edits clear selection; revision and
+  exact-content checks reject stale results even after identical replacement/reselection.
+  Pin/compare/clear selection do not write files or upload data. Saved formats stay unchanged.
+- Stabilise saved-row focus when baseline controls appear/disappear. Reuse the existing
+  modal's controller/input/auth/suspend/active-stream guards and cached bounded readouts.
+  No dependency, worker, timer, network probe or report field is added.
+
+### Test on the ROG Ally
+
+1. Confirm normal home/hotspot Remote Play, Cloud Gaming, controls and suspend/reconnect
+   with advice disabled. Existing settings should behave as before.
+2. Enable advice and save two 40–60-second observations after disconnecting. Keep the
+   device, game scene, network, power, brightness, refresh and audio conditions matched.
+   Use a small manually selected setup change if desired; save both runs before selection.
+3. Open the first saved record → Use this record as comparison baseline. Open the
+   other → Compare with selected baseline. Verify numbers remain hidden until you
+   confirm matching conditions. Check differences, baseline setup and comparison setup.
+4. Withdraw confirmation and verify numerical differences hide. B should first return
+   to the saved review, then the original row. Test Clear comparison baseline and check
+   focus remains usable. Current tuning, profiles, sign-in and reporting consent stay unchanged.
+5. Try an incompatible source/power/decoded-size pair if available: an explanation
+   should replace numerical results, with no confirmation bypass. Saving/deleting
+   history clears selection. Restart retains records but clears the selected baseline.
+   Keep full marked stutter diagnostics for problems; do not force a network fault.
+
+### Risks and rollback
+
+This is sampled observational evidence, not controlled calibration, statistical
+significance, automatic optimisation or proof of a better setup. NexusOS cannot
+verify the same game/network/device/brightness/refresh/audio conditions; confirmation
+is your affirmation. Stable AC/battery does not identify a network or measure watts.
+Rates are not displayed FPS or input latency, and window maxima are not percentiles.
+No original Ally smoothness, latency or battery gain is claimed.
+
+Selection lasts only for this app run and is cleared by successful history edits.
+The eight saved records and ten-minute segment cap remain unchanged. Existing adviser
+Undo and Previous setup are independent. Build rollback is Settings → Updates → Choose
+another build → v0.3.4; settings/history formats are unchanged. Automatic trial evaluation,
+learned network profiles and comparative hardware calibration remain planned.
+
 ## 0.3.4 — 2026-12-04
 
 Strengthen Phase Two adviser acceptance before future automatic optimisation trials.

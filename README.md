@@ -32,6 +32,8 @@ setups before fresh connections, with explicit acceptance and a current-settings
 
 [Local observation history](docs/OBSERVATION_HISTORY.md) lets you explicitly save
 bounded telemetry summaries and setup requests after disconnecting, without uploads.
+[Saved observation comparisons](docs/OBSERVATION_COMPARISONS.md) show guarded, read-only
+differences between two records after you confirm matching test conditions.
 
 ## What it does
 

@@ -847,42 +847,104 @@ impl App {
             error: None,
             metrics: entry.map(|e| e.summary()).unwrap_or_default(),
             setup: entry.map(|e| e.requests.summary()).unwrap_or_default(),
+            comparison: None,
         });
     }
     pub(super) fn observation_history_window(&mut self, ctx: &egui::Context) {
-        use crate::observation_history::ReviewKind;
+        use crate::observation_history::{ComparisonPage, ReviewKind};
         let busy = self.profile_busy();
+        let book = &self.nexus.observations;
         let Some(review) = &mut self.nexus.observation_review else {
             return;
         };
         let mut apply = false;
+        let mut pin = None;
+        let mut compare = None;
+        let comparing = review.comparison.is_some();
         let response = egui::Modal::new(egui::Id::unique("observation-history-review")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 80.0).clamp(240.0, 820.0));
-            ui.heading(if matches!(review.kind, ReviewKind::Clear) { "Delete all saved observations?" } else { "Review local observation" });
-            let back = profile_button(ui, "Back to observation history");
-            if review.focus_back { crate::ui::focus_nav::focus_target(ctx, back.id); review.focus_back = false; }
-            let back_clicked = back.clicked();
-            let label = match review.kind { ReviewKind::Latest(_) => "Save reviewed observation locally", ReviewKind::Saved(_, _) => "Delete reviewed observation", ReviewKind::Clear => "Delete all saved observations" };
-            if !busy { apply = profile_button(ui, label).clicked() && !back_clicked; }
-            else { ui.label("Finish the current connection or recovery before changing history."); }
-            if let Some(error) = review.error { ui.label(error); }
-            match review.kind {
-                ReviewKind::Clear => { ui.label("This only clears the local observation file. Current tuning, saved profiles, authentication and diagnostic reports stay unchanged."); }
-                ReviewKind::Latest(entry) | ReviewKind::Saved(_, entry) => {
-                    ui.label(entry.label());
-                    ui.label("An observed segment, not a controlled benchmark. Compare the same game and conditions; requests are not negotiated quality. No automatic tuning uses this history.");
-                    if profile_button(ui, if review.requests { "Show observed telemetry" } else { "Show setup requests" }).clicked() { review.requests = !review.requests; }
-                    ui.strong(if review.requests { "Requested setup" } else { "Observed telemetry" });
-                    for line in if review.requests { &review.setup } else { &review.metrics } { ui.label(line); }
+            ui.set_width((ctx.content_rect().width()-80.0).clamp(240.0,820.0));
+            ui.heading(if comparing { "Compare saved observations" } else if matches!(review.kind,ReviewKind::Clear) { "Delete all saved observations?" } else { "Review local observation" });
+            let back=profile_button(ui,if comparing { "Back to saved observation" } else { "Back to observation history" });
+            if review.focus_back { crate::ui::focus_nav::focus_target(ctx,back.id); review.focus_back=false; }
+            let back_clicked=back.clicked();
+            if let Some(comparison)=&mut review.comparison {
+                if busy { ui.label("Finish the current connection or recovery before comparing."); }
+                else if !comparison.is_current(book) { ui.label("History or baseline changed. Select the records again."); }
+                else {
+                    for label in &comparison.labels { ui.label(label); }
+                    ui.label(&comparison.context);
+                    ui.label(if comparison.confirmed() { "Matching test conditions were confirmed by you." } else if comparison.page == ComparisonPage::Differences { "Match the device, game scene, network, brightness, refresh and audio settings. NexusOS cannot verify these conditions." } else { "Conditions are not confirmed; numerical differences remain hidden." });
+                    ui.label("This read-only comparison does not rank setups or change tuning.");
+                    if let Some(reason)=comparison.reason() { ui.label(reason); }
+                    else if !comparison.confirmed() {
+                        if profile_button(ui,"Confirm matching test conditions").clicked() && !back_clicked
+                            && let Err(error)=comparison.confirm(book) { review.error=Some(error); }
+                    } else if profile_button(ui,"Withdraw conditions confirmation").clicked() { comparison.withdraw(); }
+                    let next=match comparison.page { ComparisonPage::Differences=>"Show baseline setup",ComparisonPage::Baseline=>"Show comparison setup",ComparisonPage::Candidate=>"Show observed differences" };
+                    if profile_button(ui,next).clicked() { comparison.cycle(); }
+                    ui.strong(match comparison.page { ComparisonPage::Differences=>"Baseline → comparison · observed differences",ComparisonPage::Baseline=>"Baseline requested setup",ComparisonPage::Candidate=>"Comparison requested setup" });
+                    if let Some(lines)=comparison.lines(book) { for line in lines { ui.label(line); } }
+                    else if comparison.reason().is_none() && comparison.page == ComparisonPage::Differences { ui.label("Confirm matching test conditions to view numerical differences."); }
+                    if comparison.page == ComparisonPage::Differences { ui.label("Display timing, input latency and power measurements are unavailable."); }
+                }
+            } else {
+                let label=match review.kind { ReviewKind::Latest(_)=>"Save reviewed observation locally",ReviewKind::Saved(_,_)=>"Delete reviewed observation",ReviewKind::Clear=>"Delete all saved observations" };
+                if !busy { apply=profile_button(ui,label).clicked() && !back_clicked; }
+                else { ui.label("Finish the current connection or recovery before changing history."); }
+                if let ReviewKind::Saved(index,entry)=review.kind
+                    && !busy && book.entry(index)==Some(entry) {
+                    if profile_button(ui,"Use this record as comparison baseline").clicked() && !back_clicked { pin=Some((index,entry)); }
+                    if let Some(baseline)=book.baseline() {
+                        if baseline.0 != index && profile_button(ui,"Compare with selected baseline").clicked() && !back_clicked { compare=Some((index,entry)); }
+                        else if baseline.0 == index { ui.label("This is the selected baseline. Open another saved record to compare."); }
+                    }
+                }
+                match review.kind {
+                    ReviewKind::Clear=>{ ui.label("This only clears the local observation file. Current tuning, saved profiles, authentication and diagnostic reports stay unchanged."); }
+                    ReviewKind::Latest(entry)|ReviewKind::Saved(_,entry)=>{
+                        ui.label(entry.label());
+                        ui.label("An observed segment, not a controlled benchmark. Compare the same game and conditions; requests are not negotiated quality. No automatic tuning uses this history.");
+                        if profile_button(ui,if review.requests { "Show observed telemetry" } else { "Show setup requests" }).clicked() { review.requests = !review.requests; }
+                        ui.strong(if review.requests { "Requested setup" } else { "Observed telemetry" });
+                        for line in if review.requests { &review.setup } else { &review.metrics } { ui.label(line); }
+                    }
                 }
             }
+            if let Some(error)=review.error { ui.label(error); }
             back_clicked
         });
         if response.should_close() || response.inner {
-            let review = self.nexus.observation_review.take().unwrap();
-            self.nexus
-                .dashboard
-                .restore_external_focus(ctx, review.return_focus);
+            if comparing {
+                let review = self.nexus.observation_review.as_mut().unwrap();
+                review.comparison = None;
+                review.focus_back = true;
+                review.error = None;
+            } else {
+                let review = self.nexus.observation_review.take().unwrap();
+                self.nexus
+                    .dashboard
+                    .restore_external_focus(ctx, review.return_focus);
+            }
+        } else if let Some((index, entry)) = compare {
+            let comparison = self.nexus.observations.comparison(index, entry);
+            let review = self.nexus.observation_review.as_mut().unwrap();
+            review.comparison = comparison;
+            review.focus_back = true;
+            review.error = None;
+        } else if let Some((index, entry)) = pin {
+            match self.nexus.observations.pin(index, entry, busy) {
+                Ok(()) => {
+                    let review = self.nexus.observation_review.take().unwrap();
+                    self.nexus
+                        .dashboard
+                        .restore_external_focus(ctx, review.return_focus);
+                    self.nexus.dashboard.show_toast(
+                        "Baseline selected. Open another saved observation to compare.",
+                        ctx.input(|i| i.time),
+                    );
+                }
+                Err(error) => self.nexus.observation_review.as_mut().unwrap().error = Some(error),
+            }
         } else if apply {
             let kind = self.nexus.observation_review.as_ref().unwrap().kind;
             let result = match kind {
@@ -895,7 +957,6 @@ impl App {
             match result {
                 Ok(()) => {
                     self.nexus.observation_review = None;
-                    // Save/Delete can remove the old row. Restore a valid settings target.
                     self.nexus.dashboard.restore_external_focus(ctx, None);
                     self.nexus
                         .dashboard
@@ -1283,6 +1344,17 @@ impl App {
             }
             DashAction::ReviewObservation(index) => self.open_observation_review(ctx, index, false),
             DashAction::ReviewClearObservations => self.open_observation_review(ctx, None, true),
+            DashAction::ClearObservationBaseline => {
+                match self.nexus.observations.clear_baseline(self.profile_busy()) {
+                    Ok(()) => {
+                        self.nexus.dashboard.restore_external_focus(ctx, None);
+                        self.nexus
+                            .dashboard
+                            .show_toast("Comparison baseline cleared.", now);
+                    }
+                    Err(error) => self.nexus.dashboard.show_toast(error, now),
+                }
+            }
             DashAction::ResetIntelligence => {
                 self.nexus.intelligence.reset();
                 self.nexus.observations.discard_pending();
