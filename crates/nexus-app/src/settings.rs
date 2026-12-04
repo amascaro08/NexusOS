@@ -203,6 +203,7 @@ struct NexusGroup {
     profile_prompts: Option<bool>,
     #[serde(deserialize_with = "crate::profile_matching::forgiving")]
     profile_bindings: crate::profile_matching::Bindings,
+    power_mode: Option<String>,
     intelligence_enabled: Option<bool>,
     intelligence_preference: Option<String>,
 }
@@ -276,6 +277,7 @@ impl SettingsFile {
                 session_profiles: s.session_profiles,
                 profile_prompts: Some(s.profile_prompts),
                 profile_bindings: s.profile_bindings,
+                power_mode: Some(s.power_mode.id().into()),
                 intelligence_enabled: Some(s.intelligence_enabled),
                 intelligence_preference: Some(s.intelligence_preference.id().into()),
             },
@@ -367,6 +369,9 @@ impl SettingsFile {
             session_profiles: self.nexus.session_profiles,
             profile_prompts: self.nexus.profile_prompts.unwrap_or(false),
             profile_bindings: self.nexus.profile_bindings,
+            power_mode: crate::power_policy::Mode::from_id(
+                self.nexus.power_mode.as_deref().unwrap_or("manual"),
+            ),
             intelligence_enabled: self.nexus.intelligence_enabled.unwrap_or(false),
             intelligence_preference: crate::intelligence::Preference::from_id(
                 self.nexus
@@ -654,6 +659,24 @@ mod tests {
     }
 
     #[test]
+    fn power_modes_roundtrip_and_old_or_unknown_preferences_preserve_manual_behaviour() {
+        use crate::power_policy::Mode;
+        for mode in Mode::ALL {
+            let cfg = AppSettings {
+                power_mode: mode,
+                ..Default::default()
+            };
+            assert_eq!(from_json(&to_json(&cfg)).unwrap().power_mode, mode);
+        }
+        for text in [
+            "{}",
+            r#"{"nexus":{"powerMode":"future"},"stream":{"frameRate":30}}"#,
+        ] {
+            assert_eq!(from_json(text).unwrap().power_mode, Mode::Manual);
+        }
+    }
+
+    #[test]
     fn unknown_intelligence_preference_keeps_other_settings_and_uses_balanced() {
         let settings = from_json(r#"{"nexus":{"intelligenceEnabled":true,"intelligencePreference":"future"},"stream":{"frameRate":30}}"#).unwrap();
         assert!(settings.intelligence_enabled);
@@ -698,6 +721,7 @@ mod tests {
             ui_sounds: false,
             fullscreen: false,
             stream_tdp_watts: 25,
+            power_mode: crate::power_policy::Mode::Adaptive,
             sleep_reconnect: false,
             zero_copy_video: true,
             update_check: false,

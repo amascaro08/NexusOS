@@ -1139,6 +1139,175 @@ pub(crate) fn battery_measurements(
     }
 }
 
+pub(crate) fn storage_panel(
+    ui: &mut Ui,
+    review_open: &mut bool,
+    snapshot: &crate::maintenance::Snapshot,
+    active: bool,
+    actions: &mut Vec<DashAction>,
+) {
+    use crate::maintenance::Command;
+    let size = |bytes: u64| format!("{:.2} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0));
+    if !snapshot.message.is_empty() {
+        info(ui, &snapshot.message);
+    }
+    if *review_open && snapshot.review.is_none() && !snapshot.busy {
+        *review_open = false;
+    }
+    if *review_open {
+        if let Some(review) = &snapshot.review {
+            ui.heading("Review artwork cleanup");
+            info(
+                ui,
+                &format!(
+                    "Delete {} unchanged cached image files ({} of file data)? Images can download again. Settings, sign-in, logs and captures are preserved.",
+                    review.files,
+                    size(review.bytes)
+                ),
+            );
+            if review.truncated {
+                info(
+                    ui,
+                    "This review is limited to the first 4096 entries. Inspect again afterward for remaining files.",
+                );
+            }
+            ui.add_enabled_ui(!snapshot.busy, |ui| {
+                if row_button(ui, "Cancel artwork cleanup", Icon::ChevronLeft).clicked() {
+                    *review_open = false;
+                    actions.push(DashAction::Maintenance(Command::CancelCleanup));
+                }
+                if !active
+                    && row_button(ui, "Delete reviewed artwork files", Icon::Refresh).clicked()
+                {
+                    *review_open = false;
+                    actions.push(DashAction::Maintenance(Command::ConfirmArtworkCleanup(
+                        review.token,
+                    )));
+                }
+            });
+        } else {
+            info(ui, "Preparing the cleanup review…");
+        }
+        return;
+    }
+    if let Some(storage) = &snapshot.storage {
+        ui.heading("At last inspection");
+        if storage.volumes.is_empty() {
+            info(ui, "Filesystem capacity reporting is unavailable.");
+        }
+        for volume in &storage.volumes {
+            info(
+                ui,
+                &format!(
+                    "{} · {} available / {} total",
+                    volume.path.display(),
+                    size(volume.space.available),
+                    size(volume.space.total)
+                ),
+            );
+        }
+        if let Some(artwork) = &storage.artwork {
+            info(
+                ui,
+                &format!(
+                    "Recognised artwork cache: {} files · {}. Skipped entries: {}{}.",
+                    artwork.recognised_files,
+                    size(artwork.recognised_bytes),
+                    artwork.skipped_entries,
+                    if artwork.truncated {
+                        " · scan limited to 4096 entries"
+                    } else {
+                        ""
+                    }
+                ),
+            );
+        } else {
+            info(ui, "No artwork cache is present.");
+        }
+    } else {
+        info(
+            ui,
+            "Inspect storage to read filesystem capacity and artwork-cache usage. No background scan runs automatically.",
+        );
+    }
+    if active {
+        info(
+            ui,
+            "Disconnect before reviewing or deleting artwork. Capacity inspection remains available.",
+        );
+    }
+    ui.add_enabled_ui(!snapshot.busy, |ui| {
+        if row_button(ui, "Inspect storage", Icon::Refresh).clicked() {
+            actions.push(DashAction::Maintenance(Command::InspectStorage));
+        }
+        if !active
+            && snapshot
+                .storage
+                .as_ref()
+                .and_then(|s| s.artwork.as_ref())
+                .is_some_and(|a| a.recognised_files > 0)
+            && row_button(ui, "Review artwork cleanup", Icon::External).clicked()
+        {
+            *review_open = true;
+            actions.push(DashAction::Maintenance(Command::ReviewArtworkCleanup));
+        }
+    });
+}
+
+pub(crate) fn power_modes(
+    ui: &mut Ui,
+    s: &mut crate::state::AppSettings,
+    limits: Option<nexus_platform::perf::TdpLimits>,
+    active: bool,
+    status: &str,
+) -> bool {
+    let available = limits
+        .and_then(|l| crate::power_policy::Mode::Performance.fixed_watts(l))
+        .is_some();
+    let mut changed = false;
+    ui.heading("Streaming power mode");
+    info(
+        ui,
+        "Separate from stream picture-quality profiles. Fixed targets are Performance 25 W, Balanced 15 W and Endurance 10 W, clamped to advertised limits. Adaptive trials keep requested video quality unchanged. Choose while disconnected; previous power is restored when streaming ends if NexusOS still owns the limit.",
+    );
+    if !active {
+        for mode in crate::power_policy::Mode::ALL {
+            if mode != crate::power_policy::Mode::Manual && !available {
+                continue;
+            }
+            if option_row(ui, mode.label(), "", s.power_mode == mode).clicked() {
+                s.power_mode = mode;
+                changed = true;
+            }
+        }
+    } else {
+        info(
+            ui,
+            &format!(
+                "Active power mode: {}. Disconnect before changing modes.",
+                s.power_mode.label()
+            ),
+        );
+    }
+    if !available {
+        info(
+            ui,
+            "Supported power-limit control is unavailable. Existing manual power-profile preferences remain available.",
+        );
+    }
+    if s.power_mode == crate::power_policy::Mode::Adaptive {
+        info(
+            ui,
+            if status.is_empty() {
+                "Experimental and opt-in: observe first, then try at most three one-watt reductions. Missing sensors prevent reductions. Battery-life gains require hardware measurement."
+            } else {
+                status
+            },
+        );
+    }
+    changed
+}
+
 fn profile_settings(
     ui: &mut Ui,
     dash: &mut Dashboard,
@@ -1313,13 +1482,14 @@ pub enum SettingsSection {
     Display,
     Controller,
     System,
+    Storage,
     GamingMode,
     Updates,
     Account,
     Diagnostics,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Network,
         Self::Streaming,
         Self::Intelligence,
@@ -1327,6 +1497,7 @@ impl SettingsSection {
         Self::Display,
         Self::Controller,
         Self::System,
+        Self::Storage,
         Self::GamingMode,
         Self::Updates,
         Self::Account,
@@ -1341,6 +1512,7 @@ impl SettingsSection {
             Self::Display => "Display",
             Self::Controller => "Controller",
             Self::System => "Power & appearance",
+            Self::Storage => "Storage",
             Self::GamingMode => "Gaming Mode",
             Self::Updates => "Updates",
             Self::Account => "Account",
@@ -1356,6 +1528,7 @@ impl SettingsSection {
             Self::Display => "Supported refresh modes and automatic restoration",
             Self::Controller => "Buttons, paddles and guide shortcuts",
             Self::System => "Streaming power limits, sounds and fullscreen",
+            Self::Storage => "Filesystem space and reviewed artwork cleanup",
             Self::GamingMode => "Start NexusOS in Bazzite Gaming Mode",
             Self::Updates => "Version, download progress and restart",
             Self::Account => "Your Microsoft account and sign-out",
@@ -1371,6 +1544,7 @@ impl SettingsSection {
             Self::Display => Icon::Monitor,
             Self::Controller => Icon::Gamepad,
             Self::System => Icon::Sparkle,
+            Self::Storage => Icon::Home,
             Self::GamingMode => Icon::Home,
             Self::Updates => Icon::Refresh,
             Self::Account => Icon::SignOut,
@@ -1427,7 +1601,9 @@ pub fn settings(
     let selected = selected.unwrap();
     ui.horizontal(|ui| {
         ui.add_space(style::PAD);
-        let back_label = if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
+        let back_label = if selected == SettingsSection::Storage && dash.cleanup_review {
+            "Back to storage"
+        } else if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
             "All profiles"
         } else {
             "All settings"
@@ -1448,7 +1624,9 @@ pub fn settings(
                 .strong(),
         );
     });
-    let page_id = if selected == SettingsSection::Profiles {
+    let page_id = if selected == SettingsSection::Storage && dash.cleanup_review {
+        "settings-storage-review".into()
+    } else if selected == SettingsSection::Profiles {
         dash.profile_review
             .as_ref()
             .map(|review| format!("settings-Profiles-review-{:?}", review.slot))
@@ -1459,6 +1637,15 @@ pub fn settings(
     page(ui, &page_id, |ui| {
         ui.set_max_width(900.0);
         info(ui, selected.description());
+        if selected == SettingsSection::Storage {
+            storage_panel(
+                ui,
+                &mut dash.cleanup_review,
+                cx.maintenance,
+                cx.stream.active,
+                actions,
+            );
+        }
         if selected == SettingsSection::Network {
             let wifi_label = match cx.wifi.current() {
                 Some(n) => format!("Wi-Fi: {}", n.ssid),
@@ -1972,7 +2159,10 @@ pub fn settings(
                         .is_some_and(|at| at.elapsed() <= std::time::Duration::from_secs(15)),
                     actions,
                 );
-                if let Some(profiles) = &platform.profiles {
+                changed |= power_modes(ui, &mut s, platform.tdp, cx.stream.active, cx.power_status);
+                if s.power_mode == crate::power_policy::Mode::Manual
+                    && let Some(profiles) = &platform.profiles
+                {
                     info(
                         ui,
                         &format!(
@@ -1997,10 +2187,10 @@ pub fn settings(
                             changed = true;
                         }
                     }
-                } else {
+                } else if s.power_mode == crate::power_policy::Mode::Manual {
                     info(
                         ui,
-                        "Power profiles: not available (neither power-profiles-daemon nor steamos-manager found).",
+                        "Power profiles are unavailable through supported system services.",
                     );
                 }
                 if let Some(tdp) = &platform.tdp {
@@ -2022,7 +2212,9 @@ pub fn settings(
                     } else {
                         format!("{} W", s.stream_tdp_watts)
                     };
-                    if cycle_row(ui, "Power limit while streaming", &label).clicked() {
+                    if s.power_mode == crate::power_policy::Mode::Manual
+                        && cycle_row(ui, "Power limit while streaming", &label).clicked()
+                    {
                         let i = choices
                             .iter()
                             .position(|w| *w == s.stream_tdp_watts)

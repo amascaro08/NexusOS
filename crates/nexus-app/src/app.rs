@@ -507,7 +507,11 @@ impl App {
 
     /// A settings-panel change: publish it, re-apply the live settings
     /// (`StreamController::applySettings` / `refreshPreferences`) and save.
-    fn apply_settings(&mut self, settings: AppSettings) {
+    fn apply_settings(&mut self, mut settings: AppSettings) {
+        if self.controllers.stream.with(|stream| stream.active) {
+            // Mode changes are launch-scoped even if a stale settings action arrives.
+            settings.power_mode = self.controllers.settings.read().power_mode;
+        }
         let (locale_changed, licensed_only_changed) = {
             let current = self.controllers.settings.read();
             // Which fields changed, for the log (diagnostic reports show what was toggled).
@@ -2670,6 +2674,170 @@ mod tests {
         );
         assert_eq!(panic_message(&"boom"), "boom");
         assert_eq!(panic_message(&String::from("bang")), "bang");
+    }
+
+    #[test]
+    fn streaming_power_modes_are_keyboard_accessible_and_do_not_change_picture_settings() {
+        use crate::power_policy::Mode;
+        let mut cfg = AppSettings::default();
+        let before = cfg.clone();
+        let limits = nexus_platform::perf::TdpLimits {
+            current: 15,
+            min: 5,
+            max: 30,
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 900.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                ui.set_width(860.0);
+                crate::ui::nexus::screens::power_modes(ui, &mut cfg, Some(limits), false, "");
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(2);
+        for mode in Mode::ALL {
+            h.get_by_label(mode.label());
+        }
+        h.get_by_label(Mode::Adaptive.label()).focus();
+        h.key_press_modifiers(Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+        drop(h);
+        assert_eq!(cfg.power_mode, Mode::Adaptive);
+        cfg.power_mode = Mode::Manual;
+        assert_eq!(cfg, before);
+    }
+    #[test]
+    fn unavailable_power_controls_and_active_streams_do_not_offer_mode_changes() {
+        use crate::power_policy::Mode;
+        for (limits, active) in [
+            (None, false),
+            (
+                Some(nexus_platform::perf::TdpLimits {
+                    current: 15,
+                    min: 0,
+                    max: 0,
+                }),
+                false,
+            ),
+            (
+                Some(nexus_platform::perf::TdpLimits {
+                    current: 15,
+                    min: 5,
+                    max: 30,
+                }),
+                true,
+            ),
+        ] {
+            let mut cfg = AppSettings::default();
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 900.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .build_ui(|ui| {
+                    crate::ui::nexus::screens::power_modes(ui, &mut cfg, limits, active, "");
+                });
+            h.run_steps(2);
+            assert!(h.query_by_label(Mode::Adaptive.label()).is_none());
+            assert!(h.query_by_label(Mode::Performance.label()).is_none());
+            drop(h);
+            assert_eq!(cfg.power_mode, Mode::Manual);
+        }
+    }
+    #[test]
+    fn stale_settings_actions_cannot_switch_power_mode_during_a_stream() {
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        fixture.stream.write().active = true;
+        let mut changed = app.controllers.settings.read().clone();
+        changed.power_mode = crate::power_policy::Mode::Adaptive;
+        app.apply_settings(changed);
+        assert_eq!(
+            app.controllers.settings.read().power_mode,
+            crate::power_policy::Mode::Manual
+        );
+    }
+
+    #[test]
+    fn storage_cleanup_review_has_a_safe_keyboard_cancel_and_requires_explicit_delete() {
+        let snapshot = crate::maintenance::Snapshot {
+            review: Some(crate::maintenance::Review {
+                token: 42,
+                files: 2,
+                bytes: 1000,
+                truncated: false,
+            }),
+            ..Default::default()
+        };
+        let mut open = true;
+        let mut actions = Vec::new();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                ui.set_width(860.0);
+                crate::ui::nexus::screens::storage_panel(
+                    ui,
+                    &mut open,
+                    &snapshot,
+                    false,
+                    &mut actions,
+                );
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(2);
+        h.get_by_label("Delete reviewed artwork files");
+        h.get_by_label("Cancel artwork cleanup").focus();
+        h.key_press_modifiers(Modifiers::NONE, Key::Enter);
+        h.run_steps(2);
+        drop(h);
+        assert!(!open);
+        assert_eq!(
+            actions,
+            vec![crate::ui::nexus::DashAction::Maintenance(
+                crate::maintenance::Command::CancelCleanup
+            )]
+        );
+    }
+    #[test]
+    fn storage_review_is_not_deletable_during_streaming_and_b_returns_to_storage_first() {
+        let snapshot = crate::maintenance::Snapshot {
+            review: Some(crate::maintenance::Review {
+                token: 42,
+                files: 2,
+                bytes: 1000,
+                truncated: false,
+            }),
+            ..Default::default()
+        };
+        let mut open = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                crate::ui::nexus::screens::storage_panel(
+                    ui,
+                    &mut open,
+                    &snapshot,
+                    true,
+                    &mut Vec::new(),
+                );
+            });
+        h.run_steps(2);
+        assert!(h.query_by_label("Delete reviewed artwork files").is_none());
+        let mut dash = crate::ui::nexus::Dashboard::new();
+        dash.set_tab(&h.ctx, crate::ui::nexus::Tab::Settings);
+        dash.settings_section = Some(crate::ui::nexus::screens::SettingsSection::Storage);
+        dash.cleanup_review = true;
+        dash.on_nav(&h.ctx, crate::ui::nexus::DashNav::Back);
+        assert!(!dash.cleanup_review);
+        assert_eq!(
+            dash.settings_section,
+            Some(crate::ui::nexus::screens::SettingsSection::Storage)
+        );
+        dash.on_nav(&h.ctx, crate::ui::nexus::DashNav::Back);
+        assert!(dash.settings_section.is_none());
     }
 
     // Synthetic telemetry exercises the real System panel without touching hardware.

@@ -40,6 +40,7 @@ pub mod refresh;
 pub mod rgb;
 pub mod sleep;
 pub mod status;
+pub mod storage_info;
 pub mod wifi;
 
 use std::path::{Path, PathBuf};

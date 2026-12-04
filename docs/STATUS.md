@@ -2,6 +2,14 @@
 
 _Last reviewed: 2026-12-04 · version 0.3.6_
 
+Unreleased v0.4 work: explicit streaming power modes (Adaptive experimental),
+on-demand storage with reviewed artwork cleanup and independent recovery/update
+retention are being validated. Audio expansion is last by owner priority. Bluetooth,
+system-update visibility and installed Steam integration remain in progress before
+the milestone. See [ROADMAP.md](ROADMAP.md), [POWER_MODES.md](POWER_MODES.md),
+[STORAGE_MANAGEMENT.md](STORAGE_MANAGEMENT.md) and [RECOVERY.md](RECOVERY.md).
+The current published version is still v0.3.6; no v0.4 hardware gains are claimed.
+
 v0.3.6 adds passive battery discharge measurements and conditional remaining-use
 estimates in System settings, reusing the existing poll. Freshness, stable workload,
 known discharge and reported energy gate predictions. No automatic tuning or extra

@@ -11,6 +11,32 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
+## Current owner priority — target v0.4
+
+Updated 2026-12-04: new audio work is the lowest priority and is deferred until the
+remaining non-audio evolution work. Preserve existing working audio and fix regressions.
+The target is a validated v0.4 independent-shell milestone, delivered through small
+working increments rather than a version-only bump. Physical Ally acceptance remains
+separate from software validation.
+
+Current implementation sequence:
+
+1. v0.3.6 publication/assets verified (passive battery measurements).
+2. Explicit Adaptive/Performance/Balanced/Endurance streaming power modes with supported
+   controls, conservative evidence gates, ownership-preserving rollback and actual Ally
+   energy comparisons. Adaptive is experimental and opt-in.
+3. Safe local storage visibility/cleanup and installed Steam discovery/launch integration.
+4. Capability-driven Bluetooth management, controller/system settings and Bazzite
+   deployment/update visibility through supported services.
+5. Previous AppImage retention, independent recovery and startup failure handling,
+   preserving authentication and existing Gaming Mode fallback.
+6. Run Linux, deterministic lifecycle/installer/recovery and native UI/package checks;
+   publish v0.4 with explicit capability boundaries, recovery and original Ally checklist.
+
+Automatic calibration, advanced providers/interpolation and remaining Xbox experience
+features remain tracked below; v0.4 is not a claim that every later roadmap phase is done.
+Audio DSP/profile/device expansion is last, regardless of historical phase numbering.
+
 ## Remote Play outside the home
 
 The [native WAN audit](REMOTE_PLAY_WAN_AUDIT.md) records the phone/browser comparison,
@@ -176,7 +202,7 @@ decode (`profiles.rs`); stream power-profile/TDP preferences and restore-on-exit
 also exist. Audit and extend these implementations rather than creating competing
 power managers. Any system change stays explicit, supported and reversible.
 
-### Phase three — audio experience
+### Phase three — audio experience (deferred to last by owner priority)
 
 - [ ] Diagnose application/PipeWire/mixer attenuation and existing speaker processing.
 - [ ] Optional realtime-safe Rust EQ/compression/dialogue/bass/stereo/preamp chain,

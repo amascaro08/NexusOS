@@ -2,6 +2,19 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased — v0.4 development
+
+Audio expansion is deferred to last by owner priority. The next milestone targets
+supported independent-shell management, recovery, Steam integration and explicit
+streaming power modes; v0.3.6 remains the current published baseline.
+
+- In progress: opt-in adaptive power trials, fixed Performance/Balanced/Endurance modes,
+  on-demand storage with reviewed artwork cleanup, previous-image retention and independent
+  startup recovery. [Power](docs/POWER_MODES.md), [storage](docs/STORAGE_MANAGEMENT.md),
+  [recovery](docs/RECOVERY.md). No original Ally efficiency gain is claimed.
+- Remaining before the milestone: Linux integration gates, supported Bluetooth/system
+  update visibility, installed Steam integration, final UI/package review and device checklist.
+
 ## 0.3.6 — 2026-12-04
 
 Add **passive battery discharge measurements** to Settings → System, providing a

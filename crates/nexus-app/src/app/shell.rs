@@ -28,8 +28,14 @@ type BootJob = Arc<parking_lot::Mutex<Option<Result<String, String>>>>;
 
 pub struct NexusShell {
     pub dashboard: Dashboard,
+    pub maintenance: crate::maintenance::Maintenance,
     pub consoles: ConsoleHandle,
     pub platform: Option<PlatformMonitor>,
+    pub adaptive_power: crate::power_policy::Adaptive,
+    last_power_status: String,
+    power_health: crate::power_policy::Health,
+    power_tick_at: Option<Instant>,
+    power_overlay: bool,
     pub rgb: Option<RgbController>,
     pub ambient: Option<Arc<AmbientSampler>>,
     pub sounds: UiSounds,
@@ -81,6 +87,8 @@ pub struct NexusShell {
     /// In-app updates (production only).
     pub updater: Option<crate::updater::Updater>,
     started: Instant,
+    startup_health_checked: bool,
+    startup_frames: u8,
     update_checked: bool,
     update_announced: bool,
     boot: crate::boot_session::BootSessionStatus,
@@ -96,8 +104,14 @@ impl NexusShell {
     pub fn detached() -> Self {
         Self {
             dashboard: Dashboard::new(),
+            maintenance: Default::default(),
             consoles: Handle::detached(ConsoleSnapshot::default()),
             platform: None,
+            adaptive_power: Default::default(),
+            last_power_status: String::new(),
+            power_health: Default::default(),
+            power_tick_at: None,
+            power_overlay: false,
             rgb: None,
             ambient: None,
             sounds: UiSounds::new(),
@@ -137,6 +151,8 @@ impl NexusShell {
             resume: None,
             updater: None,
             started: Instant::now(),
+            startup_health_checked: false,
+            startup_frames: 0,
             update_checked: false,
             update_announced: false,
             boot: Default::default(),
@@ -173,6 +189,7 @@ impl NexusShell {
             Arc::clone(&repaint),
         ));
         self.wifi = crate::wifi::spawn(Arc::clone(&repaint));
+        self.maintenance = crate::maintenance::Maintenance::spawn(Arc::clone(&repaint));
         self.platform = Some(PlatformMonitor::spawn(root.clone(), repaint));
         // Controller lighting is not offered: on current Bazzite InputPlumber owns the
         // ROG Ally's light rings and no colour route is available to other apps.
@@ -221,6 +238,14 @@ impl App {
         {
             self.nexus.intelligence.invalidate_observation();
         }
+        self.nexus.startup_frames = self.nexus.startup_frames.saturating_add(1);
+        if !self.nexus.startup_health_checked
+            && self.nexus.startup_frames >= 3
+            && self.nexus.started.elapsed() >= std::time::Duration::from_secs(20)
+        {
+            self.nexus.startup_health_checked = true;
+            crate::updater::confirm_startup_health();
+        }
         let settings = self.controllers.settings.read().clone();
         self.nexus.sounds.enabled = settings.ui_sounds;
         self.nexus.sounds.tick();
@@ -240,17 +265,38 @@ impl App {
 
         // Stream start/stop edges: power profile and the guide.
         let streaming = self.controllers.stream.with(|s| s.active);
+        self.nexus.maintenance.set_streaming(streaming);
         if streaming != self.nexus.was_streaming {
             self.nexus.was_streaming = streaming;
+            if !streaming && !self.nexus.adaptive_power.status.is_empty() {
+                self.nexus.last_power_status = format!(
+                    "Last session: {} Stream ended; the platform was asked to restore the original owned power limit.",
+                    self.nexus.adaptive_power.status
+                );
+            }
+            self.nexus.adaptive_power.reset();
+            self.nexus.power_health = Default::default();
+            self.nexus.power_tick_at = None;
+            self.nexus.power_overlay = false;
             if let Some(platform) = &self.nexus.platform {
-                if streaming && !settings.stream_power_profile.is_empty() {
+                if streaming
+                    && settings.power_mode == crate::power_policy::Mode::Manual
+                    && !settings.stream_power_profile.is_empty()
+                {
                     platform.send(PlatformCommand::SetProfile(
                         settings.stream_power_profile.clone(),
                     ));
                 } else if !streaming {
                     platform.send(PlatformCommand::RestoreProfile);
                 }
-                if streaming && settings.stream_tdp_watts > 0 {
+                if streaming && settings.power_mode != crate::power_policy::Mode::Manual {
+                    if let Some(watts) = platform
+                        .with(|p| p.tdp)
+                        .and_then(|l| settings.power_mode.fixed_watts(l))
+                    {
+                        platform.send(PlatformCommand::SetTdp(watts));
+                    }
+                } else if streaming && settings.stream_tdp_watts > 0 {
                     platform.send(PlatformCommand::SetTdp(settings.stream_tdp_watts));
                 } else if !streaming {
                     platform.send(PlatformCommand::RestoreTdp);
@@ -281,6 +327,7 @@ impl App {
         }
 
         // Connected: the stream's threads all exist now (audio starts with the stream).
+        self.power_tick(&settings);
         let connected = self.controllers.stream.with(|s| s.connected());
         if connected
             && !self.nexus.was_connected
@@ -446,6 +493,15 @@ impl App {
         while let Some(event) = self.nexus.sleep.as_ref().and_then(|w| w.poll()) {
             match event {
                 nexus_platform::sleep::SleepEvent::Suspending => {
+                    self.nexus.adaptive_power.reset();
+                    self.nexus.power_health = Default::default();
+                    self.nexus.power_tick_at = None;
+                    if self.controllers.settings.read().power_mode
+                        != crate::power_policy::Mode::Manual
+                        && let Some(platform) = &self.nexus.platform
+                    {
+                        platform.send(PlatformCommand::RestoreTdp);
+                    }
                     if let Some(platform) = &self.nexus.platform {
                         platform.send(PlatformCommand::ResetBatteryObservation);
                     }
@@ -466,6 +522,9 @@ impl App {
                     }
                 }
                 nexus_platform::sleep::SleepEvent::Resumed => {
+                    self.nexus.adaptive_power.reset();
+                    self.nexus.power_health = Default::default();
+                    self.nexus.power_tick_at = None;
                     if let Some(platform) = &self.nexus.platform {
                         platform.send(PlatformCommand::ResetBatteryObservation);
                     }
@@ -760,6 +819,7 @@ impl App {
         let stream = self.controllers.stream.read();
         let settings = self.controllers.settings.read().clone();
         let platform = self.nexus.platform.as_ref().map(|p| p.snapshot());
+        let maintenance = self.nexus.maintenance.read();
         let rgb_label = self
             .nexus
             .rgb
@@ -787,6 +847,7 @@ impl App {
                 user: &user,
                 consoles: &consoles,
                 platform: platform.as_ref(),
+                maintenance: &maintenance,
                 settings: &settings,
                 stream: &stream,
                 artwork: self.artwork.as_ref(),
@@ -800,6 +861,11 @@ impl App {
                 wifi: &wifi,
                 reporting_status: &reporting_status,
                 intelligence: &self.nexus.intelligence,
+                power_status: if stream.active {
+                    &self.nexus.adaptive_power.status
+                } else {
+                    &self.nexus.last_power_status
+                },
                 observations: &self.nexus.observations,
             };
             self.nexus.dashboard.show(ui, &cx)
@@ -1370,6 +1436,14 @@ impl App {
             DashAction::RestoreIntelligence => self.commit_adviser_change(ctx, true),
             DashAction::ApplyIntelligence => self.commit_adviser_change(ctx, false),
             DashAction::OpenAdvancedSettings => self.settings_open = true,
+            DashAction::Maintenance(command) => {
+                self.nexus
+                    .maintenance
+                    .set_streaming(self.controllers.stream.with(|s| s.active));
+                if let Err(error) = self.nexus.maintenance.send(command) {
+                    self.nexus.dashboard.show_toast(error, now);
+                }
+            }
             DashAction::Platform(command) => {
                 if let Some(p) = &self.nexus.platform {
                     p.send(command);
@@ -1931,6 +2005,99 @@ impl App {
                 reporter.send(crate::reporting::Command::Capture(Box::new(report.clone())));
             }
             self.nexus.last_stutter_report = Some(report);
+        }
+    }
+
+    fn power_tick(&mut self, settings: &AppSettings) {
+        let overlay = self.nexus.guide_open || self.nexus.minimised || self.settings_open;
+        let changed = overlay != self.nexus.power_overlay;
+        if settings.power_mode != crate::power_policy::Mode::Adaptive
+            || !self.controllers.stream.with(|s| s.active)
+            || (!changed
+                && self
+                    .nexus
+                    .power_tick_at
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1)))
+        {
+            return;
+        }
+        self.nexus.power_tick_at = Some(Instant::now());
+        self.nexus.power_overlay = overlay;
+        let Some(platform) = &self.nexus.platform else {
+            return;
+        };
+        let p = platform.snapshot();
+        let healthy = self.nexus.power_health.observe(
+            &self.controllers.stream.read(),
+            settings.preferred_frame_rate,
+        );
+        let fresh = p
+            .load_sampled_at
+            .is_some_and(|at| at.elapsed().as_secs_f64() <= 12.5)
+            && p.battery_sampled_at
+                .is_some_and(|at| at.elapsed().as_secs_f64() <= 12.5);
+        let thermal = p
+            .load
+            .highest_thermal_zone_celsius
+            .filter(|t| t.is_finite() && (-20.0..=125.0).contains(t));
+        let headroom = p
+            .load
+            .system_cpu_busy_percent
+            .is_some_and(|cpu| cpu.is_finite() && (0.0..50.0).contains(&cpu))
+            && p.load.amd_gpu_busy_percent.is_some_and(|gpu| gpu < 55)
+            && p.load
+                .cpu_pressure_some_avg10_percent
+                .is_some_and(|psi| psi.is_finite() && (0.0..5.0).contains(&psi))
+            && thermal.is_some_and(|t| t < 80.0);
+        let stable_draw = matches!(
+            p.battery_discharge.state,
+            nexus_platform::discharge::State::Estimate
+                | nexus_platform::discharge::State::MissingEnergy
+        );
+        let now = self.nexus.started.elapsed().as_secs_f64();
+        let evidence = crate::power_policy::Evidence {
+            now,
+            control: p.power_ack.and_then(|ack| {
+                ack.requested_at
+                    .checked_duration_since(self.nexus.started)
+                    .map(|dt| crate::power_policy::ControlAck {
+                        requested: dt.as_secs_f64(),
+                        watts: ack.watts,
+                        accepted: ack.accepted,
+                    })
+            }),
+            sample: p
+                .load_sampled_at
+                .and_then(|at| at.checked_duration_since(self.nexus.started))
+                .map_or(0.0, |dt| dt.as_secs_f64()),
+            fresh,
+            limits: p.tdp,
+            unplugged: p.battery.as_ref().is_some_and(|b| {
+                b.ac_online == Some(false)
+                    && b.state == nexus_platform::power::ChargeState::Discharging
+            }),
+            healthy,
+            headroom,
+            safe_to_restore: fresh && thermal.is_some_and(|t| t < 85.0),
+            battery_watts: stable_draw
+                .then_some(p.battery_discharge.mean_watts)
+                .flatten(),
+        };
+        if changed {
+            platform.send(PlatformCommand::ResetBatteryObservation);
+        }
+        let step = if overlay {
+            self.nexus.adaptive_power.pause(evidence)
+        } else {
+            self.nexus.adaptive_power.observe(evidence)
+        };
+        if let Some(step) = step {
+            tracing::info!(target: "Power", from_watts = step.expected, target_watts = step.watts, "adaptive streaming power request; not a battery-life measurement");
+            platform.send(PlatformCommand::AdaptiveTdp {
+                expected: step.expected,
+                watts: step.watts,
+                requested_at: Instant::now(),
+            });
         }
     }
 

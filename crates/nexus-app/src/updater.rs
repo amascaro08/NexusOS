@@ -173,6 +173,9 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The AppImage this process runs from, if it is one.
 pub fn running_appimage() -> Result<PathBuf, String> {
+    if std::env::var_os("NEXUSOS_RECOVERY").is_some() {
+        return Err("This is a recovery copy; use the installed main AppImage to update.".into());
+    }
     if std::env::var_os("FLATPAK_ID").is_some() {
         return Err(
             "Flatpak builds are updated by Flatpak (Discover, or `flatpak update`).".into(),
@@ -434,14 +437,21 @@ async fn install(
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("cannot download {}: {e}", asset.name))?;
+    const MAX_IMAGE: u64 = 256 * 1024 * 1024;
     let total = response.content_length().unwrap_or(0);
-    let mut data = Vec::with_capacity(total as usize);
+    if total > MAX_IMAGE {
+        return Err("Release AppImage exceeds the supported 256 MiB download limit".into());
+    }
+    let mut data = Vec::with_capacity(total.min(1024 * 1024) as usize);
     let mut last_report = 0u64;
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|e| format!("download interrupted: {e}"))?
     {
+        if data.len() as u64 + chunk.len() as u64 > MAX_IMAGE {
+            return Err("AppImage download exceeded 256 MiB; nothing installed".into());
+        }
         data.extend_from_slice(&chunk);
         let done = data.len() as u64;
         if done - last_report > 512 * 1024 || done == total {
@@ -470,32 +480,254 @@ async fn install(
         version: version.clone(),
     };
     repaint();
+    if data.get(..4) != Some(b"\x7fELF") {
+        return Err("Downloaded asset is not a Linux AppImage; nothing installed".into());
+    }
     let target = target.to_owned();
-    tokio::task::spawn_blocking(move || replace_appimage(&target, &data))
+    let health_supported = parse_version(tag).is_some_and(|v| v >= (0, 4, 0));
+    tokio::task::spawn_blocking(move || replace_appimage_checked(&target, &data, health_supported))
         .await
         .map_err(|e| e.to_string())??;
     Ok(version)
 }
 
+pub fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+fn sync_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(path)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Startup health is captured before opening the window. An older still-running
+/// process cannot acknowledge a newly downloaded image's health marker.
+struct StartupHealth {
+    target: PathBuf,
+    marker: Vec<u8>,
+    len: u64,
+    modified: std::time::SystemTime,
+    identity: Option<(u64, u64)>,
+}
+static STARTUP_HEALTH: parking_lot::Mutex<Option<StartupHealth>> = parking_lot::Mutex::new(None);
+fn pending_marker(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != 65 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(66);
+    std::fs::File::open(path)
+        .ok()?
+        .take(66)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() == 65
+        && bytes[64] == b'\n'
+        && bytes[..64]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b)))
+    .then_some(bytes)
+}
+fn file_identity(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+fn capture_health_for(target: PathBuf) -> Option<StartupHealth> {
+    use std::io::Read;
+    let marker = pending_marker(&sibling(&target, ".pending"))?;
+    let meta = std::fs::symlink_metadata(&target).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 256 * 1024 * 1024 {
+        return None;
+    }
+    let modified = meta.modified().ok()?;
+    let mut image = std::fs::File::open(&target)
+        .ok()?
+        .take(256 * 1024 * 1024 + 1);
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let n = image.read(&mut buffer).ok()?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    if marker != format!("{}\n", hex(&hash.finalize())).as_bytes() {
+        return None;
+    }
+    Some(StartupHealth {
+        target,
+        marker,
+        len: meta.len(),
+        modified,
+        identity: file_identity(&meta),
+    })
+}
+pub fn capture_startup_health() {
+    if let Ok(target) = running_appimage() {
+        *STARTUP_HEALTH.lock() = capture_health_for(target);
+    }
+}
+fn acknowledge_health(health: StartupHealth) -> std::io::Result<bool> {
+    let pending = sibling(&health.target, ".pending");
+    let unchanged = std::fs::symlink_metadata(&health.target).is_ok_and(|meta| {
+        meta.is_file()
+            && !meta.file_type().is_symlink()
+            && meta.len() == health.len
+            && meta.modified().ok() == Some(health.modified)
+            && file_identity(&meta) == health.identity
+    });
+    if !unchanged || pending_marker(&pending) != Some(health.marker) {
+        return Ok(false);
+    }
+    std::fs::remove_file(pending)?;
+    let _ = std::fs::remove_file(sibling(&health.target, ".pending.failures"));
+    sync_directory(health.target.parent().unwrap_or(Path::new(".")))?;
+    Ok(true)
+}
+/// Called after at least 20 seconds of native UI progress, not proof of streaming health.
+pub fn confirm_startup_health() {
+    let Some(health) = STARTUP_HEALTH.lock().take() else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("nexus-startup-health".into())
+        .spawn(move || {
+            if let Err(error) = acknowledge_health(health) {
+                tracing::warn!(target: LOG, "cannot acknowledge startup health: {error}");
+            }
+        });
+}
+
 /// Writes `data` next to `target`, makes it executable and renames it over `target`;
 /// then lets the new AppImage refresh an installed launcher and helpers.
+#[cfg(test)]
 fn replace_appimage(target: &Path, data: &[u8]) -> Result<(), String> {
+    replace_appimage_checked(target, data, true)
+}
+fn replace_appimage_checked(
+    target: &Path,
+    data: &[u8],
+    health_supported: bool,
+) -> Result<(), String> {
     use std::io::Write;
-    let tmp = target.with_extension("AppImage.new");
-    let write = || -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
+    let previous = sibling(target, ".previous");
+    let pending = sibling(target, ".pending");
+    if pending.try_exists().map_err(|e| e.to_string())? {
+        return Err("The previous update has not passed its startup check. Restart NexusOS before installing again, or use independent recovery.".into());
+    }
+    let old = std::fs::symlink_metadata(target).map_err(|e| e.to_string())?;
+    if !old.is_file() || old.file_type().is_symlink() {
+        return Err("Refusing to replace a symlink or non-file AppImage".into());
+    }
+    let parent = target.parent().ok_or("AppImage has no parent directory")?;
+    let required = (data.len() as u64)
+        .saturating_add(old.len())
+        .saturating_add(4 * 1024 * 1024);
+    #[cfg(target_os = "linux")]
+    if nexus_platform::storage_info::space(parent).is_none_or(|space| space.available < required) {
+        return Err("Cannot verify enough free space for the update and previous AppImage".into());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = required;
+    let tmp = sibling(target, ".new");
+    let backup_tmp = sibling(target, ".previous.new");
+    let marker_tmp = sibling(target, ".pending.new");
+    let mut created_image = false;
+    let mut created_backup = false;
+    let mut created_marker = false;
+    let mut write = || -> std::io::Result<()> {
+        use std::fs::OpenOptions;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o700);
+        }
+        let mut file = options.open(&tmp)?;
+        created_image = true;
+        file.write_all(data)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
         }
-        std::fs::rename(&tmp, target)
+        file.sync_all()?;
+        // A hard link retains the old inode cheaply without changing the running mount.
+        // Refuse stale staging paths rather than following or overwriting them.
+        std::fs::hard_link(target, &backup_tmp)?;
+        created_backup = true;
+        let backup = std::fs::symlink_metadata(&backup_tmp)?;
+        if !backup.is_file() || backup.file_type().is_symlink() || backup.len() != old.len() {
+            return Err(std::io::Error::other(
+                "AppImage changed while preparing its backup",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (old.dev(), old.ino()) != (backup.dev(), backup.ino()) {
+                return Err(std::io::Error::other("AppImage changed during backup"));
+            }
+        }
+        std::fs::rename(&backup_tmp, &previous)?;
+        // rename can be a successful no-op when both links already share an inode.
+        if backup_tmp.try_exists()? {
+            std::fs::remove_file(&backup_tmp)?;
+        }
+        created_backup = false;
+        // Builds before v0.4.0 cannot acknowledge startup health. Retain their
+        // previous copy but do not leave an impossible pending-health requirement.
+        if health_supported {
+            let mut marker_options = OpenOptions::new();
+            marker_options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                marker_options.mode(0o600);
+            }
+            let mut marker = marker_options.open(&marker_tmp)?;
+            created_marker = true;
+            writeln!(marker, "{}", hex(&Sha256::digest(data)))?;
+            marker.sync_all()?;
+            std::fs::rename(&marker_tmp, &pending)?;
+            created_marker = false;
+        }
+        sync_directory(parent)?;
+        std::fs::rename(&tmp, target)?;
+        created_image = false;
+        sync_directory(parent)?;
+        Ok(())
     };
     if let Err(e) = write() {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot write {}: {e}", target.display()));
+        if created_image {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        if created_backup {
+            let _ = std::fs::remove_file(&backup_tmp);
+        }
+        if created_marker {
+            let _ = std::fs::remove_file(&marker_tmp);
+        }
+        return Err(format!(
+            "Cannot install AppImage safely: {e}. Existing current/previous copies remain available; use recovery if needed."
+        ));
     }
     if installed_launcher().is_some() {
         let out = std::process::Command::new(target)
@@ -719,6 +951,100 @@ mod tests {
             Some(h)
         );
         assert_eq!(checksum_for("short  x", "x"), None);
+    }
+
+    #[test]
+    fn a_legacy_build_is_not_required_to_acknowledge_a_protocol_it_cannot_support() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("NexusOS.AppImage");
+        std::fs::write(&target, b"current").unwrap();
+        replace_appimage_checked(&target, b"legacy", false).unwrap();
+        assert!(!sibling(&target, ".pending").exists());
+        assert_eq!(
+            std::fs::read(sibling(&target, ".previous")).unwrap(),
+            b"current"
+        );
+    }
+    #[test]
+    fn backup_same_inode_after_recovery_does_not_strand_a_staging_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("NexusOS.AppImage");
+        std::fs::write(&target, b"restored").unwrap();
+        std::fs::hard_link(&target, sibling(&target, ".previous")).unwrap();
+        replace_appimage_checked(&target, b"next", false).unwrap();
+        assert!(!sibling(&target, ".previous.new").exists());
+        replace_appimage_checked(&target, b"next again", false).unwrap();
+        assert_eq!(
+            std::fs::read(sibling(&target, ".previous")).unwrap(),
+            b"next"
+        );
+    }
+
+    #[test]
+    fn retained_previous_and_startup_marker_require_the_new_image_to_be_acknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("NexusOS.AppImage");
+        std::fs::write(&target, b"known old").unwrap();
+        assert!(capture_health_for(target.clone()).is_none());
+        replace_appimage(&target, b"new candidate").unwrap();
+        assert_eq!(
+            std::fs::read(sibling(&target, ".previous")).unwrap(),
+            b"known old"
+        );
+        assert!(replace_appimage(&target, b"another").is_err());
+        let health = capture_health_for(target.clone()).unwrap();
+        assert!(acknowledge_health(health).unwrap());
+        assert!(!sibling(&target, ".pending").exists());
+        replace_appimage(&target, b"another").unwrap();
+        assert_eq!(
+            std::fs::read(sibling(&target, ".previous")).unwrap(),
+            b"new candidate"
+        );
+    }
+    #[test]
+    fn stale_health_and_malformed_markers_never_acknowledge_another_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("NexusOS.AppImage");
+        std::fs::write(&target, b"old").unwrap();
+        replace_appimage(&target, b"candidate").unwrap();
+        let health = capture_health_for(target.clone()).unwrap();
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&replacement, b"different image").unwrap();
+        std::fs::rename(&replacement, &target).unwrap();
+        assert!(!acknowledge_health(health).unwrap());
+        assert!(sibling(&target, ".pending").exists());
+        assert!(capture_health_for(target.clone()).is_none());
+        for marker in [b"short".as_slice(), &[b'x'; 65]] {
+            std::fs::write(sibling(&target, ".pending"), marker).unwrap();
+            assert!(capture_health_for(target.clone()).is_none());
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn staged_update_refuses_symlinks_without_overwriting_or_unlinking_their_targets() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("NexusOS.AppImage");
+        let victim = dir.path().join("private");
+        std::fs::write(&victim, b"keep").unwrap();
+        symlink(&victim, &target).unwrap();
+        assert!(replace_appimage(&target, b"new").is_err());
+        std::fs::remove_file(&target).unwrap();
+        std::fs::write(&target, b"old").unwrap();
+        for suffix in [".new", ".previous.new", ".pending.new"] {
+            let path = sibling(&target, suffix);
+            symlink(&victim, &path).unwrap();
+            assert!(replace_appimage(&target, b"new").is_err());
+            assert!(
+                std::fs::symlink_metadata(&path)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+            assert_eq!(std::fs::read(&target).unwrap(), b"old");
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
