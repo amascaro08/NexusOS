@@ -410,9 +410,64 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
 }
 
+/// UI-only motion policy. It never affects decoded video or streaming cadence.
+pub fn set_reduced_motion(ctx: &egui::Context, reduced: bool) {
+    let id = egui::Id::unique("nexus-reduced-motion");
+    if ctx.data(|d| d.get_temp::<bool>(id)) == Some(reduced) {
+        return;
+    }
+    let backup = egui::Id::unique("nexus-motion-style-backup");
+    if reduced {
+        let style = ctx.global_style();
+        ctx.data_mut(|d| d.insert_temp(backup, (style.animation_time, style.scroll_animation)));
+        ctx.global_style_mut(|s| {
+            s.animation_time = 0.0;
+            s.scroll_animation = egui::style::ScrollAnimation::none();
+        });
+    } else if let Some((animation, scroll)) =
+        ctx.data(|d| d.get_temp::<(f32, egui::style::ScrollAnimation)>(backup))
+    {
+        ctx.global_style_mut(|s| {
+            s.animation_time = animation;
+            s.scroll_animation = scroll;
+        });
+    }
+    ctx.data_mut(|d| d.insert_temp(id, reduced));
+}
+pub fn reduced_motion(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<bool>(egui::Id::unique("nexus-reduced-motion"))
+            .unwrap_or(false)
+    })
+}
+pub fn animate(ctx: &egui::Context, id: egui::Id, selected: bool, seconds: f32) -> f32 {
+    if reduced_motion(ctx) {
+        if selected { 1.0 } else { 0.0 }
+    } else {
+        ctx.animate_bool_with_time(id, selected, seconds)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduced_motion_has_immediate_states_without_requesting_animation_frames() {
+        let ctx = egui::Context::default();
+        let before = ctx.global_style().scroll_animation;
+        set_reduced_motion(&ctx, true);
+        assert_eq!(
+            ctx.global_style().scroll_animation,
+            egui::style::ScrollAnimation::none()
+        );
+        assert_eq!(animate(&ctx, egui::Id::unique("test"), true, 0.5), 1.0);
+        assert_eq!(animate(&ctx, egui::Id::unique("test"), false, 0.5), 0.0);
+        assert!(reduced_motion(&ctx));
+        set_reduced_motion(&ctx, false);
+        assert_eq!(ctx.global_style().scroll_animation, before);
+        assert!(!reduced_motion(&ctx));
+    }
 
     #[test]
     fn hex_colours_parse() {

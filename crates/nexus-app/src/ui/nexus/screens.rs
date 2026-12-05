@@ -90,11 +90,49 @@ fn status_line(ui: &mut Ui, text: &str, color: Color32) {
     ui.label(egui::RichText::new(text).color(color).size(15.0));
 }
 
+fn continue_playing(ui: &mut Ui, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    if cx.wake_pending {
+        info(
+            ui,
+            "Waiting to reconnect after wake. You can cancel or choose a different game.",
+        );
+        if row_button(ui, "Cancel wake reconnection", Icon::Close).clicked() {
+            actions.push(DashAction::CancelResumeWake);
+        }
+    }
+    if !cx.settings.smart_resume || cx.gaming_active {
+        return;
+    }
+    if let Some(record) = &cx.resume.record
+        && record.source.available_to(
+            if cx.authenticated {
+                cx.resume_owner
+            } else {
+                None
+            },
+            cx.settings.pc_streaming_enabled,
+        )
+    {
+        style::heading(ui, "Continue Playing");
+        info(ui, record.source.provider());
+        if row_button(
+            ui,
+            &format!("Continue: {}", record.source.label()),
+            Icon::Play,
+        )
+        .clicked()
+        {
+            actions.push(DashAction::ReviewResume);
+        }
+    }
+}
+
 // ----------------------------------------------------------------------------- home
 
 pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
     if !cx.authenticated {
         page(ui, "offline-home", |ui| {
+            continue_playing(ui, cx, actions);
             ui.heading("NexusOS offline");
             info(
                 ui,
@@ -115,6 +153,7 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
     let lib = cx.library;
     page(ui, "home", |ui| {
         ui.add_space(8.0);
+        continue_playing(ui, cx, actions);
         if cx.stream_minimised {
             let r = super::style::button(
                 ui,
@@ -1790,9 +1829,11 @@ pub enum SettingsSection {
     Diagnostics,
     Captures,
     Notifications,
+    Accessibility,
+    Continuity,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Network,
         Self::Bluetooth,
         Self::Streaming,
@@ -1808,6 +1849,8 @@ impl SettingsSection {
         Self::Diagnostics,
         Self::Captures,
         Self::Notifications,
+        Self::Accessibility,
+        Self::Continuity,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -1826,6 +1869,8 @@ impl SettingsSection {
             Self::Diagnostics => "About & diagnostics",
             Self::Captures => "Captures",
             Self::Notifications => "Notifications",
+            Self::Accessibility => "Accessibility",
+            Self::Continuity => "Smart Resume",
         }
     }
     fn description(self) -> &'static str {
@@ -1845,6 +1890,8 @@ impl SettingsSection {
             Self::Diagnostics => "Stutter reports, troubleshooting and app details",
             Self::Captures => "Source screenshots, preview and reviewed deletion",
             Self::Notifications => "Local history and Do Not Disturb",
+            Self::Accessibility => "Readable scale, reduced motion and dashboard artwork",
+            Self::Continuity => "Remember a connected session and review before reconnecting",
         }
     }
     fn icon(self) -> Icon {
@@ -1864,6 +1911,8 @@ impl SettingsSection {
             Self::Diagnostics => Icon::Gauge,
             Self::Captures => Icon::Monitor,
             Self::Notifications => Icon::Info,
+            Self::Accessibility => Icon::Touch,
+            Self::Continuity => Icon::Play,
         }
     }
 }
@@ -1966,6 +2015,60 @@ pub fn settings(
     page(ui, &page_id, |ui| {
         ui.set_max_width(900.0);
         info(ui, selected.description());
+        if selected == SettingsSection::Accessibility {
+            for (percent, label) in [
+                (100, "UI size: Standard"),
+                (110, "UI size: Larger"),
+                (120, "UI size: Largest"),
+            ] {
+                if option_row(
+                    ui,
+                    label,
+                    "Applies immediately; small windows retain a reachable layout.",
+                    s.ui_scale_percent == percent,
+                )
+                .clicked()
+                {
+                    s.ui_scale_percent = percent;
+                    changed = true;
+                }
+            }
+            if toggle_row(ui, "Reduced interface motion", s.reduced_motion).clicked() {
+                s.reduced_motion = !s.reduced_motion;
+                changed = true;
+            }
+            if toggle_row(ui, "Dynamic dashboard artwork", s.dashboard_artwork).clicked() {
+                s.dashboard_artwork = !s.dashboard_artwork;
+                changed = true;
+            }
+            info(
+                ui,
+                "Reduced motion removes interface transitions, without changing streamed video. Static backgrounds avoid dashboard hero-image work; game tiles remain visible. Endurance on battery also uses a static dashboard. Physical battery gains need measurement.",
+            );
+        }
+        if selected == SettingsSection::Continuity {
+            if toggle_row(ui, "Remember connected session", s.smart_resume).clicked() {
+                s.smart_resume = !s.smart_resume;
+                changed = true;
+            }
+            info(
+                ui,
+                "Optional local memory for the last successfully connected Xbox, cloud or PC session. Continue Playing always asks before connecting after app restart. Disabling removes the remembered session. This restores connectivity and settings, not remote game memory.",
+            );
+            info(ui, cx.resume.message);
+            if s.smart_resume && row_button(ui, "Forget remembered session", Icon::Close).clicked()
+            {
+                actions.push(DashAction::ForgetResume);
+            }
+            if toggle_row(ui, "Reconnect after sleep", s.sleep_reconnect).clicked() {
+                s.sleep_reconnect = !s.sleep_reconnect;
+                changed = true;
+            }
+            info(
+                ui,
+                "Wake reconnection waits for network and matching authentication, stops after one minute, and is cancelled by a new launch. A Continue Playing request after application restart always requires review.",
+            );
+        }
         if selected == SettingsSection::Captures {
             super::capture_panel::show(ui, &mut dash.capture_ui, cx.captures, actions);
         }
@@ -1973,12 +2076,24 @@ pub fn settings(
             let mut settings = cx.settings.clone();
             if toggle_row(ui, "Do Not Disturb", settings.notification_dnd).clicked() {
                 settings.notification_dnd = !settings.notification_dnd;
-                actions.push(DashAction::ApplySettings(settings));
+                actions.push(DashAction::ApplySettings(settings.clone()));
             }
             info(
                 ui,
                 "History stays in this app session. Routine connection toasts are suppressed during gameplay. Do Not Disturb hides all notification toasts, including battery warnings; history is retained.",
             );
+            for category in crate::notifications::Category::ALL {
+                if toggle_row(
+                    ui,
+                    &format!("{} toasts", category.label()),
+                    settings.notification_categories & category.bit() != 0,
+                )
+                .clicked()
+                {
+                    settings.notification_categories ^= category.bit();
+                    actions.push(DashAction::ApplySettings(settings.clone()));
+                }
+            }
             if row_button(ui, "Clear notification history", Icon::Close).clicked() {
                 actions.push(DashAction::ClearNotifications);
             }

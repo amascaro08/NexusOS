@@ -21,6 +21,8 @@ use crate::ui::nexus::{DashAction, DashCtx, DashNav, Dashboard, Tab};
 use crate::ui::pad_nav::NavAction;
 use crate::user_data;
 
+mod continuity;
+
 const LOG: &str = "Shell";
 
 /// The result slot of a running boot-session change.
@@ -70,6 +72,7 @@ pub struct NexusShell {
     was_online: bool,
     /// The window size (physical pixels) the zoom was last computed for.
     zoom_for: Option<egui::Vec2>,
+    zoom_preference: (u32, bool),
     last_focus: Option<egui::Id>,
     pending_since: Option<Instant>,
     exit: bool,
@@ -84,7 +87,7 @@ pub struct NexusShell {
     /// logind sleep notifications.
     pub sleep: Option<nexus_platform::sleep::SleepWatcher>,
     /// The stream ended for sleep, to restart after waking (and when the system woke).
-    resume: Option<(StreamCommand, Option<Instant>)>,
+    pub(super) resume: Option<(StreamCommand, Option<Instant>)>,
     /// In-app updates (production only).
     pub updater: Option<crate::updater::Updater>,
     started: Instant,
@@ -103,6 +106,14 @@ pub struct NexusShell {
     pub captures: crate::captures::Service,
     pub notifications: crate::notifications::Centre,
     capture_completion: u64,
+    pub smart: Option<crate::smart_resume::Service>,
+    pub resume_owner: Option<String>,
+    pub resume_review: Option<(Arc<crate::smart_resume::Record>, AppSettings)>,
+    pub(super) smart_recorded: bool,
+    smart_enabled: bool,
+    smart_start_attempted: bool,
+    resume_review_focus: bool,
+    wake_owner: Option<String>,
 }
 
 impl NexusShell {
@@ -146,6 +157,7 @@ impl NexusShell {
             load_retry: None,
             was_online: true,
             zoom_for: None,
+            zoom_preference: (0, false),
             last_focus: None,
             pending_since: None,
             exit: false,
@@ -170,6 +182,14 @@ impl NexusShell {
             captures: crate::captures::Service::new(),
             notifications: Default::default(),
             capture_completion: 0,
+            smart: None,
+            resume_owner: None,
+            resume_review: None,
+            smart_recorded: false,
+            smart_enabled: false,
+            smart_start_attempted: false,
+            resume_review_focus: false,
+            wake_owner: None,
         }
     }
 
@@ -269,8 +289,13 @@ impl App {
             crate::updater::confirm_startup_health();
         }
         let settings = self.controllers.settings.read().clone();
+        crate::theme::set_reduced_motion(ctx, settings.reduced_motion);
+        self.nexus
+            .notifications
+            .configure(settings.notification_categories);
         self.nexus.sounds.enabled = settings.ui_sounds;
         self.nexus.sounds.tick();
+        self.smart_resume_tick(ctx, &settings);
         self.pad_nav
             .set_system_config(crate::stream::system_button_config(&settings));
         self.apply_zoom(ctx, &settings);
@@ -601,12 +626,17 @@ impl App {
                             .dashboard
                             .restore_external_focus(ctx, pending.return_focus);
                     }
-                    if settings.sleep_reconnect && streaming {
+                    self.nexus.resume_review = None;
+                    self.nexus.resume = None;
+                    if streaming {
                         let last = self.controllers.stream.with(|s| s.last_start.clone());
+                        self.nexus.wake_owner = self.nexus.resume_owner.clone();
                         tracing::info!(target: LOG, "ending the stream before sleep");
                         self.controllers.stream.send(StreamCommand::ReleaseAll);
                         self.controllers.stream.send(StreamCommand::StopStreaming);
-                        self.nexus.resume = last.map(|c| (c, None));
+                        if settings.sleep_reconnect {
+                            self.nexus.resume = last.map(|c| (c, None));
+                        }
                     }
                 }
                 nexus_platform::sleep::SleepEvent::Resumed => {
@@ -622,9 +652,31 @@ impl App {
                 }
             }
         }
+        if !settings.sleep_reconnect || crate::local_game::status().active() {
+            self.nexus.resume = None;
+            self.nexus.wake_owner = None;
+        }
         let Some((command, Some(woke))) = &self.nexus.resume else {
             return;
         };
+        let pc = matches!(command, StreamCommand::StartPcStream { .. });
+        let account = self.nexus.resume_owner.as_deref();
+        if (!pc
+            && (self.nexus.wake_owner.is_none()
+                || (account.is_some() && account != self.nexus.wake_owner.as_deref())))
+            || (pc && !settings.pc_streaming_enabled)
+        {
+            self.nexus.resume = None;
+            self.nexus.wake_owner = None;
+            return;
+        }
+        let authenticated = pc
+            || (!self.guest
+                && self
+                    .controllers
+                    .session
+                    .with(|s| s.state == crate::state::AuthState::Authenticated)
+                && account == self.nexus.wake_owner.as_deref());
         let online = self
             .nexus
             .platform
@@ -632,16 +684,28 @@ impl App {
             .is_some_and(|p| p.with(|s| s.network.as_ref().is_some_and(|n| n.connected)));
         let waited = woke.elapsed();
         // Give Wi-Fi a moment even when sysfs already says "up"; give up after 60 s.
-        if waited.as_secs() > 60 {
+        if crate::smart_resume::wake_action(
+            waited,
+            online,
+            authenticated,
+            self.controllers.stream.with(|s| s.active),
+        ) == crate::smart_resume::WakeAction::Expired
+        {
             self.nexus.resume = None;
             let now = ctx.input(|i| i.time);
             self.nexus.dashboard.show_toast(
-                "No network after waking. Start the game again when you're online.",
+                "Wake reconnection stopped. Check network/sign-in, then choose Continue Playing or connect again.",
                 now,
             );
             return;
         }
-        if !(online && waited.as_secs() >= 3) {
+        if crate::smart_resume::wake_action(
+            waited,
+            online,
+            authenticated,
+            self.controllers.stream.with(|s| s.active),
+        ) != crate::smart_resume::WakeAction::Connect
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
             return;
         }
@@ -827,23 +891,23 @@ impl App {
     fn apply_zoom(&mut self, ctx: &egui::Context, settings: &AppSettings) {
         let fullscreen =
             settings.fullscreen || std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some();
-        if !fullscreen {
-            return;
-        }
+        let preference = (settings.ui_scale_percent.clamp(100, 120), fullscreen);
         let ppp = ctx.pixels_per_point();
         let screen = ctx.input(|i| i.viewport_rect());
         let physical = screen.size() * ppp;
         if physical.x < 1.0 || physical.y < 1.0 {
             return;
         }
-        if self
-            .nexus
-            .zoom_for
-            .is_some_and(|last| (last - physical).length() < 2.0)
+        if self.nexus.zoom_preference == preference
+            && self
+                .nexus
+                .zoom_for
+                .is_some_and(|last| (last - physical).length() < 2.0)
         {
             return;
         }
         self.nexus.zoom_for = Some(physical);
+        self.nexus.zoom_preference = preference;
         let native = ctx.input(|i| i.viewport().native_pixels_per_point.unwrap_or(1.0));
         if let Ok(v) = std::env::var("NEXUSOS_ZOOM")
             && let Ok(z) = v.parse::<f32>()
@@ -851,7 +915,12 @@ impl App {
             ctx.set_zoom_factor(z.clamp(0.2, 3.0));
             return;
         }
-        let zoom = ui_zoom(physical.x, physical.y, native);
+        let base = if fullscreen {
+            ui_zoom(physical.x, physical.y, native)
+        } else {
+            1.0
+        };
+        let zoom = accessible_zoom(base, physical.x, physical.y, native, preference.0);
         tracing::info!(
             target: LOG,
             "UI zoom {zoom:.2} for a {:.0}x{:.0} px window",
@@ -880,6 +949,9 @@ impl App {
     /// The dashboard (route `Library`) for one frame.
     pub(super) fn show_dashboard(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if self.nexus.resume_review.is_some() {
+            self.resume_review_window(&ctx);
+        }
         if self.nexus.observation_review.is_some() {
             self.observation_history_window(&ctx);
         }
@@ -944,6 +1016,19 @@ impl App {
             .map(|pc| pc.snapshot())
             .unwrap_or_default();
         let captures = self.nexus.captures.snapshot();
+        let resume = self
+            .nexus
+            .smart
+            .as_ref()
+            .map(|s| s.snapshot())
+            .unwrap_or_else(|| crate::smart_resume::Snapshot {
+                message: if settings.smart_resume && self.nexus.smart_start_attempted {
+                    "Session memory is unavailable. Toggle Remember off/on or restart to retry."
+                } else {
+                    ""
+                },
+                ..Default::default()
+            });
         let actions = library_handle.with(|library| {
             let user = user_handle.read();
             let cx = DashCtx {
@@ -960,6 +1045,9 @@ impl App {
                 maintenance: &maintenance,
                 pc: &pc,
                 captures: &captures,
+                resume: &resume,
+                resume_owner: self.nexus.resume_owner.as_deref(),
+                wake_pending: self.nexus.resume.is_some(),
                 notifications: &self.nexus.notifications,
                 settings: &settings,
                 stream: &stream,
@@ -1017,7 +1105,10 @@ impl App {
             );
             return;
         }
-        if self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some() {
+        if self.nexus.profile_launch.is_some()
+            || self.nexus.observation_review.is_some()
+            || self.nexus.resume_review.is_some()
+        {
             return;
         }
         let (kind, entry) = if clear {
@@ -1164,7 +1255,10 @@ impl App {
     fn commit_adviser_change(&mut self, ctx: &egui::Context, restore: bool) {
         let now = ctx.input(|i| i.time);
         let result = (|| -> Result<(), &'static str> {
-            if self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some() {
+            if self.nexus.profile_launch.is_some()
+                || self.nexus.observation_review.is_some()
+                || self.nexus.resume_review.is_some()
+            {
                 return Err("Finish the current review before changing advice settings.");
             }
             let current = self.controllers.settings.read().clone();
@@ -1382,6 +1476,17 @@ impl App {
             DashAction::Play(_) | DashAction::ConnectConsole { .. } | DashAction::WakeAndConnect(_)
         );
         if is_launch
+            || matches!(
+                &action,
+                DashAction::PlayPc { .. }
+                    | DashAction::Maintenance(crate::maintenance::Command::LaunchSteam(_))
+            )
+        {
+            self.nexus.resume = None;
+            self.nexus.wake_owner = None;
+            self.nexus.resume_review = None;
+        }
+        if is_launch
             && (self.guest
                 || !self
                     .controllers
@@ -1404,7 +1509,9 @@ impl App {
         }
         if !bypass_profile
             && is_launch
-            && (self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some())
+            && (self.nexus.profile_launch.is_some()
+                || self.nexus.observation_review.is_some()
+                || self.nexus.resume_review.is_some())
         {
             return;
         }
@@ -1430,6 +1537,10 @@ impl App {
             }
         }
         let now = ctx.input(|i| i.time);
+        if is_launch {
+            self.nexus.resume = None;
+            self.nexus.wake_owner = None;
+        }
         if is_launch && crate::local_game::status().active() {
             self.nexus.dashboard.show_toast(
                 "Close the local Steam game before starting an Xbox stream.",
@@ -1591,6 +1702,30 @@ impl App {
                     .captures
                     .command(command, Arc::new(move || repaint_ctx.request_repaint()));
             }
+            DashAction::ReviewResume => {
+                if !self.nexus.guide_open
+                    && !self.settings_open
+                    && !self.profile_busy()
+                    && self.controllers.settings.read().smart_resume
+                    && let Some(record) =
+                        self.nexus.smart.as_ref().and_then(|s| s.snapshot().record)
+                {
+                    self.nexus.resume_review =
+                        Some((record, self.controllers.settings.read().clone()));
+                    self.nexus.resume_review_focus = true;
+                    self.pad_nav.suspend();
+                }
+            }
+            DashAction::ForgetResume => {
+                self.nexus.resume_review = None;
+                if let Some(service) = &self.nexus.smart {
+                    service.forget();
+                }
+            }
+            DashAction::CancelResumeWake => {
+                self.nexus.resume = None;
+                self.nexus.wake_owner = None;
+            }
             DashAction::ClearNotifications => self.nexus.notifications.clear(),
             DashAction::PcCancel => {
                 if let Some(pc) = &self.nexus.pc {
@@ -1632,6 +1767,8 @@ impl App {
                 app_id,
                 title_name,
             } => {
+                self.nexus.resume = None;
+                self.nexus.wake_owner = None;
                 if self.controllers.settings.read().pc_streaming_enabled
                     && !self.controllers.stream.with(|s| s.active)
                     && !crate::local_game::status().active()
@@ -1896,6 +2033,8 @@ impl App {
                 self.pad_nav.suspend();
             }
             GuideAction::Disconnect => {
+                self.nexus.resume = None;
+                self.nexus.wake_owner = None;
                 self.nexus.guide_open = false;
                 self.nexus.minimised = false;
                 self.controllers.stream.send(StreamCommand::StopStreaming);
@@ -2038,7 +2177,10 @@ impl App {
         action: NavAction,
     ) -> Option<egui::Key> {
         let streaming = self.controllers.stream.with(|s| s.active);
-        if self.nexus.profile_launch.is_some() || self.nexus.observation_review.is_some() {
+        if self.nexus.profile_launch.is_some()
+            || self.nexus.observation_review.is_some()
+            || self.nexus.resume_review.is_some()
+        {
             return None;
         }
         match action {
@@ -2633,6 +2775,13 @@ pub(super) fn ui_zoom(w: f32, h: f32, native: f32) -> f32 {
     wanted / native.max(0.1)
 }
 
+fn accessible_zoom(base: f32, w: f32, h: f32, native: f32, percent: u32) -> f32 {
+    let wanted = base * percent.clamp(100, 120) as f32 / 100.0;
+    // Keep the controller shell reachable even in a small internal Gamescope mode.
+    let limit = (w / 960.0).min(h / 480.0) / native.max(0.1);
+    wanted.min(limit.max(base)).clamp(0.2, 3.0)
+}
+
 fn profile_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let response = ui.add_sized([ui.available_width(), 42.0], egui::Button::new(label));
     crate::ui::focus_nav::register(ui, &response);
@@ -2707,6 +2856,54 @@ mod zoom_tests {
         snapshot.write().error.clear();
         app.retry_failed_loads(&ctx);
         assert_eq!(app.nexus.load_retry, None);
+    }
+
+    #[test]
+    fn accessibility_zoom_keeps_small_modes_reachable() {
+        assert!((accessible_zoom(1.5, 1920.0, 1080.0, 1.0, 120) - 1.8).abs() < 0.001);
+        assert_eq!(accessible_zoom(1.0, 960.0, 540.0, 1.0, 120), 1.0);
+        assert!((accessible_zoom(0.5, 1920.0, 1080.0, 3.0, 120) - 0.6).abs() < 0.001);
+    }
+    #[test]
+    fn wake_intent_is_cancelled_by_new_launch_preference_or_account_change() {
+        for mode in ["launch", "disabled", "account", "pc-disabled", "cancel"] {
+            let (fixture, mut app, _, _) = connection_fixture();
+            let ctx = egui::Context::default();
+            app.nexus.resume_owner = crate::smart_resume::account_binding("current");
+            app.nexus.wake_owner = app.nexus.resume_owner.clone();
+            app.nexus.resume = Some((
+                StreamCommand::StartHomeStream {
+                    server_id: "A".into(),
+                    console_name: "Xbox".into(),
+                },
+                Some(Instant::now() - std::time::Duration::from_secs(5)),
+            ));
+            let mut settings = fixture.controllers.settings.read().clone();
+            match mode {
+                "launch" => app.dash_action(
+                    &ctx,
+                    DashAction::Play(nexus_proto::models::LibraryCard {
+                        title_id: "cloud".into(),
+                        ..Default::default()
+                    }),
+                ),
+                "disabled" => settings.sleep_reconnect = false,
+                "account" => app.nexus.resume_owner = crate::smart_resume::account_binding("other"),
+                "pc-disabled" => {
+                    app.nexus.resume = Some((
+                        StreamCommand::StartPcStream {
+                            host_id: "a".repeat(32),
+                            app_id: 1,
+                            title_name: "PC".into(),
+                        },
+                        Some(Instant::now()),
+                    ))
+                }
+                _ => app.dash_action(&ctx, DashAction::CancelResumeWake),
+            }
+            app.handle_sleep(&ctx, &settings, false);
+            assert!(app.nexus.resume.is_none(), "{mode}");
+        }
     }
 
     #[test]

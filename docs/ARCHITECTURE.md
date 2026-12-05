@@ -270,3 +270,21 @@ suppresses routine gameplay toasts. Do Not Disturb is persisted; history is not.
 `pc_recovery::Recovery` is a deterministic bounded policy; HostCore cancels/joins the
 old native session and resets shared media before an internal fresh attempt. Public
 provider admission checks remain in force. Setup failures do not recursively retry.
+
+## Connected-session continuity and interface policy (v0.7)
+
+`smart_resume::Service` starts only after Remember is enabled, performs bounded private
+bookmark I/O on a sleeping worker and publishes an Arc snapshot. Connected video
+triggers one save; failed launches are not remembered. The record contains no tokens,
+URLs or network addresses and never enters diagnostics. Xbox ownership is an opaque
+binding from the authenticated user-hash claim, cleared on sign-out; PC is scoped to
+the existing private saved-host identity. Continuation resolves current availability,
+reviews an immutable settings baseline and persists before applying supported setup
+requests. `app/shell/continuity.rs` handles UI and source admission. No restart auto-launch.
+
+Wake intent is ephemeral, account/provider constrained, explicitly cancellable and
+bounded to one minute. Existing platform observations provide readiness; there is no
+new network probe/poll. UI motion policy is distinct from video scheduling. Scaling
+retains small-window layout bounds. Static/Endurance-on-battery backgrounds skip hero
+requests/rendering without changing stream quality. Toast categories retain bounded
+history independently of display preferences. [Use and limits](SMART_RESUME.md).

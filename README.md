@@ -56,6 +56,9 @@ instructions accompany each [release](CHANGELOG.md); battery improvements remain
   input and rumble, live diagnostics.
 * **NexusOS guide** during play: return to game, go Home without ending the stream,
   volume, brightness, performance profile, diagnostics, disconnect.
+* **Optional Smart Resume and accessibility.** Review a remembered connected session
+  from Home; choose readable UI sizes, reduced motion and static backgrounds.
+  [Resume](docs/SMART_RESUME.md) · [interface controls](docs/ACCESSIBILITY.md).
 * **Captures and notifications.** Guide screenshots, a controller-friendly local gallery,
   reviewed deletion and session notification history with Do Not Disturb.
   [Scope and limits](docs/CAPTURES_AND_NOTIFICATIONS.md).

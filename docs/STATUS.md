@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-12-05 · implementation version 0.6.0_
+_Last reviewed: 2026-12-05 · implementation version 0.7.0_
 
 v0.4.1 is published with native adapter power review/confirmation and cancellable
 Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five
@@ -11,12 +11,15 @@ tagged release and all five downloaded asset digests verified. It adds opt-in na
 PC streaming, private pairing/trust and reversible Native/FSR image presets using the
 existing media/input paths. Real Sunshine-PC/original-Ally acceptance remains pending.
 
-v0.6.0 adds source-frame screenshots and reviewed capture-gallery actions, bounded
-local notifications/Do Not Disturb and conservative established-PC reconnection.
-Local workspace tests, strict Clippy, 24 packaging checks and native UI visual review
-pass. Exact-head Linux/package gates must pass before publication (PR #31 and GitHub
-Actions record their results). No capture, playback, energy or latency acceptance is
-inferred from simulation. [Scope and limits](CAPTURES_AND_NOTIFICATIONS.md).
+v0.6.0 is published (PR #31): screenshots/gallery, bounded local notifications and
+conservative native PC recovery. All five downloadable assets were verified.
+
+v0.7.0 adds optional private account-bound Smart Resume, reviewed continuation,
+guarded wake recovery, UI sizing/reduced motion/static artwork and category toast
+preferences. Local validation passes 1,236 workspace tests (5 intentionally ignored), strict
+Clippy/formatting, 24 packaging checks and native UI visual review. Exact-head
+Linux/package gates are required before merge/tag; GitHub Actions/PR record results. Physical Ally acceptance and measured energy
+remain separate. [Resume](SMART_RESUME.md), [accessibility](ACCESSIBILITY.md).
 
 v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive
 experimental/opt-in), on-demand storage with reviewed artwork cleanup, offline access,
@@ -276,7 +279,8 @@ live-service validation · 🚧 in progress · ⏳ planned
   yet verified on the Ally. The default path copies VA-API frames through system memory.
 * Remote Play cannot start a specific game on the console (not a Remote Play capability).
 * No TURN relay: some strict-NAT networks can't do out-of-home Remote Play.
-* Display refresh-rate switching is not exposed. TDP control needs steamos-manager
+* Refresh changes require a detected supported, restorable interface; unsupported
+  sessions expose no active switching control. TDP control needs steamos-manager
   (Bazzite 45+); not yet verified on the Ally.
 * Flatpak: no system volume control, no direct LED access, no installers (documented).
 * Steam Gaming Mode keeps Command Center/Armoury Crate; use View+Menu or M1 there.

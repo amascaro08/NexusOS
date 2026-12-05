@@ -49,3 +49,10 @@ UI errors/guide feedback remain visible independently of Do Not Disturb.
 Xbox friends/achievements, notification audio and recording/replay remain later work.
 New audio enhancement remains deferred. Test the current-version checklist in
 [CHANGELOG.md](../CHANGELOG.md) before relying on capture or PC recovery on the Ally.
+
+## Category controls — v0.7
+
+Settings → Notifications now has per-category toast switches in addition to Do Not
+Disturb. Disabling a toast category keeps its events in the same bounded session
+history and removes a currently visible toast from that category. Battery includes
+critical warnings; leave it enabled to see those popups. See [interface controls](ACCESSIBILITY.md).

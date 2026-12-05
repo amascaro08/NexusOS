@@ -9,6 +9,15 @@ pub enum Category {
     Update,
 }
 impl Category {
+    pub const ALL: [Self; 4] = [Self::Capture, Self::Connection, Self::Battery, Self::Update];
+    pub fn bit(self) -> u8 {
+        match self {
+            Self::Capture => 1,
+            Self::Connection => 2,
+            Self::Battery => 4,
+            Self::Update => 8,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Capture => "Capture",
@@ -27,13 +36,23 @@ pub struct Notice {
 #[derive(Default)]
 pub struct Centre {
     pub history: VecDeque<Notice>,
-    toast: Option<(&'static str, f64)>,
+    toast: Option<(Category, &'static str, f64)>,
+    disabled: u8,
     last: Option<(Category, &'static str, f64)>,
     active: bool,
     connected: bool,
     battery_level: u8,
 }
 impl Centre {
+    pub fn configure(&mut self, enabled: u8) {
+        self.disabled = !enabled & 15;
+        if self
+            .toast
+            .is_some_and(|(category, _, _)| self.disabled & category.bit() != 0)
+        {
+            self.toast = None;
+        }
+    }
     pub fn push(
         &mut self,
         category: Category,
@@ -58,8 +77,8 @@ impl Centre {
             time: chrono::Local::now().format("%H:%M").to_string(),
         });
         self.last = Some((category, text, now));
-        if !dnd && !suppress {
-            self.toast = Some((text, now + 4.0));
+        if !dnd && !suppress && self.disabled & category.bit() == 0 {
+            self.toast = Some((category, text, now + 4.0));
         }
     }
     pub fn observe(
@@ -126,7 +145,7 @@ impl Centre {
             self.toast = None;
             return;
         }
-        let Some((text, until)) = self.toast else {
+        let Some((_, text, until)) = self.toast else {
             return;
         };
         if now >= until {
@@ -149,6 +168,23 @@ impl Centre {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn category_preferences_suppress_only_toasts_and_clear_disabled_visible_toasts() {
+        let mut c = Centre::default();
+        c.configure(Category::Battery.bit());
+        c.push(Category::Capture, "Saved", 0.0, false, false);
+        assert!(c.toast.is_none());
+        assert_eq!(c.history.len(), 1);
+        c.push(Category::Battery, "Low", 1.0, false, false);
+        assert!(c.toast.is_some());
+        c.configure(0);
+        assert!(c.toast.is_none());
+        assert_eq!(c.history.len(), 2);
+        c.configure(15);
+        c.push(Category::Capture, "Saved", 2.0, false, false);
+        assert!(c.toast.is_some());
+    }
+
     #[test]
     fn bounded_deduplicated_and_do_not_disturb_retains_history() {
         let mut c = Centre::default();

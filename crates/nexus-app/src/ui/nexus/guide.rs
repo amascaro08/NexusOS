@@ -466,9 +466,7 @@ impl Guide {
 fn row_button(ui: &mut Ui, width: f32, icon: Icon, label: &str) -> egui::Response {
     let (rect, response) = style::target(ui, vec2(width, 48.0), label);
     let sel = response.has_focus() || response.hovered();
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("s"), sel, 0.1);
+    let t = crate::theme::animate(ui.ctx(), response.id.with("s"), sel, 0.1);
     let fill = crate::ui::kit::mix(style::TILE, Color32::from_rgb(0xe8, 0xec, 0xea), t);
     let fg = if t > 0.5 { style::BG } else { TEXT };
     ui.painter()

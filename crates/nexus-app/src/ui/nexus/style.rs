@@ -55,9 +55,7 @@ pub fn tint_from(rgb: Option<nexus_platform::color::Rgb>) -> Color32 {
 /// The white focus outline used on every focused element, slightly outside `rect`.
 pub fn focus_outline(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
     if response.has_focus() {
-        let t = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("pulse"), true, 0.15);
+        let t = crate::theme::animate(ui.ctx(), response.id.with("pulse"), true, 0.15);
         ui.painter().rect_stroke(
             rect.expand(2.0 + t),
             CornerRadius::same(radius.saturating_add(3)),
@@ -100,9 +98,7 @@ pub fn button(ui: &mut Ui, text: &str, icon: Option<Icon>, primary: bool, height
     let width = (text_w + icon_w + height * 0.9).max(height * 2.6);
     let (rect, response) = target(ui, vec2(width, height), text);
     let selected = response.has_focus() || response.hovered();
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("sel"), selected, 0.12);
+    let t = crate::theme::animate(ui.ctx(), response.id.with("sel"), selected, 0.12);
     let (base, hot, fg) = if primary {
         (GREEN, GREEN_BRIGHT, Color32::WHITE)
     } else {

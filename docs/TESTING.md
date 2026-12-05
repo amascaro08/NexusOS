@@ -1,5 +1,16 @@
 # Testing
 
+## v0.7 continuity and accessibility acceptance
+
+Use the v0.7.0 Ally checklist and rollback in [CHANGELOG](../CHANGELOG.md).
+Tests cover bounded/private bookmark persistence, account/provider/source guards,
+malformed/linked/oversized data, ordered worker completion, explicit review/cancel,
+stale source/settings and failed-write protection, wake gates/deadline/new-intent
+cancellation, UI-scale bounds, controller navigation, static-background request
+suppression and category notification preferences. Native screenshots include the
+actual continuation review at Largest size and new Settings categories. These are
+software/fixture results, not real account/Ally energy or suspend acceptance.
+
 ## v0.6 capture, notification and continuity acceptance
 
 Use the v0.6.0 Ally checklist and risks/rollback in [CHANGELOG](../CHANGELOG.md).

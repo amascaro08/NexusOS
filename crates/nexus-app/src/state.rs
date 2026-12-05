@@ -488,6 +488,11 @@ pub struct AppSettings {
     /// Experimental native Sunshine provider; no host requests while disabled.
     pub pc_streaming_enabled: bool,
     pub notification_dnd: bool,
+    pub notification_categories: u8,
+    pub smart_resume: bool,
+    pub ui_scale_percent: u32,
+    pub reduced_motion: bool,
+    pub dashboard_artwork: bool,
     /// Before the system sleeps, end the stream cleanly; after waking, reconnect.
     pub sleep_reconnect: bool,
     /// Experimental: show VA-API frames without copying them through system memory.
@@ -563,6 +568,11 @@ impl Default for AppSettings {
             local_steam_enabled: false,
             pc_streaming_enabled: false,
             notification_dnd: false,
+            notification_categories: 15,
+            smart_resume: false,
+            ui_scale_percent: 100,
+            reduced_motion: false,
+            dashboard_artwork: true,
             sleep_reconnect: true,
             zero_copy_video: false,
             update_check: true,

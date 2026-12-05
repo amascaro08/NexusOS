@@ -490,14 +490,42 @@ impl App {
             }, "session event");
             services.handle_session_event(&event, &self.controllers.library);
             match event {
-                SessionEvent::Authenticated(_) | SessionEvent::TokensRestored(_) => self
-                    .nexus
-                    .consoles
-                    .send(crate::consoles::ConsoleCommand::Refresh),
-                SessionEvent::SignedOut => self
-                    .nexus
-                    .consoles
-                    .send(crate::consoles::ConsoleCommand::Forget),
+                SessionEvent::Authenticated(tokens) => {
+                    let owner = crate::smart_resume::account_binding(&tokens.web_token_uhs);
+                    if self.nexus.resume_owner.is_some()
+                        && self.nexus.resume_owner != owner
+                        && self.controllers.stream.with(|s| s.active && !s.is_pc)
+                    {
+                        self.controllers.stream.send(StreamCommand::ReleaseAll);
+                        self.controllers.stream.send(StreamCommand::StopStreaming);
+                        self.nexus.smart_recorded = true;
+                        self.nexus.resume = None;
+                    }
+                    self.nexus.resume_owner = owner;
+                    self.nexus.resume_review = None;
+                    self.nexus
+                        .consoles
+                        .send(crate::consoles::ConsoleCommand::Refresh);
+                }
+                SessionEvent::TokensRestored(_) => {
+                    self.nexus.resume_owner = None;
+                    self.nexus
+                        .consoles
+                        .send(crate::consoles::ConsoleCommand::Refresh);
+                }
+                SessionEvent::SignedOut => {
+                    if self.controllers.stream.with(|s| s.active && !s.is_pc) {
+                        self.controllers.stream.send(StreamCommand::ReleaseAll);
+                        self.controllers.stream.send(StreamCommand::StopStreaming);
+                        self.nexus.smart_recorded = true;
+                    }
+                    self.nexus.resume_owner = None;
+                    self.nexus.resume_review = None;
+                    self.nexus.resume = None;
+                    self.nexus
+                        .consoles
+                        .send(crate::consoles::ConsoleCommand::Forget);
+                }
             }
         }
     }
@@ -672,7 +700,10 @@ impl App {
             Route::DeviceCode => self.device_code.show(ui, &self.controllers.session),
             Route::Library => self.show_dashboard(ui),
         }
-        if std::mem::take(&mut self.pad_menu) && route == Route::Library {
+        if std::mem::take(&mut self.pad_menu)
+            && route == Route::Library
+            && self.nexus.resume_review.is_none()
+        {
             self.settings_open = !self.settings_open;
         }
         if self.settings_open {
@@ -767,6 +798,9 @@ impl App {
                 NavAction::Back if testing => continue,
                 NavAction::Back => Key::Escape,
                 NavAction::Menu => {
+                    if self.nexus.resume_review.is_some() {
+                        continue;
+                    }
                     self.pad_menu = true;
                     continue;
                 }
@@ -1310,6 +1344,178 @@ mod tests {
             SettingsStore::in_memory(AppSettings::default()),
         );
         (fixture, app)
+    }
+
+    #[test]
+    fn continue_playing_is_account_bound_reviewed_and_controller_accessible() {
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        fixture.controllers.settings.write().smart_resume = true;
+        let owner = crate::smart_resume::account_binding("owner").unwrap();
+        let record = crate::smart_resume::Record::connected(
+            &StreamCommand::StartHomeStream {
+                server_id: "A".into(),
+                console_name: "Living Room".into(),
+            },
+            Some(&owner),
+            &AppSettings::default(),
+        )
+        .unwrap();
+        app.nexus.smart = Some(crate::smart_resume::Service::fixture(record));
+        app.nexus.resume_owner = Some(owner);
+        let (handle, consoles, _) = Handle::new(crate::consoles::ConsoleSnapshot {
+            loaded_once: true,
+            consoles: vec![crate::consoles::ConsoleEntry {
+                server_id: "A".into(),
+                name: "Living Room".into(),
+                remote_play: true,
+                power_state: "On".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        app.nexus.consoles = handle;
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        assert!(fixture.stream_commands.try_recv().is_err());
+        h.get_by_label("Continue: Living Room").click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Cancel continuation");
+        h.get_by_label("Connect using current settings");
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        drop(h);
+        assert!(app.nexus.resume_review.is_none());
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Continue: Living Room").click_accesskit();
+        h.run_steps(3);
+        // Availability changing after review opens prevents an obsolete launch.
+        consoles.write().consoles.clear();
+        h.run_steps(3);
+        assert!(fixture.stream_commands.try_recv().is_err());
+        h.get_by_label("The remembered Xbox is unavailable. Refresh or choose another console.");
+        drop(h);
+        app.nexus.resume_owner = crate::smart_resume::account_binding("other");
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        assert!(h.query_by_label("Continue: Living Room").is_none());
+        drop(h);
+        assert!(app.nexus.resume_review.is_none());
+    }
+    #[test]
+    fn continuation_launches_only_after_confirmation_and_failed_restore_does_not_launch() {
+        for failed_write in [false, true] {
+            let (fixture, mut app) = detached(AuthState::Authenticated);
+            fixture.controllers.settings.write().smart_resume = true;
+            let owner = crate::smart_resume::account_binding("owner").unwrap();
+            let saved = AppSettings {
+                resolution_profile: "720p".into(),
+                ..Default::default()
+            };
+            let record = crate::smart_resume::Record::connected(
+                &StreamCommand::StartHomeStream {
+                    server_id: "A".into(),
+                    console_name: "Xbox".into(),
+                },
+                Some(&owner),
+                &saved,
+            )
+            .unwrap();
+            app.nexus.smart = Some(crate::smart_resume::Service::fixture(record));
+            app.nexus.resume_owner = Some(owner);
+            let (consoles, _, _) = Handle::new(crate::consoles::ConsoleSnapshot {
+                loaded_once: true,
+                consoles: vec![crate::consoles::ConsoleEntry {
+                    server_id: "A".into(),
+                    name: "Xbox".into(),
+                    remote_play: true,
+                    power_state: "On".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            app.nexus.consoles = consoles;
+            let dir = tempfile::tempdir().unwrap();
+            if failed_write {
+                let blocker = dir.path().join("file");
+                fs::write(&blocker, b"blocker").unwrap();
+                app.settings_store = SettingsStore::at(blocker.join("settings.json"));
+            }
+            let mut h = harness(&mut app);
+            h.run_steps(3);
+            assert!(fixture.stream_commands.try_recv().is_err());
+            h.get_by_label("Continue: Xbox").click_accesskit();
+            h.run_steps(3);
+            h.get_by_label(if failed_write {
+                "Restore saved setup and connect"
+            } else {
+                "Connect using current settings"
+            })
+            .click_accesskit();
+            h.run_steps(3);
+            let commands: Vec<_> = fixture.stream_commands.try_iter().collect();
+            assert_eq!(
+                commands.iter().any(
+                    |c| matches!(c,StreamCommand::StartHomeStream{server_id,..} if server_id=="A")
+                ),
+                !failed_write
+            );
+            assert_eq!(
+                fixture.controllers.settings.read().resolution_profile,
+                "1080p"
+            );
+        }
+    }
+    #[test]
+    fn static_dashboard_does_not_request_hero_images() {
+        struct Count(std::sync::Arc<AtomicU64>);
+        impl ArtworkSource for Count {
+            fn request(
+                &self,
+                _: &[String],
+                kind: crate::artwork::ArtworkKind,
+                _: u32,
+            ) -> crate::ui::widgets::ArtworkState {
+                if kind == crate::artwork::ArtworkKind::Hero {
+                    self.0.fetch_add(1, Ordering::Relaxed);
+                }
+                crate::ui::widgets::ArtworkState::Failed
+            }
+        }
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        let library = smoke_library();
+        let card = library.all_items[0].clone();
+        *fixture.library.write() = library;
+        fixture.controllers.settings.write().dashboard_artwork = false;
+        let count = Arc::new(AtomicU64::new(0));
+        app.artwork = Box::new(Count(count.clone()));
+        app.nexus.dashboard.note_selected(&card);
+        let mut h = harness(&mut app);
+        h.run_steps(4);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn accessibility_controls_scale_and_remain_reachable_with_reduced_motion() {
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        app.nexus.dashboard.open_settings_section(
+            &egui::Context::default(),
+            crate::ui::nexus::screens::SettingsSection::Accessibility,
+        );
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Reduced interface motion").click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("UI size: Largest").click_accesskit();
+        h.run_steps(4);
+        assert!(fixture.controllers.settings.read().reduced_motion);
+        assert_eq!(fixture.controllers.settings.read().ui_scale_percent, 120);
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        h.get_by_label("Dynamic dashboard artwork")
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(!fixture.controllers.settings.read().dashboard_artwork);
     }
 
     #[test]
@@ -2795,6 +3001,45 @@ mod tests {
     }
 
     #[test]
+    fn account_change_or_signout_stops_xbox_streams_without_stopping_offline_pc() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (pc, signout) in [(false, false), (false, true), (true, true)] {
+            let services = Services::with_parts(
+                Arc::new(FakeTransport::new()),
+                Arc::new(MemoryTokenStore::new()),
+                Arc::new(NullTransport::new()),
+                runtime.handle().clone(),
+            );
+            let (fixture, mut app) = detached(AuthState::Authenticated);
+            fixture.stream.write().active = true;
+            fixture.stream.write().is_pc = pc;
+            app.nexus.resume_owner = crate::smart_resume::account_binding("before");
+            let (tx, rx) = crossbeam_channel::unbounded();
+            app.attach_services(services, rx);
+            tx.send(if signout {
+                SessionEvent::SignedOut
+            } else {
+                SessionEvent::Authenticated(Box::new(nexus_xbox::auth::StreamTokens {
+                    web_token_uhs: "after".into(),
+                    ..Default::default()
+                }))
+            })
+            .unwrap();
+            app.drain_session_events();
+            let commands: Vec<_> = fixture.stream_commands.try_iter().collect();
+            assert_eq!(
+                commands
+                    .iter()
+                    .any(|c| matches!(c, StreamCommand::StopStreaming)),
+                !pc
+            );
+            if signout {
+                assert!(app.nexus.resume_owner.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn authenticated_event_updates_credentials_and_refreshes_library() {
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let services = Services::with_parts(
@@ -3437,6 +3682,64 @@ mod tests {
             true,
             true,
         );
+        {
+            let owner = crate::smart_resume::account_binding("synthetic-owner").unwrap();
+            let record = crate::smart_resume::Record::connected(
+                &StreamCommand::StartHomeStream {
+                    server_id: "F400".into(),
+                    console_name: "Living Room".into(),
+                },
+                Some(&owner),
+                &AppSettings::default(),
+            )
+            .unwrap();
+            app.nexus.guide_open = false;
+            app.nexus.resume_owner = Some(owner);
+            app.nexus.smart = Some(crate::smart_resume::Service::fixture(record));
+            {
+                let mut s = fixture.controllers.settings.write();
+                s.smart_resume = true;
+                s.ui_scale_percent = 120;
+                s.reduced_motion = true;
+            }
+            app.nexus
+                .dashboard
+                .set_tab(&egui::Context::default(), Tab::Home);
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(theme::apply)
+                .allow_missing_glyphs()
+                .wgpu()
+                .build_ui(|ui| app.show_in(ui));
+            h.run_steps(4);
+            h.render()
+                .unwrap()
+                .save(out.join("continue-home-large.png"))
+                .unwrap();
+            h.get_by_label("Continue: Living Room").click_accesskit();
+            h.run_steps(4);
+            h.render()
+                .unwrap()
+                .save(out.join("continue-review-large.png"))
+                .unwrap();
+            for _ in 0..4 {
+                focus_nav::move_focus(&h.ctx, focus_nav::Direction::Down);
+                h.run_steps(3);
+            }
+            assert!(
+                h.get_by_label("Forget this remembered session")
+                    .is_focused()
+            );
+            h.render()
+                .unwrap()
+                .save(out.join("continue-review-actions-large.png"))
+                .unwrap();
+            assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+            drop(h);
+            *fixture.controllers.settings.write() = AppSettings::default();
+        }
         for section in crate::ui::nexus::screens::SettingsSection::ALL {
             if section == crate::ui::nexus::screens::SettingsSection::Intelligence {
                 let cfg = AppSettings {
