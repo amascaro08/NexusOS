@@ -1788,9 +1788,11 @@ pub enum SettingsSection {
     Updates,
     Account,
     Diagnostics,
+    Captures,
+    Notifications,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Network,
         Self::Bluetooth,
         Self::Streaming,
@@ -1804,6 +1806,8 @@ impl SettingsSection {
         Self::Updates,
         Self::Account,
         Self::Diagnostics,
+        Self::Captures,
+        Self::Notifications,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -1820,6 +1824,8 @@ impl SettingsSection {
             Self::Updates => "Updates",
             Self::Account => "Account",
             Self::Diagnostics => "About & diagnostics",
+            Self::Captures => "Captures",
+            Self::Notifications => "Notifications",
         }
     }
     fn description(self) -> &'static str {
@@ -1837,6 +1843,8 @@ impl SettingsSection {
             Self::Updates => "Version, download progress and restart",
             Self::Account => "Your Microsoft account and sign-out",
             Self::Diagnostics => "Stutter reports, troubleshooting and app details",
+            Self::Captures => "Source screenshots, preview and reviewed deletion",
+            Self::Notifications => "Local history and Do Not Disturb",
         }
     }
     fn icon(self) -> Icon {
@@ -1854,6 +1862,8 @@ impl SettingsSection {
             Self::Updates => Icon::Refresh,
             Self::Account => Icon::SignOut,
             Self::Diagnostics => Icon::Gauge,
+            Self::Captures => Icon::Monitor,
+            Self::Notifications => Icon::Info,
         }
     }
 }
@@ -1906,17 +1916,20 @@ pub fn settings(
     let selected = selected.unwrap();
     ui.horizontal(|ui| {
         ui.add_space(style::PAD);
-        let back_label = if selected == SettingsSection::Bluetooth
-            && (dash.bluetooth_forget.is_some() || dash.bluetooth_power_off.is_some())
-        {
-            "Back to Bluetooth"
-        } else if selected == SettingsSection::Storage && dash.cleanup_review {
-            "Back to storage"
-        } else if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
-            "All profiles"
-        } else {
-            "All settings"
-        };
+        let back_label =
+            if selected == SettingsSection::Captures && dash.capture_ui.view_key().0.is_some() {
+                "Back"
+            } else if selected == SettingsSection::Bluetooth
+                && (dash.bluetooth_forget.is_some() || dash.bluetooth_power_off.is_some())
+            {
+                "Back to Bluetooth"
+            } else if selected == SettingsSection::Storage && dash.cleanup_review {
+                "Back to storage"
+            } else if selected == SettingsSection::Profiles && dash.profile_review.is_some() {
+                "All profiles"
+            } else {
+                "All settings"
+            };
         let back = style::button(ui, back_label, Some(Icon::Settings), false, 40.0);
         if dash.profile_enter_focus {
             crate::ui::focus_nav::focus_target(ui.ctx(), back.id);
@@ -1953,6 +1966,31 @@ pub fn settings(
     page(ui, &page_id, |ui| {
         ui.set_max_width(900.0);
         info(ui, selected.description());
+        if selected == SettingsSection::Captures {
+            super::capture_panel::show(ui, &mut dash.capture_ui, cx.captures, actions);
+        }
+        if selected == SettingsSection::Notifications {
+            let mut settings = cx.settings.clone();
+            if toggle_row(ui, "Do Not Disturb", settings.notification_dnd).clicked() {
+                settings.notification_dnd = !settings.notification_dnd;
+                actions.push(DashAction::ApplySettings(settings));
+            }
+            info(
+                ui,
+                "History stays in this app session. Routine connection toasts are suppressed during gameplay. Do Not Disturb hides all notification toasts, including battery warnings; history is retained.",
+            );
+            if row_button(ui, "Clear notification history", Icon::Close).clicked() {
+                actions.push(DashAction::ClearNotifications);
+            }
+            if cx.notifications.history.is_empty() {
+                info(ui, "No notifications yet.");
+            }
+            for notice in cx.notifications.history.iter().rev() {
+                ui.label(format!("{} · {}", notice.time, notice.category.label()));
+                ui.label(notice.text);
+                ui.separator();
+            }
+        }
         if selected == SettingsSection::Bluetooth {
             bluetooth_panel(ui, dash, cx, actions);
         }

@@ -11,7 +11,29 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
-## Current owner priority — target v0.5.0
+## Current owner priority — target v0.6.0
+
+Updated 2026-12-05: v0.5.0 is published (PR #30). The owner authorised
+continuing through a completed v0.6 release. Audio enhancement remains last.
+
+- [x] On-demand source-frame screenshots, bounded background PNG encoding and
+  a controller-accessible gallery with preview and reviewed deletion.
+- [x] Bounded local notification history, Do Not Disturb and session/battery/update
+  events using existing observations, without new idle polling or uploads.
+- [x] Bounded native PC reconnection with fresh launch credentials and explicit
+  cancellation; preserve working Xbox recovery and input isolation.
+- [x] Deterministic privacy/filesystem/lifecycle/navigation tests and native visual
+  review. Current-version Ally tests and previous-version recovery are in CHANGELOG.
+- Publication policy: exact-head Linux CI and AppImage/Flatpak preflight must pass
+  before merging/tagging; verify all downloadable asset digests afterward. Release
+  and job results are recorded in GitHub Actions/PR #31.
+
+Hardware acceptance is separate. Screenshots are the decoded source picture;
+recording/replay, social notifications and PC discovery remain later increments.
+No claimed battery savings without physical measurements. Screenshot work occurs
+only on an explicit request; gallery inspection is on demand.
+
+### Previous milestone — v0.5.0
 
 Updated 2026-12-05: the owner requested continuing until v0.5.0 is ready. Keep
 new audio expansion last. Complete incremental controller/system-management work,
@@ -34,9 +56,10 @@ v0.5.0 software scope (release/package gates and hardware acceptance are separat
   publication; verify all published assets/checksums afterward.
 - [ ] Actual Sunshine-PC/original-Ally streaming, quality and energy acceptance.
 
-Further v0.5.x work: PC discovery/Wake-on-LAN/automatic recovery, broader provider
+Further provider work: PC discovery/Wake-on-LAN, broader provider
 integration, measured GPU-budget policies and image-only optical-flow experiments.
-Do not mark these or the whole evolution brief complete from the initial v0.5 release.
+Initial bounded established-session recovery is added in v0.6. Do not mark remaining
+provider work or the whole evolution brief complete from these releases.
 Audio enhancement remains last. [PC scope](PC_STREAMING.md), [image scope/research](IMAGE_ENHANCEMENT.md).
 
 ### Previous milestone — v0.4.0

@@ -45,12 +45,11 @@ impl Preset {
         if settings.upscaler != "fsr" {
             return None;
         }
-        [Self::Gentle, Self::Crisp].into_iter().find(|preset| {
-            let mut expected = settings.clone();
-            preset.apply(&mut expected);
-            settings.upscale_height == expected.upscale_height
-                && settings.sharpness == expected.sharpness
-        })
+        match (settings.upscale_height, settings.sharpness) {
+            (1080, 1.0) => Some(Self::Gentle),
+            (1440, 0.5) => Some(Self::Crisp),
+            _ => None,
+        }
     }
 }
 #[cfg(test)]

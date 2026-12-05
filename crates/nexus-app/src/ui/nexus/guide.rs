@@ -16,6 +16,9 @@ pub enum GuideAction {
     SendXboxButton,
     ToggleDiagnostics,
     MarkStutter,
+    Screenshot,
+    Captures,
+    Notifications,
     SetVolume(f32),
     SetBrightness(f32),
     ConfirmRefresh,
@@ -270,6 +273,11 @@ impl Guide {
                         &mut action,
                     );
                 }
+                if stream.is_some_and(|s| s.connected() && s.video_frame_serial > 0) {
+                    row(ui, Icon::Monitor, "Take screenshot", GuideAction::Screenshot, &mut action);
+                }
+                row(ui, Icon::Library, "Capture gallery", GuideAction::Captures, &mut action);
+                row(ui, Icon::Info, "Notifications", GuideAction::Notifications, &mut action);
                 if streaming && !stream.is_some_and(|s| s.is_pc) {
                     row(
                         ui,
@@ -548,6 +556,40 @@ fn slider(ui: &mut Ui, width: f32, label: &str, value: &mut f32) -> (egui::Id, O
 mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn capture_actions_require_recent_stream_state_and_are_controller_reachable() {
+        let mut guide = Guide::default();
+        guide.on_open();
+        let stream = StreamSnapshot {
+            active: true,
+            lifecycle: nexus_proto::streaming_types::StreamLifecycleState::Connected,
+            video_frame_serial: 1,
+            ..Default::default()
+        };
+        let settings = AppSettings::default();
+        let mut actions = Vec::new();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280.0, 720.0))
+            .with_context_setup(crate::theme::apply)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                if let Some(action) =
+                    guide.show(ui, Some(&stream), None, &settings, "Player", "12:34")
+                {
+                    actions.push(action);
+                }
+                crate::ui::focus_nav::end_frame(ui.ctx());
+            });
+        h.run_steps(3);
+        h.get_by_label("Take screenshot").click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Capture gallery");
+        h.get_by_label("Notifications");
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        drop(h);
+        assert!(actions.contains(&GuideAction::Screenshot));
+    }
 
     #[test]
     fn guide_pages_keep_resume_and_mark_feedback_reachable() {

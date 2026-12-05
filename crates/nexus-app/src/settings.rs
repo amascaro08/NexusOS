@@ -206,6 +206,7 @@ struct NexusGroup {
     power_mode: Option<String>,
     local_steam_enabled: Option<bool>,
     pc_streaming_enabled: Option<bool>,
+    notification_dnd: Option<bool>,
     intelligence_enabled: Option<bool>,
     intelligence_preference: Option<String>,
 }
@@ -282,6 +283,7 @@ impl SettingsFile {
                 power_mode: Some(s.power_mode.id().into()),
                 local_steam_enabled: Some(s.local_steam_enabled),
                 pc_streaming_enabled: Some(s.pc_streaming_enabled),
+                notification_dnd: Some(s.notification_dnd),
                 intelligence_enabled: Some(s.intelligence_enabled),
                 intelligence_preference: Some(s.intelligence_preference.id().into()),
             },
@@ -375,6 +377,7 @@ impl SettingsFile {
             profile_bindings: self.nexus.profile_bindings,
             local_steam_enabled: self.nexus.local_steam_enabled.unwrap_or(false),
             pc_streaming_enabled: self.nexus.pc_streaming_enabled.unwrap_or(false),
+            notification_dnd: self.nexus.notification_dnd.unwrap_or(false),
             power_mode: crate::power_policy::Mode::from_id(
                 self.nexus.power_mode.as_deref().unwrap_or("manual"),
             ),
@@ -730,6 +733,7 @@ mod tests {
             power_mode: crate::power_policy::Mode::Adaptive,
             local_steam_enabled: true,
             pc_streaming_enabled: true,
+            notification_dnd: true,
             sleep_reconnect: false,
             zero_copy_video: true,
             update_check: false,

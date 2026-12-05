@@ -6,7 +6,8 @@ pub struct Space {
     pub total: u64,
     pub available: u64,
 }
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+#[allow(clippy::useless_conversion)] // libc fields differ in width between Unix targets.
 pub fn space(path: &Path) -> Option<Space> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -17,16 +18,16 @@ pub fn space(path: &Path) -> Option<Space> {
     }
     // SAFETY: successful statvfs initialized the complete result.
     let value = unsafe { value.assume_init() };
-    let unit = value.f_frsize;
-    let total = value.f_blocks.checked_mul(unit)?;
-    let available = value.f_bavail.checked_mul(unit)?;
+    let unit = u64::from(value.f_frsize);
+    let total = u64::from(value.f_blocks).checked_mul(unit)?;
+    let available = u64::from(value.f_bavail).checked_mul(unit)?;
     (unit > 0 && total > 0 && available <= total).then_some(Space { total, available })
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 pub fn space(_: &Path) -> Option<Space> {
     None
 }
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[test]

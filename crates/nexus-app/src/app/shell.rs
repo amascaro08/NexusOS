@@ -100,6 +100,9 @@ pub struct NexusShell {
     /// Wi-Fi settings (NetworkManager).
     pub wifi: crate::wifi::WifiHandle,
     pub pc: Option<crate::pc_hosts::Service>,
+    pub captures: crate::captures::Service,
+    pub notifications: crate::notifications::Centre,
+    capture_completion: u64,
 }
 
 impl NexusShell {
@@ -164,6 +167,9 @@ impl NexusShell {
             export_job: None,
             wifi: Handle::detached(Default::default()),
             pc: None,
+            captures: crate::captures::Service::new(),
+            notifications: Default::default(),
+            capture_completion: 0,
         }
     }
 
@@ -379,6 +385,37 @@ impl App {
             platform.send(PlatformCommand::BoostStreamThreads);
         }
         self.nexus.was_connected = connected;
+        let battery = self
+            .nexus
+            .platform
+            .as_ref()
+            .and_then(|p| p.with(|s| s.battery.clone()));
+        self.nexus.notifications.observe(
+            streaming,
+            connected,
+            battery.as_ref(),
+            ctx.input(|i| i.time),
+            settings.notification_dnd,
+        );
+        let (completion, saved) = self.nexus.captures.completion();
+        if completion != self.nexus.capture_completion {
+            self.nexus.capture_completion = completion;
+            self.nexus.notifications.push(
+                crate::notifications::Category::Capture,
+                if saved {
+                    "Screenshot saved — Guide › Capture gallery"
+                } else {
+                    "Screenshot failed — check Captures in Settings"
+                },
+                ctx.input(|i| i.time),
+                settings.notification_dnd,
+                false,
+            );
+        }
+        self.nexus
+            .notifications
+            .paint(ctx, ctx.input(|i| i.time), settings.notification_dnd);
+
         let preview = self
             .nexus
             .platform
@@ -463,14 +500,18 @@ impl App {
             } else if !self.nexus.update_checked && settings.update_check {
                 ctx.request_repaint_after(std::time::Duration::from_secs(1));
             }
-            if let crate::updater::UpdateStatus::Available { version, .. } = updater.status()
-                && !self.nexus.update_announced
-                && !streaming
+            if matches!(
+                updater.status(),
+                crate::updater::UpdateStatus::Available { .. }
+            ) && !self.nexus.update_announced
             {
                 self.nexus.update_announced = true;
-                self.nexus.dashboard.show_toast(
-                    format!("NexusOS {version} is available — Settings › Updates"),
+                self.nexus.notifications.push(
+                    crate::notifications::Category::Update,
+                    "NexusOS update available — Settings › Updates",
                     now,
+                    settings.notification_dnd,
+                    streaming,
                 );
             }
         }
@@ -902,6 +943,7 @@ impl App {
             .as_ref()
             .map(|pc| pc.snapshot())
             .unwrap_or_default();
+        let captures = self.nexus.captures.snapshot();
         let actions = library_handle.with(|library| {
             let user = user_handle.read();
             let cx = DashCtx {
@@ -917,6 +959,8 @@ impl App {
                 platform: platform.as_ref(),
                 maintenance: &maintenance,
                 pc: &pc,
+                captures: &captures,
+                notifications: &self.nexus.notifications,
                 settings: &settings,
                 stream: &stream,
                 artwork: self.artwork.as_ref(),
@@ -1541,6 +1585,13 @@ impl App {
             DashAction::RestoreIntelligence => self.commit_adviser_change(ctx, true),
             DashAction::ApplyIntelligence => self.commit_adviser_change(ctx, false),
             DashAction::OpenAdvancedSettings => self.settings_open = true,
+            DashAction::Capture(command) => {
+                let repaint_ctx = ctx.clone();
+                self.nexus
+                    .captures
+                    .command(command, Arc::new(move || repaint_ctx.request_repaint()));
+            }
+            DashAction::ClearNotifications => self.nexus.notifications.clear(),
             DashAction::PcCancel => {
                 if let Some(pc) = &self.nexus.pc {
                     pc.cancel();
@@ -1864,6 +1915,58 @@ impl App {
                         pressed: false,
                     });
                 });
+            }
+            GuideAction::Screenshot => {
+                if let Some(frame) = self.stream_view.capture_frame() {
+                    let repaint_ctx = ctx.clone();
+                    if !self
+                        .nexus
+                        .captures
+                        .save(frame, Arc::new(move || repaint_ctx.request_repaint()))
+                    {
+                        self.nexus.notifications.push(
+                            crate::notifications::Category::Capture,
+                            "Capture action already running — please wait",
+                            ctx.input(|i| i.time),
+                            settings.notification_dnd,
+                            false,
+                        );
+                    }
+                } else {
+                    self.nexus.notifications.push(
+                        crate::notifications::Category::Capture,
+                        "No recent video frame available for capture",
+                        ctx.input(|i| i.time),
+                        settings.notification_dnd,
+                        false,
+                    );
+                }
+                self.resume_stream(&ctx);
+            }
+            GuideAction::Captures | GuideAction::Notifications => {
+                let gallery = action == GuideAction::Captures;
+                self.nexus.guide_open = false;
+                self.nexus.minimised = stream.active;
+                self.controllers
+                    .stream
+                    .send(StreamCommand::SetInputFocused(false));
+                self.controllers.stream.send(StreamCommand::ReleaseAll);
+                self.nexus.dashboard.open_settings_section(
+                    &ctx,
+                    if gallery {
+                        crate::ui::nexus::screens::SettingsSection::Captures
+                    } else {
+                        crate::ui::nexus::screens::SettingsSection::Notifications
+                    },
+                );
+                if gallery {
+                    let repaint_ctx = ctx.clone();
+                    self.nexus.captures.command(
+                        crate::captures::Command::Refresh,
+                        Arc::new(move || repaint_ctx.request_repaint()),
+                    );
+                }
+                self.pad_nav.suspend();
             }
             GuideAction::MarkStutter => self.nexus.stutter.mark(ctx.input(|i| i.time)),
             GuideAction::ToggleDiagnostics => self

@@ -36,6 +36,8 @@ finish-args:
   - --system-talk-name=net.hadess.PowerProfiles
   # Handheld Daemon's API token (RGB on hhd-based Bazzite releases).
   - --filesystem=/tmp/hhd:ro
+  # User-requested captures only; no access to the rest of Pictures or home.
+  - --filesystem=xdg-pictures/NexusOS:create
   # Battery/network/backlight/LED status (read only).
   - --filesystem=/sys/class/power_supply:ro
   - --filesystem=/sys/class/backlight:ro

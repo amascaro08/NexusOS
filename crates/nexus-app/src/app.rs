@@ -1313,6 +1313,58 @@ mod tests {
     }
 
     #[test]
+    fn capture_preview_delete_review_and_notifications_are_controller_accessible() {
+        use crate::ui::nexus::screens::SettingsSection;
+        use crate::ui::nexus::{DashNav, Tab};
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        let id = "NexusOS-20261205-120000-000000000.png".to_owned();
+        app.nexus.captures = crate::captures::Service::fixture(crate::captures::Snapshot {
+            loaded: true,
+            entries: Arc::new(vec![crate::captures::Entry {
+                id: id.clone(),
+                bytes: 4096,
+            }]),
+            preview: Some((
+                id.clone(),
+                Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::GREEN)),
+            )),
+            ..Default::default()
+        });
+        let ctx = egui::Context::default();
+        app.nexus
+            .dashboard
+            .open_settings_section(&ctx, SettingsSection::Captures);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label(&format!("{id} · 0.0 MiB")).click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Review deletion").click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Keep screenshot");
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+        drop(h);
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Back to gallery");
+        assert!(h.query_by_label("Delete screenshot permanently").is_none());
+        drop(h);
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert_eq!(app.nexus.dashboard.tab(), Tab::Settings);
+        assert!(app.nexus.dashboard.settings_section.is_none());
+        app.nexus
+            .dashboard
+            .open_settings_section(&ctx, SettingsSection::Notifications);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Do Not Disturb").click_accesskit();
+        h.run_steps(3);
+        assert!(fixture.controllers.settings.read().notification_dnd);
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+    }
+
+    #[test]
     fn pc_library_opt_in_and_back_are_available_without_microsoft_login() {
         use crate::ui::nexus::{DashNav, Tab};
         let (fixture, mut app) = detached(AuthState::Unauthenticated);
@@ -3234,6 +3286,7 @@ mod tests {
         use crate::ui::nexus::Tab;
         let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens");
         std::fs::create_dir_all(&out).unwrap();
+        crate::ui::nexus::capture_panel::render_fixtures(&out);
         // Synthetic states of the actual System battery panel, not hardware results.
         for case in ["stable", "variable", "charging", "stale", "no-energy"] {
             let (mut battery, mut observation) = battery_fixture();
@@ -3370,6 +3423,20 @@ mod tests {
                 Err(e) => panic!("render failed: {e}"),
             }
         }
+        app.nexus.notifications.push(
+            crate::notifications::Category::Capture,
+            "Screenshot saved — Guide › Capture gallery",
+            0.0,
+            true,
+            false,
+        );
+        app.nexus.notifications.push(
+            crate::notifications::Category::Connection,
+            "Stream connected",
+            11.0,
+            true,
+            true,
+        );
         for section in crate::ui::nexus::screens::SettingsSection::ALL {
             if section == crate::ui::nexus::screens::SettingsSection::Intelligence {
                 let cfg = AppSettings {

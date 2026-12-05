@@ -1,5 +1,15 @@
 # Testing
 
+## v0.6 capture, notification and continuity acceptance
+
+Use the v0.6.0 Ally checklist and risks/rollback in [CHANGELOG](../CHANGELOG.md).
+Automated coverage includes source-colour PNG roundtrips, dimensions, bounded scan,
+unsafe/symlink/hardlink rejection, malformed preview, worker completion/busy admission,
+controller gallery/delete Back, persisted Do Not Disturb, notification/battery edges,
+PC retry budgets, stable-video rearming, preparation-failure stop and user cancellation.
+Native screenshot rendering covers Settings → Captures/Notifications as real panels.
+Hardware capture/readback, power and real PC reconnection remain owner acceptance.
+
 ## v0.5 native PC and image changes
 
 Run the workspace and packaging suites plus the release's explicit Ally checklist.

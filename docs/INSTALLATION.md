@@ -153,3 +153,12 @@ Use `nexusos-recovery status`, `previous` or `restore-previous` if startup fails
 filesystem hard-link requirements and settings/auth preservation. Close NexusOS before
 reset/cleanup/uninstall operations. Flatpak remains managed by Flatpak rather than
 AppImage self-update/recovery.
+
+### Capture folder permission (v0.6)
+
+Flatpak grants read/write/create access only to `xdg-pictures/NexusOS`, using the
+supported [filesystem permission syntax](https://docs.flatpak.org/en/latest/sandbox-permissions-reference.html).
+Screenshots are stored in its private `Screenshots` subfolder; the rest of Pictures
+and home are not granted. AppImage uses the same XDG Pictures location. Existing
+unsafe/shared capture-folder permissions produce a local error, not automatic
+permission changes. See [capture limits](CAPTURES_AND_NOTIFICATIONS.md).
