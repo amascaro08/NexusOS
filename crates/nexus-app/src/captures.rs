@@ -47,6 +47,8 @@ pub struct Snapshot {
 }
 #[derive(Default)]
 pub struct Service {
+    #[cfg(test)]
+    passive_fixture: bool,
     root: Option<PathBuf>,
     snapshot: Arc<RwLock<Snapshot>>,
     busy: Arc<AtomicBool>,
@@ -64,6 +66,7 @@ impl Service {
     #[cfg(test)]
     pub(crate) fn fixture(snapshot: Snapshot) -> Self {
         Self {
+            passive_fixture: true,
             snapshot: Arc::new(RwLock::new(snapshot)),
             ..Default::default()
         }
@@ -76,6 +79,12 @@ impl Service {
         self.snapshot.read().clone()
     }
     pub fn command(&self, command: Command, repaint: crate::state::Repaint) {
+        // UI fixtures supply a fixed snapshot. Real async I/O is exercised separately;
+        // frame stepping must not race an unrelated background fixture completion.
+        #[cfg(test)]
+        if self.passive_fixture {
+            return;
+        }
         let _ = self.run(None, Some(command), repaint);
     }
     pub fn save(&self, frame: Arc<Frame>, repaint: crate::state::Repaint) -> bool {
