@@ -11,7 +11,28 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
-## Current owner priority — target v0.6.0
+## Current owner priority — target v0.7.0
+
+Updated 2026-12-05: v0.6.0 is published (PR #31), with all five downloads verified.
+The owner authorised continuing through a completed v0.7 release. Audio remains last.
+
+- [x] Optional private, account-bound connected-session memory and a reviewed Home
+  Continue Playing flow, rechecking source availability and settings before launch.
+- [x] Cancellable sleep/wake recovery that respects authentication, new user intent,
+  network readiness and local-game/provider constraints.
+- [x] Controller-friendly UI scaling, reduced motion and static dashboard backgrounds;
+  avoid background artwork work in Endurance on battery without changing video quality.
+- [x] Notification-category toast preferences with bounded local history retained.
+- [x] Local persistence/privacy/lifecycle/navigation tests, 24 packaging checks and
+  native visual review. Hardware tests and v0.6.0 recovery are in CHANGELOG.
+- Publication requires exact-head Linux CI and AppImage/Flatpak preflight before
+  merge/tag, then verification of all downloadable release assets.
+
+Hardware acceptance remains separate. Resume restores connectivity/context, not remote
+memory. No automatic launch after application restart. Each release includes Ally tests
+and rollback. No measured battery or latency gains are inferred from simulations.
+
+### Previous milestone — v0.6.0
 
 Updated 2026-12-05: v0.5.0 is published (PR #30). The owner authorised
 continuing through a completed v0.6 release. Audio enhancement remains last.

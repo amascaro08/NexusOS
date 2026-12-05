@@ -69,6 +69,9 @@ pub struct DashCtx<'a> {
     pub maintenance: &'a crate::maintenance::Snapshot,
     pub pc: &'a crate::pc_hosts::Snapshot,
     pub captures: &'a crate::captures::Snapshot,
+    pub resume: &'a crate::smart_resume::Snapshot,
+    pub resume_owner: Option<&'a str>,
+    pub wake_pending: bool,
     pub notifications: &'a crate::notifications::Centre,
     pub settings: &'a AppSettings,
     pub stream: &'a StreamSnapshot,
@@ -128,6 +131,9 @@ pub enum DashAction {
     PcCancel,
     Capture(crate::captures::Command),
     ClearNotifications,
+    ReviewResume,
+    ForgetResume,
+    CancelResumeWake,
     PlayPc {
         host_id: String,
         app_id: u32,
@@ -148,6 +154,17 @@ pub enum DashAction {
     SetBootSession(bool),
     Wifi(crate::wifi::WifiCommand),
     Exit,
+}
+
+fn background_artwork(
+    settings: &AppSettings,
+    battery: Option<&nexus_platform::power::BatteryStatus>,
+) -> bool {
+    settings.dashboard_artwork
+        && !(settings.power_mode == crate::power_policy::Mode::Endurance
+            && battery.is_some_and(|b| {
+                !b.charging() && b.state == nexus_platform::power::ChargeState::Discharging
+            }))
 }
 
 /// Controller/keyboard commands the shell forwards to the dashboard.
@@ -701,6 +718,11 @@ impl Dashboard {
 
     fn paint_background(&mut self, ui: &mut Ui, area: Rect, cx: &DashCtx<'_>, now: f64) {
         ui.painter().rect_filled(area, 0.0, style::BG);
+        if !background_artwork(cx.settings, cx.platform.and_then(|p| p.battery.as_ref())) {
+            self.bg.current.clear();
+            self.bg.previous.clear();
+            return;
+        }
         let id = self.details.as_ref().or(self.selected.as_ref());
         let card = id.and_then(|id| cx.library.item_by_id(id));
         let urls: Vec<String> = card.map(|c| kit::hero_urls(c).to_vec()).unwrap_or_default();
@@ -708,7 +730,11 @@ impl Dashboard {
             self.bg.previous = std::mem::replace(&mut self.bg.current, urls);
             self.bg.since = now;
         }
-        let t = ((now - self.bg.since) / 0.45).clamp(0.0, 1.0) as f32;
+        let t = if cx.settings.reduced_motion {
+            1.0
+        } else {
+            ((now - self.bg.since) / 0.45).clamp(0.0, 1.0) as f32
+        };
         if t < 1.0 {
             ui.ctx().request_repaint();
         }
@@ -915,4 +941,30 @@ impl Dashboard {
 /// Local wall-clock time.
 pub fn clock_text() -> String {
     chrono::Local::now().format("%H:%M").to_string()
+}
+
+#[cfg(test)]
+mod efficiency_tests {
+    use super::*;
+    #[test]
+    fn endurance_uses_static_artwork_only_on_known_battery_discharge() {
+        use nexus_platform::power::{BatteryStatus, ChargeState};
+        let mut settings = AppSettings {
+            power_mode: crate::power_policy::Mode::Endurance,
+            ..Default::default()
+        };
+        let mut battery = BatteryStatus {
+            percent: 50,
+            state: ChargeState::Discharging,
+            ac_online: Some(false),
+            power_watts: None,
+            remaining_energy_wh: None,
+        };
+        assert!(!background_artwork(&settings, Some(&battery)));
+        assert!(background_artwork(&settings, None));
+        battery.ac_online = Some(true);
+        assert!(background_artwork(&settings, Some(&battery)));
+        settings.dashboard_artwork = false;
+        assert!(!background_artwork(&settings, Some(&battery)));
+    }
 }

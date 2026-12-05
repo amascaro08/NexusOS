@@ -39,8 +39,7 @@ fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: CornerRadius) {
 
 /// Smoothly animated 0..1 hover amount for `id`.
 pub fn hover_t(ui: &Ui, id: Id, hovered: bool) -> f32 {
-    ui.ctx()
-        .animate_bool_with_time(id.with("hover"), hovered, 0.12)
+    crate::theme::animate(ui.ctx(), id.with("hover"), hovered, 0.12)
 }
 
 /// Linear blend of two colours.
@@ -454,9 +453,7 @@ pub fn toggle(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
         *value = !*value;
         response.mark_changed();
     }
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("on"), *value, 0.14);
+    let t = crate::theme::animate(ui.ctx(), response.id.with("on"), *value, 0.14);
     let radius = CornerRadius::same(13);
     let fill = mix(theme::SURFACE_HIGHER, theme::ACCENT, t);
     ui.painter().rect_filled(rect, radius, fill);

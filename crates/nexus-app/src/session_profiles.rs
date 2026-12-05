@@ -138,7 +138,7 @@ impl Values {
         }
         Ok(())
     }
-    fn apply(self, next: &mut AppSettings) {
+    pub(crate) fn apply(self, next: &mut AppSettings) {
         next.stream_profile = self.quality.id().into();
         next.resolution_profile = self.resolution.id().into();
         next.preferred_frame_rate = self.frame_rate;

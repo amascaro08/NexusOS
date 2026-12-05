@@ -514,7 +514,8 @@ impl LibraryView {
         ui.painter().rect_filled(full, 0.0, theme::BACKGROUND);
 
         let top = Rect::from_min_size(full.min, vec2(full.width(), theme::HEADER_HEIGHT));
-        let sidebar_t = ui.ctx().animate_bool_with_time(
+        let sidebar_t = crate::theme::animate(
+            ui.ctx(),
             Id::unique("sidebar_collapsed"),
             self.sidebar_collapsed,
             0.16,

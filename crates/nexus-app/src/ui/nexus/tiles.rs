@@ -35,9 +35,7 @@ pub fn game_tile(
     let name = card.name.clone();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
     let selected = style::nav(ui, &response);
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("grow"), selected, 0.12);
+    let t = crate::theme::animate(ui.ctx(), response.id.with("grow"), selected, 0.12);
     let art = Rect::from_min_size(rect.min, Vec2::splat(size)).expand(t * 5.0);
     if ui.is_rect_visible(rect.expand(8.0)) {
         ui.painter()
@@ -105,9 +103,7 @@ pub fn shortcut_tile(
 ) -> Response {
     let (rect, response) = style::target(ui, size, title);
     let selected = response.has_focus() || response.hovered();
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("sel"), selected, 0.12);
+    let t = crate::theme::animate(ui.ctx(), response.id.with("sel"), selected, 0.12);
     let r = rect.expand(t * 4.0);
     let fill = kit::mix(
         Color32::from_rgba_premultiplied(0x1e, 0x22, 0x21, 0xe8),

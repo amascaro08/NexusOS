@@ -2,6 +2,81 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.7.0 — 2026-12-05
+
+Add optional Smart Resume and controller-first accessibility controls while retaining
+native playback and existing battery modes. Audio enhancement remains deferred.
+
+- Optional Settings → Smart Resume remembers one session after connected video,
+  with a private bounded bookmark and account-bound Xbox continuation. Home → Continue
+  Playing always reviews before launching after an app restart. Recheck current
+  console/cloud availability; PC launch rechecks its saved host/certificate/app.
+- Review current versus saved requests. Explicit saved-setup restoration preserves
+  power/privacy/UI settings and Previous setup; unsupported restart changes, stale
+  reviews and failed settings writes cannot launch. No remote game-memory claim.
+- Stop input/playback cleanly before suspend, then optionally wait for network,
+  matching authentication and old-session teardown. Cancel stale wake intent on new
+  launches, sign-out/account changes, disabled providers or a one-minute deadline.
+  A visible Home cancel action is available while waiting.
+- Accessibility → Standard/Larger/Largest UI size, reduced interface motion and
+  dynamic/static dashboard artwork. Static mode skips background hero requests;
+  Endurance also uses it on known battery discharge without reducing source quality.
+- Category-specific notification toasts retain bounded history, with Do Not Disturb
+  as an overall override. Preferences persist. No new network polling, idle scans,
+  public telemetry or audio processing is added. Hardware battery gains are unmeasured.
+
+### Test on the ROG Ally
+
+1. Update from v0.6.0 and confirm 0.7.0. Restart in Gaming Mode; test Home/Settings,
+   D-pad scrolling/B-back, Xbox locally/on the hotspot, Cloud Gaming, guide/input and
+   screenshot/gallery. Turn off the Xbox-connected physical controller for input tests.
+2. Enable Remember connected session in Smart Resume. Connect Remote Play until the
+   picture appears, disconnect and restart NexusOS. Continue Playing should review
+   the remembered Xbox without auto-starting. B must cancel; then test current settings
+   and saved-setup restore. Try Cloud too; unavailable titles/consoles need clear feedback.
+3. Change a harmless quality request before restoring the saved setup. Check Previous
+   setup and confirm power, privacy and UI preferences remain unchanged. Sign out and
+   verify Xbox continuation is hidden until the matching account signs in again.
+   Forget/disable Remember should remove the bookmark without removing other data.
+4. Suspend during Xbox playback, then wake after Wi-Fi becomes ready. Check one
+   reconnection, picture/audio and controls. Repeat with network unavailable: cancel
+   on Home or choose a different game, and verify the old session does not start later.
+   Disable Reconnect after sleep and confirm the stream closes without auto-restarting.
+5. Try all three UI sizes in Gaming and Desktop Mode, including a 720p Gamescope
+   internal mode if already configured. Check the top bar, category hub, review scroll,
+   focused rows, touch and B/back. Enable Reduced motion; streamed video should stay
+   unchanged. Restore Standard if a custom window/display layout becomes cramped.
+6. Compare dynamic/static artwork and Endurance on battery/AC. Keep brightness,
+   refresh, source quality and power mode matched when measuring ten-minute discharge
+   and frame timing against v0.6.0. Compare interface changes separately from TDP changes.
+7. Disable Capture toasts and take a screenshot: it must save and enter history quietly.
+   Check category preferences and Do Not Disturb survive restart. Keep Battery toasts
+   enabled if you want low-battery popups; disabled categories remain in local history.
+8. Optional PC: remember a connected session, restart/Browse offline, review Continue,
+   connect/cancel and check guide input, native retry and subsequent Xbox playback.
+
+### Risks and rollback
+
+Live Smart Resume/account/suspend behaviour and original-Ally energy acceptance remain
+unverified. Resume creates a fresh connection and cannot preserve Xbox/cloud/PC game
+memory or guarantee source availability. Remembering is off by default. The private
+bookmark is separate from authentication; corrupt/unsafe data is preserved and reported.
+Saved decoder/presentation changes require manual application and restart. PC streaming
+remains experimental and disabled by default. High contrast, full social integration,
+recording/replay and audio enhancement remain future work.
+
+Reduced motion/static backgrounds target interface work; no battery-runtime or latency
+improvement is claimed without physical measurement. Do Not Disturb and disabled
+Battery toasts suppress low-battery popups. The existing NEXUSOS_ZOOM override takes
+precedence over UI-size settings.
+
+Restore Standard UI, dynamic artwork or prior notification preferences in Settings.
+Disable Remember and/or wake reconnection if needed. Roll back with Settings → Updates
+→ alternate build → v0.6.0, the retained previous AppImage, or
+`~/.local/bin/nexusos-recovery previous`. Captures, pairing and authentication data are
+preserved. See [Smart Resume](docs/SMART_RESUME.md), [accessibility](docs/ACCESSIBILITY.md)
+and [recovery](docs/RECOVERY.md).
+
 ## 0.6.0 — 2026-12-05
 
 Add native source screenshots, a controller-friendly capture gallery, local
