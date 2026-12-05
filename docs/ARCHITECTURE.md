@@ -242,7 +242,7 @@ The generated launcher supervises graphical exits across exec-based updates, wit
 a bounded rollback/retry policy. Recovery commands remain usable without the UI.
 See RECOVERY.md for legacy behaviour and filesystem assumptions.
 
-## Native PC provider (v0.5 candidate)
+## Native PC provider (v0.5)
 
 `nexus-pcstream` owns pinned C transport integration, typed bounded host control,
 PIN/certificate proof and private host records. `pc_hosts` is an on-demand UI worker;
@@ -253,3 +253,20 @@ tokens prevent stale controller handles from reaching another PC session. Source
 RTP timestamps retain decoder-generation identity. PC counters have independent
 labels and are excluded from Xbox learned profiles/public Xbox stutter capture.
 See [PC_STREAMING.md](PC_STREAMING.md) and [PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md).
+
+## On-demand captures and local events (v0.6)
+
+`captures::Service` admits one job, retains one source-frame Arc and starts a short-lived
+worker; no capture worker remains awake while idle. Pixel conversion/VA-API readback,
+PNG encoding, bounded filesystem scans and preview decoding stay off render/transport
+threads. Gallery snapshots contain at most 100 entries and one bounded preview;
+publication uses a private temporary file and a no-overwrite hard link. Unix ownership,
+permissions, regular-file/link checks and no-follow opens constrain gallery operations.
+No capture pixels or event history enter diagnostics. See [limits](CAPTURES_AND_NOTIFICATIONS.md).
+
+`notifications::Centre` consumes existing platform/session/update observations and
+capture completion edges. It retains 64 in-memory entries, deduplicates events and
+suppresses routine gameplay toasts. Do Not Disturb is persisted; history is not.
+`pc_recovery::Recovery` is a deterministic bounded policy; HostCore cancels/joins the
+old native session and resets shared media before an internal fresh attempt. Public
+provider admission checks remain in force. Setup failures do not recursively retry.

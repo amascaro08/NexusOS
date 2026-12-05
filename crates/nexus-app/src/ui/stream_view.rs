@@ -573,7 +573,7 @@ pub fn nv12_to_rgba(
 /// [`nv12_to_rgba`] for a whole [`Frame`]: CPU planes directly, an IOSurface-backed frame
 /// through `Frame::to_nv12_cpu` (the `av_hwframe_transfer_data` read-back of the Qt
 /// fallback).
-fn convert_frame(frame: &Frame, out: &mut Vec<Color32>) -> Result<(), CpuVideoError> {
+pub(crate) fn convert_frame(frame: &Frame, out: &mut Vec<Color32>) -> Result<(), CpuVideoError> {
     if let Some((y, uv, y_stride, uv_stride)) = frame.nv12_planes() {
         let planes = Nv12Planes {
             y,
@@ -839,6 +839,21 @@ impl StreamView {
     pub fn with_gpu(mut self, gpu: Option<GpuVideo>) -> Self {
         self.gpu = gpu;
         self
+    }
+
+    /// Retain exactly one already-decoded source frame. No UI, upload, FSR or
+    /// conversion is involved here; the capture worker owns any readback.
+    pub fn capture_frame(&self) -> Option<Arc<Frame>> {
+        if !self
+            .stream
+            .with(|s| s.connected() && s.video_frame_serial > 0)
+        {
+            return None;
+        }
+        self.video
+            .lock()
+            .latest()
+            .filter(|f| f.t_decoded.elapsed() < Duration::from_secs(2))
     }
 
     pub fn set_gpu(&mut self, gpu: Option<GpuVideo>) {
@@ -1599,6 +1614,25 @@ mod tests {
         snapshot: Arc<RwLock<StreamSnapshot>>,
         rx: Receiver<StreamCommand>,
         writer: MailboxWriter,
+    }
+
+    #[test]
+    fn capture_retains_source_pixels_and_rejects_stale_or_disconnected_frames() {
+        let mut f = fixture(connected());
+        f.snapshot.write().video_frame_serial = 1;
+        f.writer
+            .submit(cpu_frame(4, 2, 90, 128, 128, ColorInfo::default()));
+        let captured = f.view.capture_frame().unwrap();
+        assert_eq!((captured.width, captured.height), (4, 2));
+        f.snapshot.write().lifecycle = StreamLifecycleState::Disconnected;
+        assert!(f.view.capture_frame().is_none());
+        // The already-retained screenshot is unaffected by mailbox/session changes.
+        assert!(captured.nv12_planes().is_some());
+        f.snapshot.write().lifecycle = StreamLifecycleState::Connected;
+        let mut stale = cpu_frame(4, 2, 90, 128, 128, ColorInfo::default());
+        stale.t_decoded = Instant::now() - Duration::from_secs(3);
+        f.writer.submit(stale);
+        assert!(f.view.capture_frame().is_none());
     }
 
     fn fixture(initial: StreamSnapshot) -> Fixture {

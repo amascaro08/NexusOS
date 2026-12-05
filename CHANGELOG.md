@@ -2,6 +2,76 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.6.0 — 2026-12-05
+
+Add native source screenshots, a controller-friendly capture gallery, local
+notification history and conservative experimental PC-stream recovery. Audio
+expansion stays deferred; existing Xbox streaming and power modes remain intact.
+
+- Guide → Take screenshot saves a recent decoded source frame as PNG in the XDG
+  Pictures folder, under NexusOS/Screenshots. Readback/encoding happen only on request,
+  on a bounded background job; captures omit NexusOS overlays and precede FSR.
+- Guide/Settings → Captures supports on-demand listing, preview, folder access and
+  reviewed permanent deletion. Nested B/back cancels review before leaving preview.
+  Private Unix files, safe names, symlink/hardlink rejection, free-space checks,
+  bounded image dimensions/decoding and atomic publication protect local storage.
+  Flatpak gets access only to the dedicated NexusOS Pictures subfolder.
+- Guide/Settings → Notifications keeps 64 local session events: capture outcomes,
+  connections, interruptions, battery thresholds and updates. Persisted Do Not Disturb
+  hides notification toasts, including battery warnings, while retaining history.
+  Routine notifications stay quiet during gameplay; no new polling or telemetry upload.
+- Experimental native PC streaming can recover an interrupted established session
+  using fresh authenticated launch/resume keys. Retry delays are 1/3/7 seconds, with
+  at most three unstable recoveries; 30 seconds with fresh video rearm the budget.
+  Preparation/authentication failures stop instead of looping. Disable Streaming →
+  Automatic reconnection or disconnect to cancel; the host app is never implicitly quit.
+- Keep input inactive through PC teardown/retry and preserve source-specific metrics.
+  Late setup events cannot overwrite an already-connected status. Image-preset
+  detection avoids cloning all settings while Display is drawn. No measured energy
+  improvement is claimed.
+
+### Test on the ROG Ally
+
+1. Update from v0.5.0, confirm 0.6.0, restart in Gaming Mode and check Home, Settings,
+   D-pad scrolling, B/back, Xbox Remote Play locally and on the phone hotspot, and Cloud
+   Gaming. Test buttons/sticks/guide; turn off the Xbox-connected physical controller.
+2. During a stream, open the guide and Take screenshot. Check the saved notification,
+   open Capture gallery, preview, cancel deletion with B, then review/delete a test
+   screenshot. Confirm the PNG is the source resolution (for example 720p), with no
+   NexusOS guide/HUD. Repeat with FSR on/off and, separately, experimental DMA-BUF if
+   normally used. Ordinary streaming must work after returning from the gallery.
+3. In Desktop Mode confirm Pictures/NexusOS/Screenshots contains the PNG; copy one
+   elsewhere before deleting. Try a busy/low-space or unavailable-folder scenario only
+   in a disposable test location; failure must not remove existing captures. If using
+   Flatpak, check saving/reopening after restart with its narrow Pictures permission.
+4. Open Notifications, check capture/connection history, enable Do Not Disturb and take
+   another screenshot: it must save and enter history without a toast. Restart to verify
+   the preference survives and session history clears. Disable it again if desired.
+5. Optional Sunshine PC: start 720p60/10 Mbps, play for a minute, interrupt connectivity
+   briefly and restore it. Confirm a bounded retry, fresh picture/audio/input and guide
+   isolation. Disconnect during a pending retry, verify no later automatic launch, then
+   test Xbox again. An unavailable/unpaired/changed-certificate host must stop clearly.
+6. Compare an uninterrupted ten-minute Xbox session against v0.5.0 with matching
+   brightness, refresh, source quality and power mode; record frame timing, visible
+   stutters and stable battery discharge. Compare capture moments separately. Export
+   diagnostics for regressions; captures/notification contents must not be uploaded.
+
+### Risks and rollback
+
+Original-Ally capture/VA-API/DMA-BUF, PC reconnection and energy acceptance remain
+unverified. Screenshot readback/PNG encoding may briefly increase work; source images
+do not include FSR output. Recording/replay, PC discovery/wake and Xbox social
+notifications remain unimplemented. Gallery previews/scans are bounded and do not
+show every file in very large folders. Do Not Disturb also suppresses battery toasts.
+Native PC streaming remains disabled by default; automatic recovery only follows an
+established connection and cannot guarantee connectivity or restore remote game memory.
+
+Disable automatic reconnection or the PC provider if needed. Restore v0.5.0 using
+Settings → Updates → alternate build, the retained previous AppImage, or
+`~/.local/bin/nexusos-recovery previous`. Captures and pairing data remain on disk;
+rollback does not delete them. See [capture/notification limits](docs/CAPTURES_AND_NOTIFICATIONS.md),
+[PC setup](docs/PC_STREAMING.md) and [recovery](docs/RECOVERY.md).
+
 ## 0.5.0 — 2026-12-05
 
 Add an opt-in native PC-streaming provider and reversible image presets while keeping

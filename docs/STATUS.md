@@ -1,19 +1,21 @@
 # Development status
 
-_Last reviewed: 2026-12-05 · implementation version 0.5.0_
+_Last reviewed: 2026-12-05 · implementation version 0.6.0 (candidate)_
 
 v0.4.1 is published with native adapter power review/confirmation and cancellable
 Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five
 published asset hashes passed. Original Ally acceptance remains pending.
 
-v0.5.0 adds native PC host control, five-stage PIN pairing and private
-certificate storage are integrated with the dashboard's opt-in Library screen and
-existing decoder/mailbox/pacer/GPU/audio/input paths. Offline access does not require
-Microsoft sign-in. Protocol, privacy, controller, lifecycle and native ABI tests pass
-locally. Foundation Linux build/tests/package smoke passed; its parser advisory
-failure was addressed by moving to quick-xml 0.41.0. Integrated Linux CI passed. Exact-head CI and the AppImage/Flatpak release pipeline
-are mandatory publication gates; results are recorded in GitHub Actions. No real Sunshine-PC/original-Ally playback or battery gain is claimed.
-See [PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md).
+v0.5.0 is published (PR #30), with exact-head Linux CI, AppImage/Flatpak preflight,
+tagged release and all five downloaded asset digests verified. It adds opt-in native
+PC streaming, private pairing/trust and reversible Native/FSR image presets using the
+existing media/input paths. Real Sunshine-PC/original-Ally acceptance remains pending.
+
+v0.6.0 adds source-frame screenshots and reviewed capture-gallery actions, bounded
+local notifications/Do Not Disturb and conservative established-PC reconnection.
+Implementation and deterministic tests are in progress; Linux/package release gates
+must pass before publication. No capture, playback, energy or latency acceptance is
+inferred from simulation. [Scope and limits](CAPTURES_AND_NOTIFICATIONS.md).
 
 v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive
 experimental/opt-in), on-demand storage with reviewed artwork cleanup, offline access,

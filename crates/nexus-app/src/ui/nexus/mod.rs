@@ -8,6 +8,7 @@
 //! The dashboard owns no data: it renders snapshots ([`DashCtx`]) and returns
 //! [`DashAction`]s for the app shell to carry out.
 
+pub(crate) mod capture_panel;
 pub mod guide;
 pub mod screens;
 pub mod search;
@@ -67,6 +68,8 @@ pub struct DashCtx<'a> {
     pub platform: Option<&'a StatusSnapshot>,
     pub maintenance: &'a crate::maintenance::Snapshot,
     pub pc: &'a crate::pc_hosts::Snapshot,
+    pub captures: &'a crate::captures::Snapshot,
+    pub notifications: &'a crate::notifications::Centre,
     pub settings: &'a AppSettings,
     pub stream: &'a StreamSnapshot,
     pub artwork: &'a dyn ArtworkSource,
@@ -123,6 +126,8 @@ pub enum DashAction {
     Maintenance(crate::maintenance::Command),
     Pc(crate::pc_hosts::Command),
     PcCancel,
+    Capture(crate::captures::Command),
+    ClearNotifications,
     PlayPc {
         host_id: String,
         app_id: u32,
@@ -181,6 +186,7 @@ pub struct Dashboard {
     pub category: Option<String>,
     pub settings_section: Option<screens::SettingsSection>,
     pub cleanup_review: bool,
+    pub capture_ui: capture_panel::Gallery,
     pub bluetooth_forget: Option<String>,
     pub bluetooth_power_off: Option<String>,
     pub profile_review: Option<crate::session_profiles::Review>,
@@ -223,6 +229,7 @@ impl Dashboard {
             category: None,
             settings_section: None,
             cleanup_review: false,
+            capture_ui: Default::default(),
             bluetooth_forget: None,
             bluetooth_power_off: None,
             profile_review: None,
@@ -250,6 +257,7 @@ impl Dashboard {
             self.focus_memory.insert(self.tab, id);
         }
         self.tab = tab;
+        self.capture_ui.reset();
         self.pc_panel = false;
         self.pc_forget = None;
         self.pc_add = false;
@@ -359,6 +367,14 @@ impl Dashboard {
                 self.search = Some(s);
             }
             DashNav::Back => {
+                if self.tab == Tab::Settings
+                    && self.settings_section == Some(screens::SettingsSection::Captures)
+                    && self.capture_ui.back()
+                {
+                    self.pending_focus = true;
+                    ctx.request_repaint();
+                    return;
+                }
                 if self.pc_panel {
                     self.pc_back();
                     return;
@@ -422,6 +438,7 @@ impl Dashboard {
             self.focus_memory.insert(Tab::Settings, id);
         }
         self.settings_section = Some(section);
+        self.capture_ui.reset();
         self.bluetooth_forget = None;
         self.bluetooth_power_off = None;
         self.cleanup_review = false;
@@ -498,6 +515,10 @@ impl Dashboard {
             self.cleanup_review,
             self.bluetooth_forget.clone(),
             self.bluetooth_power_off.clone(),
+            (
+                self.capture_ui.view_key().0.map(str::to_owned),
+                self.capture_ui.view_key().1.map(str::to_owned),
+            ),
         );
         // The Wi-Fi overlay covers the screen; drawing the page under it would let the
         // D-pad move focus onto controls that can't be seen.
@@ -548,6 +569,10 @@ impl Dashboard {
                 self.cleanup_review,
                 self.bluetooth_forget.clone(),
                 self.bluetooth_power_off.clone(),
+                (
+                    self.capture_ui.view_key().0.map(str::to_owned),
+                    self.capture_ui.view_key().1.map(str::to_owned),
+                ),
             );
         if changed_during_layout {
             self.pending_focus = true;

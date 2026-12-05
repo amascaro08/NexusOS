@@ -1084,6 +1084,10 @@ struct HostCore {
     pc: Option<crate::pc_playback::Playback>,
     pc_stopping: bool,
     pc_terminal_cleaned: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pc_recovery: crate::pc_recovery::Recovery,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pc_root: Option<std::path::PathBuf>,
 }
 
 impl HostCore {
@@ -1223,6 +1227,10 @@ impl HostCore {
             pc: None,
             pc_stopping: false,
             pc_terminal_cleaned: false,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            pc_recovery: Default::default(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            pc_root: None,
         };
         Ok((core, Arc::new(Mutex::new(reader))))
     }
@@ -1876,6 +1884,18 @@ impl HostCore {
         {
             return;
         }
+        self.pc_recovery = Default::default();
+        self.pc_root = Some(root.clone());
+        self.start_pc_attempt(root, host_id, app_id, title_name);
+    }
+
+    fn start_pc_attempt(
+        &mut self,
+        root: std::path::PathBuf,
+        host_id: String,
+        app_id: u32,
+        title_name: String,
+    ) {
         self.restart = None;
         self.watchdog.reset(false);
         self.input.set_active(false);
@@ -1900,6 +1920,7 @@ impl HostCore {
         {
             let mut s = self.snapshot.write();
             s.is_pc = true;
+            s.reconnecting = false;
             s.is_home = false;
             s.active = true;
             s.lifecycle = StreamLifecycleState::StartingSession;
@@ -1949,6 +1970,38 @@ impl HostCore {
 
     fn poll_pc(&mut self) {
         use nexus_pcstream::native::Event;
+        if let Some((_, due)) = &self.restart {
+            let settings = self.settings.read();
+            let enabled = settings.auto_reconnect && settings.pc_streaming_enabled;
+            drop(settings);
+            if !enabled || self.pc_stopping {
+                self.restart = None;
+                let mut s = self.snapshot.write();
+                s.reconnecting = false;
+                s.status_text = "PC reconnection cancelled".into();
+                (self.repaint)();
+            } else if Instant::now() >= *due {
+                if let (
+                    Some((
+                        StreamCommand::StartPcStream {
+                            host_id,
+                            app_id,
+                            title_name,
+                        },
+                        _,
+                    )),
+                    Some(root),
+                ) = (self.restart.take(), self.pc_root.clone())
+                {
+                    // The old native session completed and joined before this was scheduled.
+                    // A fresh authenticated launch/resume creates new per-attempt keys.
+                    self.start_pc_attempt(root, host_id, app_id, title_name);
+                }
+                return;
+            } else {
+                return;
+            }
+        }
         let Some(pc) = &mut self.pc else {
             return;
         };
@@ -1969,12 +2022,16 @@ impl HostCore {
                     Event::Connected
                         if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
                     {
-                        s.status_text = "PC transport connected; preparing input…".into();
+                        if s.lifecycle != StreamLifecycleState::Connected {
+                            s.status_text = "PC transport connected; preparing input…".into();
+                        }
                     }
                     Event::StageStarting(stage)
                         if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
                     {
-                        s.status_text = format!("Connecting to PC · stage {stage}");
+                        if s.lifecycle != StreamLifecycleState::Connected {
+                            s.status_text = format!("Connecting to PC · stage {stage}");
+                        }
                     }
                     Event::StageFailed { stage, code }
                         if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
@@ -2033,6 +2090,14 @@ impl HostCore {
                 s.status_text = "PC connected".into();
                 self.input.set_active(true);
                 changed = true;
+            }
+            if s.lifecycle == StreamLifecycleState::Connected
+                && !self.pc_stopping
+                && pc.session.controller.ready()
+                && !pc.finished()
+            {
+                self.pc_recovery
+                    .observe(Instant::now(), self.frames.serial.load(Ordering::Relaxed));
             }
             s.decode_stats.frames_decoded = s
                 .decode_stats
@@ -2106,6 +2171,24 @@ impl HostCore {
                 self.frames.reset();
                 self.pc_terminal_cleaned = true;
             }
+            if !self.pc_stopping {
+                let settings = self.settings.read();
+                let enabled = settings.auto_reconnect && settings.pc_streaming_enabled;
+                drop(settings);
+                if let Some(due) = self.pc_recovery.interrupted(Instant::now(), enabled) {
+                    let mut s = self.snapshot.write();
+                    if let Some(command) = s.last_start.clone() {
+                        self.restart = Some((command, due));
+                        s.reconnecting = true;
+                        s.status_text = format!(
+                            "PC interrupted; retry {}/3 scheduled…",
+                            self.pc_recovery.attempt()
+                        );
+                        s.error.clear();
+                        changed = true;
+                    }
+                }
+            }
             if self.pc_stopping {
                 self.pc = None;
                 self.pc_stopping = false;
@@ -2116,6 +2199,7 @@ impl HostCore {
                 s.active = false;
                 s.lifecycle = StreamLifecycleState::Disconnected;
                 s.status_text = "PC stream closed; the host app was left running".into();
+                s.reconnecting = false;
                 s.last_start = None;
                 changed = true;
             }
@@ -2443,6 +2527,10 @@ mod tests {
         }));
         assert!(h.handle.read().error.contains("Saved PC no longer exists"));
         assert_eq!(h.handle.read().status_text, "PC connection failed");
+        assert!(
+            h.core.restart.is_none(),
+            "preparation errors must not retry"
+        );
         assert!(!h.probe().active);
         h.core.handle_command(StreamCommand::StopStreaming);
         assert!(wait_for(|| {
@@ -2453,6 +2541,45 @@ mod tests {
         h.start();
         assert!(!h.handle.read().is_pc);
         assert!(*h.core.xbox_media_enabled.read());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn pc_retry_dispatch_keeps_budget_and_stop_cancels_pending_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let mut h = harness_with(AppSettings {
+            pc_streaming_enabled: true,
+            auto_reconnect: true,
+            ..Default::default()
+        });
+        h.core
+            .start_pc_at(root.path().join("pc"), "a".repeat(32), 1, "Fixture".into());
+        assert!(wait_for(|| h.core.pc.as_ref().unwrap().finished()));
+        h.core.poll();
+        // Model a connection that was observed before transport completion; no live host.
+        h.core.pc_recovery.observe(Instant::now(), 60);
+        h.core.poll();
+        assert!(h.core.restart.is_some());
+        assert!(h.handle.read().reconnecting);
+        h.core.restart.as_mut().unwrap().1 = Instant::now();
+        h.core.poll();
+        assert_eq!(h.core.pc_recovery.attempt(), 1);
+        assert!(!h.handle.read().reconnecting);
+        assert!(wait_for(|| h.core.pc.as_ref().unwrap().finished()));
+        h.core.poll();
+        assert!(
+            h.core.restart.is_none(),
+            "retry preparation failure must stop"
+        );
+        h.core.pc_recovery.observe(Instant::now(), 60);
+        h.core.poll();
+        assert!(h.core.restart.is_some());
+        h.core.handle_command(StreamCommand::StopStreaming);
+        h.core.poll();
+        assert!(h.core.restart.is_none());
+        assert!(!h.handle.read().active);
+        h.start();
+        assert!(!h.handle.read().is_pc);
     }
 
     #[test]

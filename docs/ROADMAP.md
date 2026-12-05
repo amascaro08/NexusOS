@@ -11,7 +11,28 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
-## Current owner priority — target v0.5.0
+## Current owner priority — target v0.6.0
+
+Updated 2026-12-05: v0.5.0 is published (PR #30). The owner authorised
+continuing through a completed v0.6 release. Audio enhancement remains last.
+
+- [x] On-demand source-frame screenshots, bounded background PNG encoding and
+  a controller-accessible gallery with preview and reviewed deletion.
+- [x] Bounded local notification history, Do Not Disturb and session/battery/update
+  events using existing observations, without new idle polling or uploads.
+- [x] Bounded native PC reconnection with fresh launch credentials and explicit
+  cancellation; preserve working Xbox recovery and input isolation.
+- [ ] Deterministic privacy/filesystem/lifecycle/navigation tests, native visual
+  review, exact-head Linux CI and AppImage/Flatpak preflight.
+- [ ] Publish v0.6.0 through the existing workflow, verify downloadable assets and
+  provide original-Ally tests and previous-version recovery instructions.
+
+Hardware acceptance is separate. Screenshots are the decoded source picture;
+recording/replay, social notifications and PC discovery remain later increments.
+No claimed battery savings without physical measurements. Screenshot work occurs
+only on an explicit request; gallery inspection is on demand.
+
+### Previous milestone — v0.5.0
 
 Updated 2026-12-05: the owner requested continuing until v0.5.0 is ready. Keep
 new audio expansion last. Complete incremental controller/system-management work,

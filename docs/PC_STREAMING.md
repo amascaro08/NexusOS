@@ -71,3 +71,15 @@ pairing or stop applications. Ordinary settings reset/release rollback preserves
 these separate records. To revoke a client on the host, use Sunshine's own controls.
 
 For developer evidence and exact vendored revisions see [PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md).
+
+## Reconnection — v0.6
+
+With Streaming → Automatic reconnection enabled, an established PC connection that
+ends unexpectedly can retry after 1, 3 and 7 seconds (at most three unstable recoveries).
+A fresh authenticated launch/resume is used each time; keys are not reused. The saved
+same-app constraint and certificate validation remain in force. Setup/authentication
+failures never start a retry loop. Thirty seconds with fresh video rearm the budget.
+Disconnect cancels a pending retry; disabling automatic reconnection cancels the
+scheduled attempt. Changed pairing/certificates require explicit user repair.
+No host app is implicitly quit. Discovery, Wake-on-LAN and reliable remote-state
+restoration remain future work. Test actual host/Ally behaviour before depending on it.
