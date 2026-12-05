@@ -431,6 +431,13 @@ pub struct Controller {
     token: u64,
 }
 impl Controller {
+    /// Local native ownership/readiness only; not acknowledgement by a host game.
+    /// This survives a lost UI notification without bypassing the session token.
+    pub fn ready(&self) -> bool {
+        INPUT
+            .try_read()
+            .is_some_and(|state| *state == (self.token, true))
+    }
     /// Asynchronous decoder failures may request IDR without waiting for another
     /// access unit. Callers must coalesce/throttle recovery feedback.
     pub fn request_keyframe(&self) -> bool {

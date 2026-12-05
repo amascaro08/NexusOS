@@ -6,7 +6,7 @@ v0.4.1 is published with native adapter power review/confirmation and cancellabl
 Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five
 published asset hashes passed. Original Ally acceptance remains pending.
 
-v0.5.0 development: native PC host control, five-stage PIN pairing and private
+v0.5.0 adds native PC host control, five-stage PIN pairing and private
 certificate storage are integrated with the dashboard's opt-in Library screen and
 existing decoder/mailbox/pacer/GPU/audio/input paths. Offline access does not require
 Microsoft sign-in. Protocol, privacy, controller, lifecycle and native ABI tests pass

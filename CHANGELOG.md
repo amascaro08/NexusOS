@@ -16,7 +16,9 @@ Audio enhancement/DSP expansion remains deferred by owner priority.
 - Reuse the existing bounded H.264 decoder, original RTP timing, mailbox/pacer, GPU
   renderer, controller remapping/guide/focus handling and stereo Opus playback.
   Isolate providers so late Xbox callbacks and old native input tokens cannot enter
-  a new session. Stop audio output when a PC session ends.
+  a new session. Stop audio output when a PC session ends. Native readiness and
+  completion remain authoritative if a UI event is dropped; hidden PC video avoids
+  per-frame dashboard redraws.
 - Request 720p/1080p, 30/60 FPS and per-host bitrate presets; refuse a different active
   host app instead of quitting it. Disconnect leaves the app running. Saved-PC
   removal requires review and preserves the separate client identity.

@@ -1957,22 +1957,36 @@ impl HostCore {
         {
             let mut s = self.snapshot.write();
             for event in pc.events() {
+                let ui_event = matches!(
+                    event,
+                    Event::Connected
+                        | Event::StageStarting(_)
+                        | Event::StageFailed { .. }
+                        | Event::Failed
+                        | Event::Terminated(_)
+                );
                 match event {
-                    Event::Connected if !self.pc_stopping => {
-                        s.lifecycle = StreamLifecycleState::Connected;
-                        s.status_text = "PC connected".into();
-                        self.input.set_active(true);
+                    Event::Connected
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
+                        s.status_text = "PC transport connected; preparing input…".into();
                     }
-                    Event::StageStarting(stage) if !self.pc_stopping => {
+                    Event::StageStarting(stage)
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
                         s.status_text = format!("Connecting to PC · stage {stage}");
                     }
-                    Event::StageFailed { stage, code } if !self.pc_stopping => {
+                    Event::StageFailed { stage, code }
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
                         s.error = format!("PC connection failed at stage {stage} (code {code})");
                         s.lifecycle = StreamLifecycleState::Failed;
                         s.status_text = "PC connection failed".into();
                         self.input.set_active(false);
                     }
-                    Event::Failed if !self.pc_stopping => {
+                    Event::Failed
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
                         s.error = pc
                             .error
                             .try_recv()
@@ -1981,7 +1995,9 @@ impl HostCore {
                         s.status_text = "PC connection failed".into();
                         self.input.set_active(false);
                     }
-                    Event::Terminated(code) if !self.pc_stopping => {
+                    Event::Terminated(code)
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
                         s.error = format!(
                             "PC stream disconnected (code {code}). Close this stream and select the app to reconnect."
                         );
@@ -2004,6 +2020,18 @@ impl HostCore {
                     }
                     _ => {}
                 }
+                changed |= ui_event;
+            }
+            if !self.pc_stopping
+                && pc.session.controller.ready()
+                && !matches!(
+                    s.lifecycle,
+                    StreamLifecycleState::Connected | StreamLifecycleState::Failed
+                )
+            {
+                s.lifecycle = StreamLifecycleState::Connected;
+                s.status_text = "PC connected".into();
+                self.input.set_active(true);
                 changed = true;
             }
             s.decode_stats.frames_decoded = s
@@ -2023,10 +2051,15 @@ impl HostCore {
             if feedback.decode_call.samples > 0 {
                 s.decode_stats.decode_call = feedback.decode_call;
             }
-            let serial = self.frames.serial.load(Ordering::Relaxed);
-            changed |= s.video_frame_serial != serial;
-            s.video_frame_serial = serial;
-            s.decoded_available_serial = self.frames.available_serial.load(Ordering::Relaxed);
+            let diagnostics_due = Instant::now()
+                .saturating_duration_since(self.mailbox_sample.get().0)
+                >= Duration::from_secs(1);
+            if self.frames.interest.visible() || diagnostics_due {
+                let serial = self.frames.serial.load(Ordering::Relaxed);
+                changed |= s.video_frame_serial != serial;
+                s.video_frame_serial = serial;
+                s.decoded_available_serial = self.frames.available_serial.load(Ordering::Relaxed);
+            }
             s.decoded_size = self.decoder.decoded_resolution();
             s.pc_stats = Some(pc.stats());
             s.output_timing = self
@@ -2050,6 +2083,23 @@ impl HostCore {
         if pc.finished() {
             self.input.set_active(false);
             pc.join();
+            if !self.pc_stopping {
+                let mut s = self.snapshot.write();
+                if s.lifecycle != StreamLifecycleState::Failed {
+                    s.lifecycle = StreamLifecycleState::Failed;
+                    match pc.error.try_recv() {
+                        Ok(error) => {
+                            s.status_text = "PC connection failed".into();
+                            s.error = error;
+                        }
+                        Err(_) => {
+                            s.status_text = "PC disconnected".into();
+                            s.error = "PC session ended. Close this stream and select the app to reconnect.".into();
+                        }
+                    }
+                    changed = true;
+                }
+            }
             if !self.pc_terminal_cleaned {
                 self.audio.lock().stop();
                 self.decoder.reset();
@@ -2381,6 +2431,12 @@ mod tests {
         });
         h.core
             .start_pc_at(root.path().join("pc"), "a".repeat(32), 1, "Fixture".into());
+        assert!(wait_for(|| h.core.pc.as_ref().unwrap().finished()));
+        // Simulate notification loss/full-queue handling: completion and the safe
+        // preparation error must be sufficient without any UI lifecycle events.
+        h.core.pc.as_ref().unwrap().events().for_each(drop);
+        h.core.snapshot.write().lifecycle = StreamLifecycleState::Connected;
+        h.core.input.set_active(true);
         assert!(wait_for(|| {
             h.core.poll();
             h.handle.read().lifecycle == StreamLifecycleState::Failed

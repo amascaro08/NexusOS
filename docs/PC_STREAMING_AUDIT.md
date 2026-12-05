@@ -1,7 +1,7 @@
 # Native PC streaming — v0.5 implementation audit
 
-Status: implementation in progress on the v0.5 branch. Opt-in Library UI and shared
-media/controller integration are implemented; not yet released or validated against a PC.
+Status: initial experimental v0.5.0 implementation. Opt-in Library UI and shared
+media/controller integration are implemented; real-PC/original-Ally validation is pending.
 The existing native Xbox path remains the released baseline. No separate Moonlight
 frontend, browser wrapper, cloud intermediary or new audio DSP is introduced.
 
@@ -71,3 +71,9 @@ investigation follow the working PC integration; audio enhancement remains last.
   text, nesting and overall response size remain independently bounded.
 - Linux foundation CI passed build, tests, packaging and smoke. Integrated CI and
   final AppImage/Flatpak validation remain required before v0.5.0.
+
+Native readiness and completion are checked independently of bounded UI events. A
+regression test discards every lifecycle notification and starts with a stale
+Connected UI, then verifies failure recovery and return to Xbox. Hidden PC video
+uses the existing visibility/one-second diagnostics gate instead of per-frame
+dashboard redraws. Exact-head CI/package results are recorded by the release pipeline.
