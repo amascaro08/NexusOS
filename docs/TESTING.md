@@ -1,5 +1,18 @@
 # Testing
 
+## v0.5 native PC and image changes
+
+Run the workspace and packaging suites plus the release's explicit Ally checklist.
+Offline fixtures cover complete PIN proofs and tampering, pinned mutual TLS and
+cancellation, bounded HTTP/XML, native ABI/pointer and panic boundaries, decoder
+backpressure, exclusive controller mapping/focus release, cross-provider media
+admission, failed PC preparation/return to Xbox, private store mutations and PIN
+exclusion from diagnostic export. UI fixtures render disabled, pairing and app-list
+PC states without real credentials. Image presets are tested to modify only local
+image fields. These are software tests; real Sunshine-PC/Ally playback and power
+measurements remain separate acceptance work. Follow [PC_STREAMING.md](PC_STREAMING.md)
+and [IMAGE_ENHANCEMENT.md](IMAGE_ENHANCEMENT.md).
+
 ## Saved observation comparisons (v0.3.5)
 
 Follow OBSERVATION_COMPARISONS.md and the release checklist. Deterministic tests cover

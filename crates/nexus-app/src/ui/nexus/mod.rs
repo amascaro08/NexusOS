@@ -192,6 +192,9 @@ pub struct Dashboard {
     pub pc_panel: bool,
     pub pc_address: String,
     pub pc_forget: Option<String>,
+    pub pc_add: bool,
+    pub pc_edit: Option<String>,
+    pc_cancel_requested: bool,
     /// A console the user asked to wake and then connect to.
     pub pending_connect: Option<String>,
     pub toast: Option<(String, f64)>,
@@ -230,6 +233,9 @@ impl Dashboard {
             pc_panel: false,
             pc_address: String::new(),
             pc_forget: None,
+            pc_add: false,
+            pc_edit: None,
+            pc_cancel_requested: false,
             pending_connect: None,
             toast: None,
         }
@@ -246,6 +252,8 @@ impl Dashboard {
         self.tab = tab;
         self.pc_panel = false;
         self.pc_forget = None;
+        self.pc_add = false;
+        self.pc_edit = None;
         self.bluetooth_forget = None;
         self.bluetooth_power_off = None;
         self.cleanup_review = false;
@@ -296,6 +304,24 @@ impl Dashboard {
         self.pc_panel && self.tab == Tab::Library
     }
 
+    fn pc_back(&mut self) {
+        self.pc_cancel_requested = true;
+        if self.pc_forget.is_some() {
+            self.pc_forget = None;
+        } else if self.pc_edit.is_some() {
+            self.pc_edit = None;
+        } else if self.pc_add {
+            self.pc_add = false;
+        } else {
+            self.pc_panel = false;
+        }
+        self.pending_focus = true;
+    }
+
+    pub fn take_pc_cancel(&mut self) -> bool {
+        std::mem::take(&mut self.pc_cancel_requested)
+    }
+
     pub fn overlay_open(&self) -> bool {
         self.search.is_some() || self.wifi.is_some()
     }
@@ -333,13 +359,8 @@ impl Dashboard {
                 self.search = Some(s);
             }
             DashNav::Back => {
-                if self.pc_forget.take().is_some() {
-                    self.pending_focus = true;
-                    return;
-                }
                 if self.pc_panel {
-                    self.pc_panel = false;
-                    self.pending_focus = true;
+                    self.pc_back();
                     return;
                 }
                 if self.bluetooth_power_off.take().is_some() {

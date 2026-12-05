@@ -2385,6 +2385,26 @@ pub fn settings(
             );
         }
         if selected == SettingsSection::Display {
+            info(ui, "Local image processing · stream quality is unchanged");
+            for preset in crate::image_profiles::Preset::ALL {
+                let selected = crate::image_profiles::Preset::selected(&s) == Some(preset);
+                if option_row(ui, preset.label(), preset.description(), selected).clicked()
+                    && !selected
+                {
+                    preset.apply(&mut s);
+                    changed = true;
+                }
+            }
+            if crate::image_profiles::Preset::selected(&s).is_none() {
+                info(
+                    ui,
+                    "Custom image settings are active. Advanced settings keep their existing values until you choose a preset.",
+                );
+            }
+            info(
+                ui,
+                "Compare GPU timing and battery discharge under the same scene. These presets do not claim measured battery savings or change settings automatically.",
+            );
             if let Some(platform) = cx.platform {
                 let refresh = &platform.refresh;
                 if refresh.available {
@@ -3098,9 +3118,14 @@ pub fn parse_hex(hex: &str) -> Option<Color32> {
 }
 
 fn pc_library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
-    use crate::pc_hosts::{Command, Preferences};
-    if row_button(ui, "Back to game library", Icon::ChevronLeft).clicked() {
-        dash.pc_panel = false;
+    use crate::pc_hosts::Command;
+    let back = if dash.pc_add || dash.pc_edit.is_some() || dash.pc_forget.is_some() {
+        "Back to saved PCs"
+    } else {
+        "Back to game library"
+    };
+    if row_button(ui, back, Icon::ChevronLeft).clicked() {
+        dash.pc_back();
         actions.push(DashAction::PcCancel);
         return;
     }
@@ -3162,92 +3187,74 @@ fn pc_library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut
         }
         return;
     }
-    if row_button(ui, "Reload saved PCs", Icon::Refresh).clicked() {
-        actions.push(DashAction::Pc(Command::Load));
+    if let Some(id) = &dash.pc_edit {
+        if let Some(host) = cx.pc.hosts.iter().find(|host| &host.id == id) {
+            pc_host_settings(ui, dash, host, actions);
+        } else {
+            dash.pc_edit = None;
+        }
+        return;
     }
-    for host in &cx.pc.hosts {
-        ui.push_id(&host.id, |ui| {
-            info(ui, &format!("{} · {}", host.name, host.address));
-            if row_button(ui, &format!("Load apps from {}", host.name), Icon::Library).clicked() {
-                actions.push(DashAction::Pc(Command::Apps(host.id.clone())));
-            }
-            let pref = host.preferences;
-            if row_button(
-                ui,
-                &format!("PC resolution: {}p · change", pref.height),
-                Icon::Settings,
-            )
-            .clicked()
-            {
-                actions.push(DashAction::Pc(Command::Preferences(
-                    host.id.clone(),
-                    Preferences {
-                        height: if pref.height == 1080 { 720 } else { 1080 },
-                        ..pref
-                    },
-                )));
-            }
-            if row_button(
-                ui,
-                &format!("PC frame rate: {} FPS · change", pref.fps),
-                Icon::Settings,
-            )
-            .clicked()
-            {
-                actions.push(DashAction::Pc(Command::Preferences(
-                    host.id.clone(),
-                    Preferences {
-                        fps: if pref.fps == 60 { 30 } else { 60 },
-                        ..pref
-                    },
-                )));
-            }
-            if row_button(
-                ui,
-                &format!("PC bitrate: {} Mbps · change", pref.bitrate_kbps / 1000),
-                Icon::Settings,
-            )
-            .clicked()
-            {
-                let steps = [5000, 10000, 15000, 20000, 30000, 40000, 50000];
-                let next = steps
-                    .iter()
-                    .copied()
-                    .find(|value| *value > pref.bitrate_kbps)
-                    .unwrap_or(5000);
-                actions.push(DashAction::Pc(Command::Preferences(
-                    host.id.clone(),
-                    Preferences {
-                        bitrate_kbps: next,
-                        ..pref
-                    },
-                )));
-            }
-            if row_button(ui, &format!("Review removal of {}", host.name), Icon::Close).clicked() {
-                dash.pc_forget = Some(host.id.clone());
-            }
-        });
+    if dash.pc_add || cx.pc.hosts.is_empty() {
+        pc_address(ui, dash, actions);
+    } else if row_button(ui, "Add another PC", Icon::Gamepad).clicked() {
+        dash.pc_add = true;
+        dash.pending_focus = true;
     }
-    if let Some(id) = &cx.pc.apps_host {
-        info(ui, "PC apps · disconnect leaves the host app running");
-        for app in &cx.pc.apps {
-            ui.push_id(app.id, |ui| {
-                if row_button(ui, &format!("Play {}", app.title), Icon::Gamepad).clicked() {
-                    actions.push(DashAction::PlayPc {
-                        host_id: id.clone(),
-                        app_id: app.id,
-                        title_name: app.title.clone(),
-                    });
+    if !dash.pc_add {
+        if row_button(ui, "Reload saved PCs", Icon::Refresh).clicked() {
+            actions.push(DashAction::Pc(Command::Load));
+        }
+        for host in &cx.pc.hosts {
+            ui.push_id(&host.id, |ui| {
+                info(ui, &format!("{} · {}", host.name, host.address));
+                if row_button(ui, &format!("Load apps from {}", host.name), Icon::Library).clicked()
+                {
+                    actions.push(DashAction::Pc(Command::Apps(host.id.clone())));
+                }
+                if row_button(
+                    ui,
+                    &format!("Stream settings for {}", host.name),
+                    Icon::Settings,
+                )
+                .clicked()
+                {
+                    dash.pc_edit = Some(host.id.clone());
+                    dash.pending_focus = true;
                 }
             });
         }
-        if cx.pc.apps.is_empty() {
-            info(
-                ui,
-                "This host did not return any apps. Configure its app list in Sunshine, then refresh.",
-            );
+        if let Some(id) = &cx.pc.apps_host {
+            info(ui, "PC apps · disconnect leaves the host app running");
+            for app in &cx.pc.apps {
+                ui.push_id(app.id, |ui| {
+                    if row_button(ui, &format!("Play {}", app.title), Icon::Gamepad).clicked() {
+                        actions.push(DashAction::PlayPc {
+                            host_id: id.clone(),
+                            app_id: app.id,
+                            title_name: app.title.clone(),
+                        });
+                    }
+                });
+            }
+            if cx.pc.apps.is_empty() {
+                info(
+                    ui,
+                    "This host did not return any apps. Configure its app list in Sunshine, then refresh.",
+                );
+            }
         }
     }
+    if row_button(ui, "Disable native PC streaming", Icon::Close).clicked() {
+        let mut settings = cx.settings.clone();
+        settings.pc_streaming_enabled = false;
+        actions.push(DashAction::PcCancel);
+        actions.push(DashAction::ApplySettings(settings));
+    }
+}
+
+fn pc_address(ui: &mut Ui, dash: &mut Dashboard, actions: &mut Vec<DashAction>) {
+    use crate::pc_hosts::Command;
     ui.add_space(12.0);
     info(
         ui,
@@ -3267,7 +3274,7 @@ fn pc_library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut
         i.events
             .iter()
             .filter_map(|event| {
-                if let egui::Event::Text(text) = event {
+                if let egui::Event::Text(text) | egui::Event::Paste(text) = event {
                     Some(text.clone())
                 } else {
                     None
@@ -3335,11 +3342,73 @@ fn pc_library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut
             "Enter a valid numeric IP address, optionally followed by its port.",
         );
     }
-    if row_button(ui, "Disable native PC streaming", Icon::Close).clicked() {
-        let mut settings = cx.settings.clone();
-        settings.pc_streaming_enabled = false;
-        actions.push(DashAction::PcCancel);
-        actions.push(DashAction::ApplySettings(settings));
+}
+
+fn pc_host_settings(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    host: &crate::pc_hosts::Host,
+    actions: &mut Vec<DashAction>,
+) {
+    use crate::pc_hosts::{Command, Preferences};
+    info(
+        ui,
+        &format!("{} · applies on the next connection", host.name),
+    );
+    let pref = host.preferences;
+    if row_button(
+        ui,
+        &format!("PC resolution: {}p · change", pref.height),
+        Icon::Settings,
+    )
+    .clicked()
+    {
+        actions.push(DashAction::Pc(Command::Preferences(
+            host.id.clone(),
+            Preferences {
+                height: if pref.height == 1080 { 720 } else { 1080 },
+                ..pref
+            },
+        )));
+    }
+    if row_button(
+        ui,
+        &format!("PC frame rate: {} FPS · change", pref.fps),
+        Icon::Settings,
+    )
+    .clicked()
+    {
+        actions.push(DashAction::Pc(Command::Preferences(
+            host.id.clone(),
+            Preferences {
+                fps: if pref.fps == 60 { 30 } else { 60 },
+                ..pref
+            },
+        )));
+    }
+    if row_button(
+        ui,
+        &format!("PC bitrate: {} Mbps · change", pref.bitrate_kbps / 1000),
+        Icon::Settings,
+    )
+    .clicked()
+    {
+        let steps = [5000, 10000, 15000, 20000, 30000, 40000, 50000];
+        let next = steps
+            .iter()
+            .copied()
+            .find(|value| *value > pref.bitrate_kbps)
+            .unwrap_or(5000);
+        actions.push(DashAction::Pc(Command::Preferences(
+            host.id.clone(),
+            Preferences {
+                bitrate_kbps: next,
+                ..pref
+            },
+        )));
+    }
+    if row_button(ui, &format!("Review removal of {}", host.name), Icon::Close).clicked() {
+        dash.pc_forget = Some(host.id.clone());
     }
 }
 

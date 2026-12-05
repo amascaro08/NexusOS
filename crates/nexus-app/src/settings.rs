@@ -20,8 +20,8 @@
 //! `upscale_enabled`, `sharpness`). Every key is optional: a missing key reads as the
 //! `Settings::*()` default exactly like `QSettings::value(key, default)` did, so an older
 //! or hand-edited file keeps working. The file lives at
-//! `ProjectDirs("com", "raylabsstudio", "xcloud-rs").config_dir()/settings.json`
-//! (`~/Library/Application Support/com.raylabsstudio.xcloud-rs/settings.json` on macOS) and
+//! `ProjectDirs("io.github", "amascaro08", "nexusos").config_dir()/settings.json`
+//! (`~/Library/Application Support/io.github.amascaro08.nexusos/settings.json` on macOS) and
 //! is written atomically (temp file + rename) whenever a value changed, replacing
 //! `QSettings::sync`.
 //!

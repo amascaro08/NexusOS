@@ -1366,6 +1366,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pc_nested_back_closes_only_the_current_review_and_requests_cancellation() {
+        use crate::ui::nexus::{DashNav, Tab};
+        let (_, mut app) = detached(AuthState::Unauthenticated);
+        let ctx = egui::Context::default();
+        app.nexus.dashboard.set_tab(&ctx, Tab::Library);
+        app.nexus.dashboard.pc_panel = true;
+        app.nexus.dashboard.pc_edit = Some("a".repeat(32));
+        app.nexus.dashboard.pc_forget = Some("a".repeat(32));
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(app.nexus.dashboard.pc_forget.is_none());
+        assert!(app.nexus.dashboard.pc_edit.is_some());
+        assert!(app.nexus.dashboard.take_pc_cancel());
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(app.nexus.dashboard.pc_edit.is_none());
+        assert!(app.nexus.dashboard.pc_open());
+        app.nexus.dashboard.pc_add = true;
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(!app.nexus.dashboard.pc_add);
+        assert!(app.nexus.dashboard.pc_open());
+        app.nexus.dashboard.on_nav(&ctx, DashNav::Back);
+        assert!(!app.nexus.dashboard.pc_open());
+    }
+
     fn drain<T>(rx: &Receiver<T>) -> Vec<T> {
         rx.try_iter().collect()
     }

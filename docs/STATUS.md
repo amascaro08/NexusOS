@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-12-05 · released version 0.4.1_
+_Last reviewed: 2026-12-05 · implementation version 0.5.0_
 
 v0.4.1 is published with native adapter power review/confirmation and cancellable
 Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five
@@ -11,8 +11,8 @@ certificate storage are integrated with the dashboard's opt-in Library screen an
 existing decoder/mailbox/pacer/GPU/audio/input paths. Offline access does not require
 Microsoft sign-in. Protocol, privacy, controller, lifecycle and native ABI tests pass
 locally. Foundation Linux build/tests/package smoke passed; its parser advisory
-failure was addressed by moving to quick-xml 0.41.0. Integrated Linux/package gates
-are pending. No real Sunshine-PC/original-Ally playback or battery gain is claimed.
+failure was addressed by moving to quick-xml 0.41.0. Integrated Linux CI passed. Exact-head CI and the AppImage/Flatpak release pipeline
+are mandatory publication gates; results are recorded in GitHub Actions. No real Sunshine-PC/original-Ally playback or battery gain is claimed.
 See [PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md).
 
 v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive
@@ -24,7 +24,7 @@ See [release tests and rollback](../CHANGELOG.md), [POWER_MODES.md](POWER_MODES.
 [SYSTEM_UPDATES.md](SYSTEM_UPDATES.md), [STORAGE_MANAGEMENT.md](STORAGE_MANAGEMENT.md)
 and [RECOVERY.md](RECOVERY.md). Software gates are required before publication;
 original Ally acceptance and measured efficiency remain pending. New audio expansion
-is last by owner priority. Full PIN pairing, native OS update progress, advanced
+is last by owner priority. Full Bluetooth PIN/passkey entry, native OS update progress, advanced
 controller calibration and remaining roadmap features are not claimed complete.
 
 v0.3.6 adds passive battery discharge measurements and conditional remaining-use

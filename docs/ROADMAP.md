@@ -20,17 +20,24 @@ improvements and provider extensions. Do not replace the native Xbox path or cla
 hardware validation from simulations. High-risk additions stay opt-in. Each release
 must include concrete Ally tests and rollback instructions.
 
-Next implementation checkpoints:
+v0.5.0 software scope (release/package gates and hardware acceptance are separate):
 
-1. v0.4.1 is released: native Bluetooth adapter power, reviewed power-off and
-   cancellable discovery passed software/package gates; Ally acceptance is pending.
-2. Audit supported native PC streaming protocols/licences and integrate the reusable
-   transport with NexusOS's existing decode/render/input infrastructure. No separate
-   Moonlight frontend or browser wrapper.
-3. Extend image enhancement choices with cost/colour safeguards; keep any frame
-   interpolation experimental, off by default and isolated from standard playback.
-4. Validate native Linux builds, packages, session/recovery and controller navigation;
-   document remaining real-PC/original-Ally acceptance before calling v0.5 ready.
+- [x] Audit/pin native PC protocols and licences; exact vendored-source hash inventory.
+- [x] Native host control, PIN proof, private trust/store, on-demand Library provider.
+- [x] Shared decoder/RTP timing/mailbox/pacer/GPU/audio and exclusive controller input.
+- [x] Cancel/failure/disconnect/return-to-Xbox handling, source-specific diagnostics.
+- [x] Reversible Native / FSR gentle / FSR crisp image controls; current settings retained.
+- [x] Investigate frame-generation requirements/licensing; keep it unimplemented until
+  a suitable image-only experiment can be timed and validated. No inactive toggle.
+- [x] Local workspace/controller/privacy/protocol tests and native UI visual review.
+- Release policy: require exact-head Linux CI and AppImage/Flatpak preflight before
+  publication; verify all published assets/checksums afterward.
+- [ ] Actual Sunshine-PC/original-Ally streaming, quality and energy acceptance.
+
+Further v0.5.x work: PC discovery/Wake-on-LAN/automatic recovery, broader provider
+integration, measured GPU-budget policies and image-only optical-flow experiments.
+Do not mark these or the whole evolution brief complete from the initial v0.5 release.
+Audio enhancement remains last. [PC scope](PC_STREAMING.md), [image scope/research](IMAGE_ENHANCEMENT.md).
 
 ### Previous milestone — v0.4.0
 
@@ -54,8 +61,7 @@ v0.4.0 software scope (hardware acceptance pending):
 - [ ] Original Ally acceptance: controlled energy comparison, device/focus/escape,
   cold boot and Gaming Mode update/rollback tests in the release notes.
 
-Subsequent independent-shell increments still need full Bluetooth PIN/passkey and
-adapter controls, supported native system update progress/cancellation, advanced
+Subsequent independent-shell increments still need full Bluetooth PIN/passkey entry, supported native system update progress/cancellation, advanced
 controller calibration, broader storage actions and additional launch environments.
 Read-only deployment visibility is not complete Bazzite update management.
 

@@ -2,6 +2,81 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.5.0 — 2026-12-05
+
+Add an opt-in native PC-streaming provider and reversible image presets while keeping
+the working Xbox path, existing battery modes and audio processing defaults intact.
+PC playback remains experimental until real Sunshine-PC/original-Ally acceptance.
+Audio enhancement/DSP expansion remains deferred by owner priority.
+
+- Library → PC streaming: controller address keypad (including paste), one-time PIN
+  pairing, private saved hosts, app listing and native launch/resume. It also works
+  through Browse offline without a Microsoft login. No separate Moonlight frontend
+  or browser wrapper is required on the Ally.
+- Reuse the existing bounded H.264 decoder, original RTP timing, mailbox/pacer, GPU
+  renderer, controller remapping/guide/focus handling and stereo Opus playback.
+  Isolate providers so late Xbox callbacks and old native input tokens cannot enter
+  a new session. Stop audio output when a PC session ends.
+- Request 720p/1080p, 30/60 FPS and per-host bitrate presets; refuse a different active
+  host app instead of quitting it. Disconnect leaves the app running. Saved-PC
+  removal requires review and preserves the separate client identity.
+- Keep PC host work on demand, without idle scans or artwork/network polling. PC
+  counters are labelled separately; unavailable Xbox RTT/loss/REMB or display timing
+  are not invented. Xbox adviser/profile learning and public Xbox stutter capture do
+  not consume PC session metrics. Existing Adaptive/Performance/Balanced/Endurance
+  modes remain; Adaptive holds when qualified evidence is unavailable.
+- Display → Native / FSR gentle / FSR crisp uses existing spatial processing with
+  explicit output targets and reversible settings. Current custom settings stay
+  unchanged until selection; no automatic source-quality reduction is introduced.
+  Frame interpolation remains research, with no active or placeholder control.
+- Pin native transport sources/licences and validate their SHA-256 inventory. Harden
+  bounded HTTP/XML, certificate pinning, cancellation and callback ownership; use
+  patched quick-xml 0.41.0. Packages declare their OpenSSL 3 runtime requirement.
+
+### Test on the ROG Ally
+
+1. Update from v0.4.1, confirm 0.5.0, then restart NexusOS in Gaming Mode. Test Home,
+   Library, Settings, D-pad scrolling and nested B/back. Leave the new PC provider
+   disabled first; existing startup, Xbox authentication and update restart must work.
+2. Play Xbox Remote Play locally for ten minutes, then through the phone hotspot.
+   Compare connection time and stability, test all buttons/triggers/sticks, guide and
+   reconnect. Turn off the physical Xbox controller during input comparison. Check
+   Cloud Gaming too; submit Xbox stutter diagnostics if a pause recurs.
+3. In Display, compare Native, FSR gentle and FSR crisp on the same scene. Check text,
+   colour and sharpening; compare reported GPU timing and stable battery discharge
+   with brightness, refresh, source quality and power mode held constant. Try existing
+   Balanced/Endurance separately. No battery/runtime improvement is claimed yet.
+4. Optional with a Sunshine PC: enable PC streaming, enter its LAN IP, cancel PIN
+   pairing with B, then pair successfully. Load apps, start Desktop at 720p60/10 Mbps,
+   then 1080p60/20 Mbps. Test stereo audio, controller axes/buttons, guide input
+   isolation, Home/Resume and disconnect. The PC app should remain running. Try the
+   same active app again; another active app must produce a clear refusal.
+5. Check PC preferences/pairing survive restart and Desktop/Gaming Mode. Review local
+   removal, B/cancel, unavailable host and changed-certificate errors. Export diagnostics
+   and verify no PIN, PC address, certificate or encryption key appears. Test ordinary
+   Xbox playback again after leaving a failed PC attempt.
+6. For rollback confidence, verify the retained previous AppImage and independent
+   recovery before relying on the new version. Keep the previous build downloadable.
+
+### Risks and rollback
+
+Native PC streaming is disabled by default and has not been validated on an actual
+Sunshine PC/original Ally. This initial path is H.264 SDR, stereo and one controller,
+with numeric host entry and manual retry after a failure; discovery, remote wake,
+HEVC/HDR, microphone, sustained rumble and automatic PC recovery remain limited or
+unimplemented. A host pairing prompt may need dismissing after cancellation. Advanced
+frame generation/temporal cleanup is not implemented. Local image presets may change
+GPU cost; device power savings and picture quality remain unmeasured.
+
+Disable PC streaming to return to the existing providers. Restore prior local image
+settings in Display/Advanced settings. Use Settings → Updates → alternate build to
+install v0.4.1, or the retained previous AppImage/recovery launcher. If necessary run
+`~/.local/bin/nexusos-recovery previous` or use the previous AppImage directly. Separate PC
+pairing data is preserved across ordinary settings reset/rollback. See
+[PC setup/limits](docs/PC_STREAMING.md), [image choices](docs/IMAGE_ENHANCEMENT.md) and
+[recovery](docs/RECOVERY.md). First upgrades from pre-v0.4 still have the documented
+previous-image retention caveat.
+
 ## 0.4.1 — 2026-12-05
 
 Continue independent-shell usability while preparing v0.5.0. Audio enhancements remain

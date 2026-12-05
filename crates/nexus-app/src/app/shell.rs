@@ -214,8 +214,10 @@ impl App {
 
     /// Per-frame housekeeping: zoom, sounds, RGB, power profile, wake-and-connect.
     pub(super) fn nexus_tick(&mut self, ctx: &egui::Context) {
+        let pc_cancel = self.nexus.dashboard.take_pc_cancel();
         if let Some(pc) = &self.nexus.pc
-            && (!self.controllers.settings.read().pc_streaming_enabled
+            && (pc_cancel
+                || !self.controllers.settings.read().pc_streaming_enabled
                 || self.controllers.stream.with(|s| s.active)
                 || crate::local_game::status().active()
                 || !self.nexus.dashboard.pc_open()

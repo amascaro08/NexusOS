@@ -116,3 +116,5 @@ Passive [battery measurements](docs/BATTERY_MEASUREMENTS.md) in Settings → Sys
 recent discharge and conditional remaining-use estimates. Hardware accuracy and battery
 savings remain to be measured. The meter itself does not change power; Adaptive is a
 separate, opt-in mode.
+
+Native PC streaming is an opt-in v0.5 feature: [setup and limits](docs/PC_STREAMING.md). [Local image presets and interpolation research](docs/IMAGE_ENHANCEMENT.md) keep manual image processing distinct from stream quality.

@@ -1860,6 +1860,22 @@ impl HostCore {
             self.snapshot.write().error = "Cannot locate private PC settings".into();
             return;
         };
+        self.start_pc_at(root, host_id, app_id, title_name);
+    }
+
+    fn start_pc_at(
+        &mut self,
+        root: std::path::PathBuf,
+        host_id: String,
+        app_id: u32,
+        title_name: String,
+    ) {
+        if !self.settings.read().pc_streaming_enabled
+            || self.controller.active()
+            || self.snapshot.read().active
+        {
+            return;
+        }
         self.restart = None;
         self.watchdog.reset(false);
         self.input.set_active(false);
@@ -1950,17 +1966,19 @@ impl HostCore {
                     Event::StageStarting(stage) if !self.pc_stopping => {
                         s.status_text = format!("Connecting to PC · stage {stage}");
                     }
-                    Event::StageFailed { stage, code } => {
+                    Event::StageFailed { stage, code } if !self.pc_stopping => {
                         s.error = format!("PC connection failed at stage {stage} (code {code})");
                         s.lifecycle = StreamLifecycleState::Failed;
+                        s.status_text = "PC connection failed".into();
                         self.input.set_active(false);
                     }
-                    Event::Failed => {
+                    Event::Failed if !self.pc_stopping => {
                         s.error = pc
                             .error
                             .try_recv()
                             .unwrap_or_else(|_| "Native PC connection could not start".into());
                         s.lifecycle = StreamLifecycleState::Failed;
+                        s.status_text = "PC connection failed".into();
                         self.input.set_active(false);
                     }
                     Event::Terminated(code) if !self.pc_stopping => {
@@ -1968,6 +1986,7 @@ impl HostCore {
                             "PC stream disconnected (code {code}). Close this stream and select the app to reconnect."
                         );
                         s.lifecycle = StreamLifecycleState::Failed;
+                        s.status_text = "PC disconnected".into();
                         self.input.set_active(false);
                     }
                     Event::Rumble {
@@ -2324,6 +2343,7 @@ mod tests {
         harness_with(AppSettings::default())
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn pc_start_requires_opt_in_and_local_start_failure_can_always_be_closed() {
         let command = StreamCommand::StartPcStream {
@@ -2349,6 +2369,34 @@ mod tests {
             StreamLifecycleState::Disconnected
         );
         assert!(h.handle.read().last_start.is_none());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn asynchronous_pc_preparation_failure_stops_input_and_can_return_to_xbox() {
+        let root = tempfile::tempdir().unwrap();
+        let mut h = harness_with(AppSettings {
+            pc_streaming_enabled: true,
+            ..Default::default()
+        });
+        h.core
+            .start_pc_at(root.path().join("pc"), "a".repeat(32), 1, "Fixture".into());
+        assert!(wait_for(|| {
+            h.core.poll();
+            h.handle.read().lifecycle == StreamLifecycleState::Failed
+        }));
+        assert!(h.handle.read().error.contains("Saved PC no longer exists"));
+        assert_eq!(h.handle.read().status_text, "PC connection failed");
+        assert!(!h.probe().active);
+        h.core.handle_command(StreamCommand::StopStreaming);
+        assert!(wait_for(|| {
+            h.core.poll();
+            !h.handle.read().active
+        }));
+        assert!(h.core.pc.is_none());
+        h.start();
+        assert!(!h.handle.read().is_pc);
+        assert!(*h.core.xbox_media_enabled.read());
     }
 
     #[test]

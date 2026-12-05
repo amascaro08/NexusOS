@@ -148,7 +148,13 @@ impl Service {
         true
     }
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Release);
+        if !self.cancel.swap(true, Ordering::AcqRel) && self.busy.load(Ordering::Acquire) {
+            let mut state = self.snapshot.write();
+            state.pin = None;
+            state.status = "Cancelling PC request…".into();
+            drop(state);
+            (self.repaint)();
+        }
     }
 }
 impl Drop for Service {
@@ -192,6 +198,7 @@ fn run(
             let pin = identity::new_pin().map_err(|e| e.to_string())?;
             {
                 let mut state = snapshot.write();
+                check(cancel)?;
                 state.pin = Some(pin.clone());
                 state.status = "Enter this PIN in Sunshine on your PC".into();
             }
@@ -282,11 +289,12 @@ fn run(
 #[cfg(test)]
 impl Service {
     pub(crate) fn fixture(snapshot: Snapshot) -> Self {
+        let busy = snapshot.busy;
         Self {
             tx: None,
             snapshot: Arc::new(RwLock::new(snapshot)),
             cancel: Arc::new(AtomicBool::new(false)),
-            busy: Arc::new(AtomicBool::new(false)),
+            busy: Arc::new(AtomicBool::new(busy)),
             thread: None,
             repaint: Arc::new(|| {}),
         }
@@ -296,6 +304,23 @@ impl Service {
 mod tests {
     use super::*;
     use nexus_pcstream::{identity::Identity, store};
+    #[test]
+    fn cancel_hides_the_pin_immediately_without_waiting_for_the_worker() {
+        let service = Service::fixture(Snapshot {
+            busy: true,
+            pin: Some("1234".into()),
+            ..Default::default()
+        });
+        service.cancel();
+        assert!(service.snapshot().pin.is_none());
+        assert_eq!(service.snapshot().status, "Cancelling PC request…");
+        assert!(
+            service.snapshot().busy,
+            "only worker completion clears busy"
+        );
+        service.cancel();
+        assert!(service.snapshot().pin.is_none());
+    }
     #[test]
     fn local_host_changes_preserve_identity_and_other_hosts_without_network_requests() {
         let dir = tempfile::tempdir().unwrap();
