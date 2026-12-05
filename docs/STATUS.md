@@ -1,6 +1,6 @@
 # Development status
 
-_Last reviewed: 2026-12-05 · implementation version 0.6.0 (candidate)_
+_Last reviewed: 2026-12-05 · implementation version 0.6.0_
 
 v0.4.1 is published with native adapter power review/confirmation and cancellable
 Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five
@@ -13,8 +13,9 @@ existing media/input paths. Real Sunshine-PC/original-Ally acceptance remains pe
 
 v0.6.0 adds source-frame screenshots and reviewed capture-gallery actions, bounded
 local notifications/Do Not Disturb and conservative established-PC reconnection.
-Implementation and deterministic tests are in progress; Linux/package release gates
-must pass before publication. No capture, playback, energy or latency acceptance is
+Local workspace tests, strict Clippy, 24 packaging checks and native UI visual review
+pass. Exact-head Linux/package gates must pass before publication (PR #31 and GitHub
+Actions record their results). No capture, playback, energy or latency acceptance is
 inferred from simulation. [Scope and limits](CAPTURES_AND_NOTIFICATIONS.md).
 
 v0.4.0 begins independent-shell management: explicit streaming power modes (Adaptive

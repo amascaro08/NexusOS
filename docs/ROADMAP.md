@@ -22,10 +22,11 @@ continuing through a completed v0.6 release. Audio enhancement remains last.
   events using existing observations, without new idle polling or uploads.
 - [x] Bounded native PC reconnection with fresh launch credentials and explicit
   cancellation; preserve working Xbox recovery and input isolation.
-- [ ] Deterministic privacy/filesystem/lifecycle/navigation tests, native visual
-  review, exact-head Linux CI and AppImage/Flatpak preflight.
-- [ ] Publish v0.6.0 through the existing workflow, verify downloadable assets and
-  provide original-Ally tests and previous-version recovery instructions.
+- [x] Deterministic privacy/filesystem/lifecycle/navigation tests and native visual
+  review. Current-version Ally tests and previous-version recovery are in CHANGELOG.
+- Publication policy: exact-head Linux CI and AppImage/Flatpak preflight must pass
+  before merging/tagging; verify all downloadable asset digests afterward. Release
+  and job results are recorded in GitHub Actions/PR #31.
 
 Hardware acceptance is separate. Screenshots are the decoded source picture;
 recording/replay, social notifications and PC discovery remain later increments.
@@ -55,9 +56,10 @@ v0.5.0 software scope (release/package gates and hardware acceptance are separat
   publication; verify all published assets/checksums afterward.
 - [ ] Actual Sunshine-PC/original-Ally streaming, quality and energy acceptance.
 
-Further v0.5.x work: PC discovery/Wake-on-LAN/automatic recovery, broader provider
+Further provider work: PC discovery/Wake-on-LAN, broader provider
 integration, measured GPU-budget policies and image-only optical-flow experiments.
-Do not mark these or the whole evolution brief complete from the initial v0.5 release.
+Initial bounded established-session recovery is added in v0.6. Do not mark remaining
+provider work or the whole evolution brief complete from these releases.
 Audio enhancement remains last. [PC scope](PC_STREAMING.md), [image scope/research](IMAGE_ENHANCEMENT.md).
 
 ### Previous milestone — v0.4.0

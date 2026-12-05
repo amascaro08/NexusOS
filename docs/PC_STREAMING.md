@@ -39,9 +39,9 @@ or remote wake is promised.
   launch/resume, user disconnect and fresh connection after restart/wake.
 - No idle PC scans, discovery polling, artwork downloads or new background timers.
   Host requests happen only on explicit load/pair/app actions and connection setup.
-- Manual retry after a PC stream failure. Automatic PC recovery, DNS/mDNS discovery,
-  Wake-on-LAN, HEVC/AV1/HDR, microphone/clipboard forwarding and multiple gamepads
-  are not implemented. Rumble currently uses bounded short pulses; sustained effects
+- Bounded recovery after an established PC connection is available in v0.6 (see below).
+  Setup failures require explicit retry/repair. DNS/mDNS discovery, Wake-on-LAN,
+  HEVC/AV1/HDR, microphone/clipboard forwarding and multiple gamepads are not implemented. Rumble currently uses bounded short pulses; sustained effects
   need host/Ally validation. PC apps are not merged with Xbox/Steam editions.
 - Xbox RTT/loss/REMB, network adviser observations and automatic refresh matching are
   not repurposed for PC sessions. Adaptive power must hold when qualified evidence
