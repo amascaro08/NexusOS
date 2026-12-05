@@ -1,0 +1,15 @@
+{
+  "upstream": "https://github.com/moonlight-stream/moonlight-common-c",
+  "copied": "2026-12-05",
+  "commits": {
+    "core": "f007641bd148a0d2f3b611178f4f606facb9156b",
+    "enet": "dc2b340ad5014bdda041b331a118410569475e04",
+    "nanors": "5438d0e7a3740edd3986b3d844a0988113bfa228"
+  },
+  "modifications": "None; native integration shim is outside the vendored source.",
+  "licences": {
+    "core": "GPL-3.0",
+    "enet": "MIT",
+    "nanors": "MIT"
+  }
+}

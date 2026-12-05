@@ -12,6 +12,7 @@ members = [
     "crates/nexus-webrtc",
     "crates/nexus-platform",
     "crates/nexus-diagnostics",
+    "crates/nexus-pcstream",
 ]
 default-members = ["crates/nexus-app"]
 
@@ -19,7 +20,7 @@ default-members = ["crates/nexus-app"]
 egui-wgpu = { path = "vendor/egui-wgpu" }
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.99"
@@ -36,6 +37,7 @@ nexus-media = { path = "crates/nexus-media" }
 nexus-stream = { path = "crates/nexus-stream" }
 nexus-gpu = { path = "crates/nexus-gpu" }
 nexus-input = { path = "crates/nexus-input" }
+nexus-pcstream = { path = "crates/nexus-pcstream" }
 nexus-platform = { path = "crates/nexus-platform" }
 nexus-diagnostics = { path = "crates/nexus-diagnostics" }
 

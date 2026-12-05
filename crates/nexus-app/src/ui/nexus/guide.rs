@@ -145,7 +145,9 @@ impl Guide {
         let caption = match stream {
             Some(stream) => format!(
                 "{} · {}",
-                if stream.is_home {
+                if stream.is_pc {
+                    "PC streaming"
+                } else if stream.is_home {
                     "Remote Play"
                 } else {
                     "Cloud Gaming"
@@ -246,7 +248,7 @@ impl Guide {
                     }
                 }
                 if self.page == GuidePage::Game {
-                if streaming && settings.guide_button != "console" {
+                if streaming && !stream.is_some_and(|s| s.is_pc) && settings.guide_button != "console" {
                     row(
                         ui,
                         Icon::Gamepad,
@@ -268,7 +270,7 @@ impl Guide {
                         &mut action,
                     );
                 }
-                if streaming {
+                if streaming && !stream.is_some_and(|s| s.is_pc) {
                     row(
                         ui,
                         Icon::Gauge,
@@ -278,7 +280,7 @@ impl Guide {
                     );
                 }
                 }
-                if self.page == GuidePage::QuickSettings {
+                if self.page == GuidePage::QuickSettings && !stream.is_some_and(|s| s.is_pc) {
                 let profile = crate::profiles::StreamProfile::from_id(&settings.stream_profile);
                 row(
                     ui,

@@ -20,8 +20,8 @@
 //! `upscale_enabled`, `sharpness`). Every key is optional: a missing key reads as the
 //! `Settings::*()` default exactly like `QSettings::value(key, default)` did, so an older
 //! or hand-edited file keeps working. The file lives at
-//! `ProjectDirs("com", "raylabsstudio", "xcloud-rs").config_dir()/settings.json`
-//! (`~/Library/Application Support/com.raylabsstudio.xcloud-rs/settings.json` on macOS) and
+//! `ProjectDirs("io.github", "amascaro08", "nexusos").config_dir()/settings.json`
+//! (`~/Library/Application Support/io.github.amascaro08.nexusos/settings.json` on macOS) and
 //! is written atomically (temp file + rename) whenever a value changed, replacing
 //! `QSettings::sync`.
 //!
@@ -205,6 +205,7 @@ struct NexusGroup {
     profile_bindings: crate::profile_matching::Bindings,
     power_mode: Option<String>,
     local_steam_enabled: Option<bool>,
+    pc_streaming_enabled: Option<bool>,
     intelligence_enabled: Option<bool>,
     intelligence_preference: Option<String>,
 }
@@ -280,6 +281,7 @@ impl SettingsFile {
                 profile_bindings: s.profile_bindings,
                 power_mode: Some(s.power_mode.id().into()),
                 local_steam_enabled: Some(s.local_steam_enabled),
+                pc_streaming_enabled: Some(s.pc_streaming_enabled),
                 intelligence_enabled: Some(s.intelligence_enabled),
                 intelligence_preference: Some(s.intelligence_preference.id().into()),
             },
@@ -372,6 +374,7 @@ impl SettingsFile {
             profile_prompts: self.nexus.profile_prompts.unwrap_or(false),
             profile_bindings: self.nexus.profile_bindings,
             local_steam_enabled: self.nexus.local_steam_enabled.unwrap_or(false),
+            pc_streaming_enabled: self.nexus.pc_streaming_enabled.unwrap_or(false),
             power_mode: crate::power_policy::Mode::from_id(
                 self.nexus.power_mode.as_deref().unwrap_or("manual"),
             ),
@@ -726,6 +729,7 @@ mod tests {
             stream_tdp_watts: 25,
             power_mode: crate::power_policy::Mode::Adaptive,
             local_steam_enabled: true,
+            pc_streaming_enabled: true,
             sleep_reconnect: false,
             zero_copy_video: true,
             update_check: false,

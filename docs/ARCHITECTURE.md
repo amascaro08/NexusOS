@@ -241,3 +241,15 @@ before UI creation and acknowledges it only on a matching one-shot health check.
 The generated launcher supervises graphical exits across exec-based updates, with
 a bounded rollback/retry policy. Recovery commands remain usable without the UI.
 See RECOVERY.md for legacy behaviour and filesystem assumptions.
+
+## Native PC provider (v0.5 candidate)
+
+`nexus-pcstream` owns pinned C transport integration, typed bounded host control,
+PIN/certificate proof and private host records. `pc_hosts` is an on-demand UI worker;
+`pc_playback` adapts to the same DecodeThread, mailbox/pacer, GPU and Opus/output used
+by Xbox. The stream host serialises provider transitions; decoder/audio admission
+locks prevent late Xbox callbacks from crossing into PC media, and native input
+tokens prevent stale controller handles from reaching another PC session. Source
+RTP timestamps retain decoder-generation identity. PC counters have independent
+labels and are excluded from Xbox learned profiles/public Xbox stutter capture.
+See [PC_STREAMING.md](PC_STREAMING.md) and [PC_STREAMING_AUDIT.md](PC_STREAMING_AUDIT.md).

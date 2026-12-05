@@ -52,6 +52,9 @@ modules:
       - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/nexusos/THIRD_PARTY_NOTICES.md
       - install -Dm644 LICENSE-MIT /app/share/licenses/nexusos/egui-wgpu/LICENSE-MIT
       - install -Dm644 LICENSE-APACHE /app/share/licenses/nexusos/egui-wgpu/LICENSE-APACHE
+      - install -Dm644 LICENSE-moonlight-core.txt /app/share/licenses/nexusos/moonlight/LICENSE-core.txt
+      - install -Dm644 LICENSE-moonlight-enet.txt /app/share/licenses/nexusos/moonlight/LICENSE-enet.txt
+      - install -Dm644 LICENSE-moonlight-nanors.txt /app/share/licenses/nexusos/moonlight/LICENSE-nanors.txt
     sources:
       - type: file
         path: nexusos
@@ -61,6 +64,15 @@ modules:
         path: ../linux/io.github.amascaro08.NexusOS.metainfo.xml
       - type: file
         path: ../../LICENSE
+      - type: file
+        path: ../../vendor/moonlight-common-c/LICENSE.txt
+        dest-filename: LICENSE-moonlight-core.txt
+      - type: file
+        path: ../../vendor/moonlight-common-c/enet/LICENSE
+        dest-filename: LICENSE-moonlight-enet.txt
+      - type: file
+        path: ../../vendor/moonlight-common-c/nanors/LICENSE
+        dest-filename: LICENSE-moonlight-nanors.txt
       - type: file
         path: ../../THIRD_PARTY_NOTICES.md
       - type: file

@@ -302,6 +302,19 @@ impl History {
 }
 
 fn detail_rows(s: &StreamSnapshot) -> Vec<(&'static str, String)> {
+    if s.is_pc {
+        let p = s.pc_stats.unwrap_or_default();
+        return vec![
+            ("Source", "Native PC streaming · H.264 SDR / stereo".into()),
+            ("Decoder queue accepted / full / unavailable", format!("{} / {} / {}", p.decoder_submitted, p.decoder_queue_full, p.decoder_unavailable)),
+            ("Decoder outputs / errors", format!("{} / {}", s.decode_stats.frames_decoded, s.decode_stats.decode_errors)),
+            ("Decode callback latency avg / max", latency_text(s.decode_stats.decode)),
+            ("Recovery gated / explicit IDR requests", format!("{} / {}", p.recovery_gated, p.keyframe_requests)),
+            ("Audio concealment requests / decode errors / busy output", format!("{} / {} / {}", p.audio_concealment_requests, p.audio_decode_errors, p.audio_output_busy)),
+            ("Native callback panics", p.callback_panics.to_string()),
+            ("Network / display timing", "PC RTT, packet loss, bitrate and actual display feedback unavailable; queue acceptance is not presentation.".into()),
+        ];
+    }
     if !s.pipeline_stats_ready {
         return vec![("Pipeline", "Waiting for measurements…".into())];
     }

@@ -5,7 +5,7 @@
 #
 # Nothing but NexusOS itself is bundled: FFmpeg is linked statically (LGPL build from
 # scripts/build-ffmpeg.sh), and the binary's remaining dependencies (glibc, libva,
-# libdrm, libudev, alsa-lib; Vulkan/Wayland/X11 loaded at runtime) are provided by the
+# libdrm, libudev, alsa-lib, OpenSSL 3; Vulkan/Wayland/X11 loaded at runtime) are provided by the
 # host so the host's GPU and VA-API drivers are always used.
 set -euo pipefail
 
@@ -38,13 +38,17 @@ ln -sf "$ID.png" "$APPDIR/.DirIcon"
 install -m 0644 "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/usr/share/licenses/nexusos/"
 mkdir -p "$APPDIR/usr/share/licenses/nexusos/egui-wgpu"
 install -m 0644 "$ROOT/vendor/egui-wgpu/LICENSE-MIT" "$ROOT/vendor/egui-wgpu/LICENSE-APACHE" "$APPDIR/usr/share/licenses/nexusos/egui-wgpu/"
+mkdir -p "$APPDIR/usr/share/licenses/nexusos/moonlight"
+install -m 0644 "$ROOT/vendor/moonlight-common-c/LICENSE.txt" "$APPDIR/usr/share/licenses/nexusos/moonlight/LICENSE-core.txt"
+install -m 0644 "$ROOT/vendor/moonlight-common-c/enet/LICENSE" "$APPDIR/usr/share/licenses/nexusos/moonlight/LICENSE-enet.txt"
+install -m 0644 "$ROOT/vendor/moonlight-common-c/nanors/LICENSE" "$APPDIR/usr/share/licenses/nexusos/moonlight/LICENSE-nanors.txt"
 mkdir -p "$APPDIR/usr/share/nexusos"
 install -m 0755 "$ROOT/packaging/linux/nexusos-install.sh" "$ROOT/packaging/linux/nexusos-session" \
   "$APPDIR/usr/share/nexusos/"
 install -m 0644 "$ROOT/packaging/linux/steam_shortcut.py" "$ROOT/packaging/linux/nexusos-recovery.py" "$APPDIR/usr/share/nexusos/"
 
 # Refuse to package a binary that would need libraries Bazzite does not ship.
-allowed='^(linux-vdso|libc|libm|libgcc_s|libdl|libpthread|librt|ld-linux-x86-64|libva|libva-drm|libdrm|libudev|libasound|libcap)\.so'
+allowed='^(linux-vdso|libc|libm|libgcc_s|libdl|libpthread|librt|ld-linux-x86-64|libva|libva-drm|libdrm|libudev|libasound|libcap)\.so|^lib(ssl|crypto)\.so\.3$'
 unexpected="$(ldd "$APPDIR/usr/bin/nexusos" | awk '{print $1}' | sed 's#.*/##' | grep -Ev "$allowed" || true)"
 if [ -n "$unexpected" ]; then
   echo "Unexpected shared library dependencies:" >&2

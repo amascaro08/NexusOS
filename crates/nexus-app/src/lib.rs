@@ -15,6 +15,7 @@ pub mod boot_session;
 pub mod consoles;
 pub mod frame_pacer;
 pub mod gamescope_focus;
+pub mod image_profiles;
 pub mod intelligence;
 pub mod library;
 pub mod local_game;
@@ -22,6 +23,9 @@ pub mod maintenance;
 pub mod network_check;
 pub mod observation_history;
 pub mod output_timing;
+pub mod pc_hosts;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod pc_playback;
 pub mod power_policy;
 pub mod presentation;
 pub mod profile_matching;

@@ -1,0 +1,27 @@
+[package]
+name = "nexus-pcstream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "NexusOS native Sunshine/Moonlight-compatible PC-streaming transport"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+url.workspace = true
+uuid.workspace = true
+openssl = "0.10"
+quick-xml = "0.41"
+libc = "0.2"
+tempfile = "3"
+
+[build-dependencies]
+cmake = "0.1"
+cc = "1"
+pkg-config = "0.3"

@@ -667,10 +667,14 @@ impl VideoDecoder for BoxedDecoder {
 
 /// `AuSink` over a shared `DecodeThread`, so the host keeps a handle (`reset` on stop)
 /// while the pipeline owns the sink.
-struct DecoderHandle(Arc<DecodeThread>);
+struct DecoderHandle(Arc<DecodeThread>, Arc<RwLock<bool>>);
 
 impl AuSink for DecoderHandle {
     fn submit(&mut self, au: &[u8], _now_ms: u64) -> SubmitOutcome {
+        let enabled = self.1.read();
+        if !*enabled {
+            return SubmitOutcome::Unavailable;
+        }
         self.0.submit(au, Instant::now())
     }
 
@@ -680,15 +684,26 @@ impl AuSink for DecoderHandle {
         _now_ms: u64,
         source: nexus_proto::video_jitter::AccessUnitTiming,
     ) -> SubmitOutcome {
+        let enabled = self.1.read();
+        if !*enabled {
+            return SubmitOutcome::Unavailable;
+        }
         self.0.submit_observed(au, Instant::now(), Some(source))
     }
 
     fn take_feedback(&mut self) -> DecodeFeedback {
+        let enabled = self.1.read();
+        if !*enabled {
+            return DecodeFeedback::default();
+        }
         self.0.take_feedback()
     }
 
     fn reset(&mut self) {
-        self.0.reset();
+        let enabled = self.1.read();
+        if *enabled {
+            self.0.reset();
+        }
     }
 }
 
@@ -805,6 +820,7 @@ enum InputMsg {
     Settings(ControllerSettings),
     Guide(nexus_input::system_buttons::SystemButtonConfig),
     Vibration(VibrationReport),
+    Output(Option<nexus_input::source::FrameSink>, SharedInputQueue),
     #[cfg(test)]
     Probe(Sender<InputProbe>),
 }
@@ -948,6 +964,13 @@ impl InputWorker {
                     tracing::trace!(target: CONTROLLER_LOG, ?report, "vibration report ignored (no rumble-capable controller)");
                 }
             }
+            InputMsg::Output(sink, queue) => {
+                if let Some(sink) = sink {
+                    self.source.set_frame_sink(Some(sink));
+                } else {
+                    self.source.set_input_queue(Some(queue));
+                }
+            }
             #[cfg(test)]
             InputMsg::Probe(reply) => {
                 let _ = reply.send(InputProbe {
@@ -1056,6 +1079,11 @@ struct HostCore {
     watchdog: crate::stream_watchdog::Watchdog,
     /// NexusOS: a reconnect in progress: the start command and when to send it.
     restart: Option<(StreamCommand, Instant)>,
+    xbox_media_enabled: Arc<RwLock<bool>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pc: Option<crate::pc_playback::Playback>,
+    pc_stopping: bool,
+    pc_terminal_cleaned: bool,
 }
 
 impl HostCore {
@@ -1127,9 +1155,15 @@ impl HostCore {
         // Audio: `nativeAudioFrame` -> `AudioOutput::push`, from the pump thread.
         let audio = Arc::new(Mutex::new(audio));
         let audio_counters = Arc::clone(audio.lock().counters());
+        let xbox_media_enabled = Arc::new(RwLock::new(true));
         let audio_sink: AudioSink = {
             let audio = Arc::clone(&audio);
+            let enabled = Arc::clone(&xbox_media_enabled);
             Box::new(move |pcm: &[i16], sample_rate: u32, channels: u32| {
+                let admitted = enabled.read();
+                if !*admitted {
+                    return;
+                }
                 let channels = u16::try_from(channels).unwrap_or(2);
                 audio.lock().push(pcm, sample_rate, channels);
             })
@@ -1139,7 +1173,7 @@ impl HostCore {
         let (events_tx, pipeline_events) = crossbeam_channel::bounded(PIPELINE_EVENT_CAPACITY);
         let pipeline = NativeMediaPipeline::new(
             transport_dyn.rtcp_sender(),
-            DecoderHandle(Arc::clone(&decode_thread)),
+            DecoderHandle(Arc::clone(&decode_thread), Arc::clone(&xbox_media_enabled)),
             audio_sink,
             events_tx,
         );
@@ -1184,6 +1218,11 @@ impl HostCore {
             input,
             watchdog: Default::default(),
             restart: None,
+            xbox_media_enabled,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            pc: None,
+            pc_stopping: false,
+            pc_terminal_cleaned: false,
         };
         Ok((core, Arc::new(Mutex::new(reader))))
     }
@@ -1216,9 +1255,13 @@ impl HostCore {
                 title_name,
                 hero_image,
             } => {
-                if self.controller.active() {
+                if self.controller.active() || {
+                    let s = self.snapshot.read();
+                    s.is_pc && s.active
+                } {
                     return;
                 }
+                *self.xbox_media_enabled.write() = true;
                 self.watchdog.reset(false);
                 self.frames
                     .output_timing
@@ -1226,6 +1269,8 @@ impl HostCore {
                 {
                     let mut s = self.snapshot.write();
                     s.is_home = false;
+                    s.is_pc = false;
+                    s.pc_stats = None;
                     s.last_start = Some(StreamCommand::StartCloudStream {
                         title_id: title_id.clone(),
                         title_name: title_name.clone(),
@@ -1240,13 +1285,19 @@ impl HostCore {
                 server_id,
                 console_name,
             } => {
-                if self.controller.active() {
+                if self.controller.active() || {
+                    let s = self.snapshot.read();
+                    s.is_pc && s.active
+                } {
                     return;
                 }
+                *self.xbox_media_enabled.write() = true;
                 self.watchdog.reset(false);
                 {
                     let mut s = self.snapshot.write();
                     s.is_home = true;
+                    s.is_pc = false;
+                    s.pc_stats = None;
                     s.last_start = Some(StreamCommand::StartHomeStream {
                         server_id: server_id.clone(),
                         console_name: console_name.clone(),
@@ -1258,7 +1309,48 @@ impl HostCore {
             StreamCommand::StopStreaming => {
                 self.restart = None;
                 self.watchdog.reset(false);
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if let Some(pc) = &self.pc {
+                    self.input.set_active(false);
+                    pc.cancel();
+                    self.pc_stopping = true;
+                    {
+                        let mut s = self.snapshot.write();
+                        s.lifecycle = StreamLifecycleState::Disconnecting;
+                        s.status_text = "Closing PC stream…".into();
+                    }
+                    (self.repaint)();
+                    return;
+                }
+                if self.snapshot.read().is_pc {
+                    self.on_stream_ended();
+                    self.input.set_active(false);
+                    self.input
+                        .send(InputMsg::Output(None, self.controller.input_queue()));
+                    let mut s = self.snapshot.write();
+                    s.active = false;
+                    s.lifecycle = StreamLifecycleState::Disconnected;
+                    s.last_start = None;
+                    drop(s);
+                    (self.repaint)();
+                    return;
+                }
                 self.controller.stop_streaming();
+            }
+            StreamCommand::StartPcStream {
+                host_id,
+                app_id,
+                title_name,
+            } => {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                self.start_pc(host_id, app_id, title_name);
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                {
+                    let _ = (host_id, app_id, title_name);
+                    self.snapshot.write().error =
+                        "Native PC streaming is unavailable on this platform".into();
+                }
+                return;
             }
             StreamCommand::SetHudEnabled(enabled) => self.set_hud_enabled(enabled),
             StreamCommand::ApplySettings(settings) => self.apply_settings(&settings),
@@ -1408,6 +1500,11 @@ impl HostCore {
     /// Drains orchestrator and pipeline events and mirrors the controller into the
     /// snapshot. Called after every command and every [`POLL_INTERVAL`].
     fn poll(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.snapshot.read().is_pc {
+            self.poll_pc();
+            return;
+        }
         for event in self.controller.poll_events() {
             self.react(&event);
         }
@@ -1644,6 +1741,13 @@ impl HostCore {
     /// App exit: stop the stream, the input thread, the decoder and the audio device,
     /// then release the transport and stop its worker.
     fn teardown(mut self) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(mut pc) = self.pc.take() {
+            self.input.set_active(false);
+            pc.cancel();
+            pc.join();
+            self.on_stream_ended();
+        }
         self.controller.stop_streaming();
         if self.controller.take_stream_ended() {
             self.on_stream_ended();
@@ -1740,6 +1844,285 @@ impl Drop for StreamHost {
     fn drop(&mut self) {
         // Without `shutdown` the thread still exits; the stack is dropped with the core.
         let _ = self.stop.try_send(());
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl HostCore {
+    fn start_pc(&mut self, host_id: String, app_id: u32, title_name: String) {
+        if !self.settings.read().pc_streaming_enabled
+            || self.controller.active()
+            || self.snapshot.read().active
+        {
+            return;
+        }
+        let Some(root) = crate::settings::data_dir().map(|path| path.join("pc-streaming")) else {
+            self.snapshot.write().error = "Cannot locate private PC settings".into();
+            return;
+        };
+        self.start_pc_at(root, host_id, app_id, title_name);
+    }
+
+    fn start_pc_at(
+        &mut self,
+        root: std::path::PathBuf,
+        host_id: String,
+        app_id: u32,
+        title_name: String,
+    ) {
+        if !self.settings.read().pc_streaming_enabled
+            || self.controller.active()
+            || self.snapshot.read().active
+        {
+            return;
+        }
+        self.restart = None;
+        self.watchdog.reset(false);
+        self.input.set_active(false);
+        *self.xbox_media_enabled.write() = false;
+        self.on_stream_ended();
+        if let Some(mut old) = self.pc.take() {
+            old.cancel();
+            old.join();
+        }
+        self.pc_stopping = false;
+        self.pc_terminal_cleaned = false;
+        self.frames
+            .output_timing
+            .begin_launch(self.frames.epoch.load(Ordering::Relaxed), Instant::now());
+        let result = crate::pc_playback::Playback::spawn(
+            root,
+            host_id.clone(),
+            app_id,
+            Arc::clone(&self.decoder),
+            Arc::clone(&self.audio),
+        );
+        {
+            let mut s = self.snapshot.write();
+            s.is_pc = true;
+            s.is_home = false;
+            s.active = true;
+            s.lifecycle = StreamLifecycleState::StartingSession;
+            s.status_text = "Connecting to paired PC…".into();
+            s.error.clear();
+            s.title_id = format!("pc:{host_id}:{app_id}");
+            s.title_name = title_name.clone();
+            s.hero_image.clear();
+            s.pipeline_stats_ready = false;
+            s.pc_stats = Some(Default::default());
+            s.native_video = true;
+            s.audio_health = None;
+            s.mailbox_stats = None;
+            s.stats = Default::default();
+            s.decode_stats = Default::default();
+            s.video_stats = Default::default();
+            s.input_path = None;
+            s.startup_history = Default::default();
+            s.startup_preparation = None;
+            s.last_start = Some(StreamCommand::StartPcStream {
+                host_id,
+                app_id,
+                title_name,
+            });
+        }
+        match result {
+            Ok(pc) => {
+                let controller = pc.session.controller.clone();
+                self.input.send(InputMsg::Output(
+                    Some(Box::new(move |frame| {
+                        let state = nexus_input::pc::convert(frame);
+                        controller.send(state.buttons, state.triggers, state.sticks);
+                    })),
+                    self.controller.input_queue(),
+                ));
+                self.pc = Some(pc);
+            }
+            Err(message) => {
+                let mut s = self.snapshot.write();
+                s.error = message.into();
+                s.status_text = "PC connection failed".into();
+                s.lifecycle = StreamLifecycleState::Failed;
+            }
+        }
+        (self.repaint)();
+    }
+
+    fn poll_pc(&mut self) {
+        use nexus_pcstream::native::Event;
+        let Some(pc) = &mut self.pc else {
+            return;
+        };
+        let feedback = pc.feedback(Instant::now());
+        let mut changed = false;
+        {
+            let mut s = self.snapshot.write();
+            for event in pc.events() {
+                let ui_event = matches!(
+                    event,
+                    Event::Connected
+                        | Event::StageStarting(_)
+                        | Event::StageFailed { .. }
+                        | Event::Failed
+                        | Event::Terminated(_)
+                );
+                match event {
+                    Event::Connected
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
+                        s.status_text = "PC transport connected; preparing input…".into();
+                    }
+                    Event::StageStarting(stage)
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
+                        s.status_text = format!("Connecting to PC · stage {stage}");
+                    }
+                    Event::StageFailed { stage, code }
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
+                        s.error = format!("PC connection failed at stage {stage} (code {code})");
+                        s.lifecycle = StreamLifecycleState::Failed;
+                        s.status_text = "PC connection failed".into();
+                        self.input.set_active(false);
+                    }
+                    Event::Failed
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
+                        s.error = pc
+                            .error
+                            .try_recv()
+                            .unwrap_or_else(|_| "Native PC connection could not start".into());
+                        s.lifecycle = StreamLifecycleState::Failed;
+                        s.status_text = "PC connection failed".into();
+                        self.input.set_active(false);
+                    }
+                    Event::Terminated(code)
+                        if !self.pc_stopping && s.lifecycle != StreamLifecycleState::Failed =>
+                    {
+                        s.error = format!(
+                            "PC stream disconnected (code {code}). Close this stream and select the app to reconnect."
+                        );
+                        s.lifecycle = StreamLifecycleState::Failed;
+                        s.status_text = "PC disconnected".into();
+                        self.input.set_active(false);
+                    }
+                    Event::Rumble {
+                        controller: 0,
+                        low,
+                        high,
+                    } if !self.pc_stopping => {
+                        // Duration is deliberately short; repeated host messages refresh it.
+                        self.input.send(InputMsg::Vibration(VibrationReport {
+                            left_motor_percent: low as f32 / 65535.0,
+                            right_motor_percent: high as f32 / 65535.0,
+                            duration_ms: 100,
+                            ..Default::default()
+                        }));
+                    }
+                    _ => {}
+                }
+                changed |= ui_event;
+            }
+            if !self.pc_stopping
+                && pc.session.controller.ready()
+                && !matches!(
+                    s.lifecycle,
+                    StreamLifecycleState::Connected | StreamLifecycleState::Failed
+                )
+            {
+                s.lifecycle = StreamLifecycleState::Connected;
+                s.status_text = "PC connected".into();
+                self.input.set_active(true);
+                changed = true;
+            }
+            s.decode_stats.frames_decoded = s
+                .decode_stats
+                .frames_decoded
+                .saturating_add(feedback.frames);
+            s.decode_stats.decode_errors =
+                s.decode_stats.decode_errors.saturating_add(feedback.errors);
+            if feedback.decode.samples > 0 {
+                s.decode_stats.decode = feedback.decode;
+                s.decode_ms_avg = feedback.decode.avg_ms;
+                s.decode_ms_max = feedback.decode.max_ms;
+            }
+            if feedback.queue_wait.samples > 0 {
+                s.decode_stats.queue_wait = feedback.queue_wait;
+            }
+            if feedback.decode_call.samples > 0 {
+                s.decode_stats.decode_call = feedback.decode_call;
+            }
+            let diagnostics_due = Instant::now()
+                .saturating_duration_since(self.mailbox_sample.get().0)
+                >= Duration::from_secs(1);
+            if self.frames.interest.visible() || diagnostics_due {
+                let serial = self.frames.serial.load(Ordering::Relaxed);
+                changed |= s.video_frame_serial != serial;
+                s.video_frame_serial = serial;
+                s.decoded_available_serial = self.frames.available_serial.load(Ordering::Relaxed);
+            }
+            s.decoded_size = self.decoder.decoded_resolution();
+            s.pc_stats = Some(pc.stats());
+            s.output_timing = self
+                .frames
+                .output_timing
+                .snapshot(self.frames.epoch.load(Ordering::Relaxed));
+            s.timestamp_pacing_stats = *self.frames.timestamp_stats.lock();
+            s.gpu_video = self.frames.gpu.load(Ordering::Relaxed);
+            s.hud_enabled = self.controller.hud_enabled();
+            let now = Instant::now();
+            if now.saturating_duration_since(self.mailbox_sample.get().0) >= Duration::from_secs(1)
+            {
+                s.mailbox_stats = Some(self.mailbox_guard.stats());
+                s.audio_health = Some(crate::state::AudioHealth {
+                    underrun_samples: self.audio_counters.underrun_samples.load(Ordering::Relaxed),
+                    dropped_chunks: self.audio_counters.dropped_chunks.load(Ordering::Relaxed),
+                });
+                self.mailbox_sample.set((now, s.mailbox_stats));
+            }
+        }
+        if pc.finished() {
+            self.input.set_active(false);
+            pc.join();
+            if !self.pc_stopping {
+                let mut s = self.snapshot.write();
+                if s.lifecycle != StreamLifecycleState::Failed {
+                    s.lifecycle = StreamLifecycleState::Failed;
+                    match pc.error.try_recv() {
+                        Ok(error) => {
+                            s.status_text = "PC connection failed".into();
+                            s.error = error;
+                        }
+                        Err(_) => {
+                            s.status_text = "PC disconnected".into();
+                            s.error = "PC session ended. Close this stream and select the app to reconnect.".into();
+                        }
+                    }
+                    changed = true;
+                }
+            }
+            if !self.pc_terminal_cleaned {
+                self.audio.lock().stop();
+                self.decoder.reset();
+                self.frames.reset();
+                self.pc_terminal_cleaned = true;
+            }
+            if self.pc_stopping {
+                self.pc = None;
+                self.pc_stopping = false;
+                self.on_stream_ended();
+                self.input
+                    .send(InputMsg::Output(None, self.controller.input_queue()));
+                let mut s = self.snapshot.write();
+                s.active = false;
+                s.lifecycle = StreamLifecycleState::Disconnected;
+                s.status_text = "PC stream closed; the host app was left running".into();
+                s.last_start = None;
+                changed = true;
+            }
+        }
+        if changed {
+            (self.repaint)();
+        }
     }
 }
 
@@ -2008,6 +2391,89 @@ mod tests {
 
     fn harness() -> Harness {
         harness_with(AppSettings::default())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn pc_start_requires_opt_in_and_local_start_failure_can_always_be_closed() {
+        let command = StreamCommand::StartPcStream {
+            host_id: "invalid".into(),
+            app_id: 1,
+            title_name: "Fixture".into(),
+        };
+        let mut h = harness();
+        h.core.handle_command(command.clone());
+        assert!(!h.handle.read().active);
+        assert!(!h.handle.read().is_pc);
+        h.settings.write().pc_streaming_enabled = true;
+        h.core.handle_command(command);
+        assert!(h.handle.read().active);
+        assert!(h.handle.read().is_pc);
+        assert!(!h.handle.read().pipeline_stats_ready);
+        assert!(!h.handle.read().error.is_empty());
+        assert!(!h.probe().active);
+        h.core.handle_command(StreamCommand::StopStreaming);
+        assert!(!h.handle.read().active);
+        assert_eq!(
+            h.handle.read().lifecycle,
+            StreamLifecycleState::Disconnected
+        );
+        assert!(h.handle.read().last_start.is_none());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn asynchronous_pc_preparation_failure_stops_input_and_can_return_to_xbox() {
+        let root = tempfile::tempdir().unwrap();
+        let mut h = harness_with(AppSettings {
+            pc_streaming_enabled: true,
+            ..Default::default()
+        });
+        h.core
+            .start_pc_at(root.path().join("pc"), "a".repeat(32), 1, "Fixture".into());
+        assert!(wait_for(|| h.core.pc.as_ref().unwrap().finished()));
+        // Simulate notification loss/full-queue handling: completion and the safe
+        // preparation error must be sufficient without any UI lifecycle events.
+        h.core.pc.as_ref().unwrap().events().for_each(drop);
+        h.core.snapshot.write().lifecycle = StreamLifecycleState::Connected;
+        h.core.input.set_active(true);
+        assert!(wait_for(|| {
+            h.core.poll();
+            h.handle.read().lifecycle == StreamLifecycleState::Failed
+        }));
+        assert!(h.handle.read().error.contains("Saved PC no longer exists"));
+        assert_eq!(h.handle.read().status_text, "PC connection failed");
+        assert!(!h.probe().active);
+        h.core.handle_command(StreamCommand::StopStreaming);
+        assert!(wait_for(|| {
+            h.core.poll();
+            !h.handle.read().active
+        }));
+        assert!(h.core.pc.is_none());
+        h.start();
+        assert!(!h.handle.read().is_pc);
+        assert!(*h.core.xbox_media_enabled.read());
+    }
+
+    #[test]
+    fn disabled_xbox_decoder_endpoint_cannot_submit_reset_or_steal_pc_feedback() {
+        let h = harness();
+        *h.core.xbox_media_enabled.write() = false;
+        let mut xbox = DecoderHandle(
+            Arc::clone(&h.core.decoder),
+            Arc::clone(&h.core.xbox_media_enabled),
+        );
+        assert_eq!(xbox.submit(&[1, 1], 0), SubmitOutcome::Unavailable);
+        assert_eq!(h.core.decoder.queue_len(), 0);
+        assert_eq!(
+            h.core.decoder.submit(&[1, 1], Instant::now()),
+            SubmitOutcome::Accepted
+        );
+        assert!(wait_for(|| h.core.decoder.decoded_resolution().is_some()));
+        xbox.reset();
+        assert_eq!(xbox.take_feedback(), DecodeFeedback::default());
+        let feedback = h.core.decoder.take_feedback();
+        assert_eq!(feedback.frames, 1);
     }
 
     #[test]

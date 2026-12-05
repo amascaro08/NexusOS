@@ -99,6 +99,7 @@ pub struct NexusShell {
     export_job: Option<BootJob>,
     /// Wi-Fi settings (NetworkManager).
     pub wifi: crate::wifi::WifiHandle,
+    pub pc: Option<crate::pc_hosts::Service>,
 }
 
 impl NexusShell {
@@ -162,6 +163,7 @@ impl NexusShell {
             boot_job: None,
             export_job: None,
             wifi: Handle::detached(Default::default()),
+            pc: None,
         }
     }
 
@@ -212,6 +214,18 @@ impl App {
 
     /// Per-frame housekeeping: zoom, sounds, RGB, power profile, wake-and-connect.
     pub(super) fn nexus_tick(&mut self, ctx: &egui::Context) {
+        let pc_cancel = self.nexus.dashboard.take_pc_cancel();
+        if let Some(pc) = &self.nexus.pc
+            && (pc_cancel
+                || !self.controllers.settings.read().pc_streaming_enabled
+                || self.controllers.stream.with(|s| s.active)
+                || crate::local_game::status().active()
+                || !self.nexus.dashboard.pc_open()
+                || self.settings_open
+                || self.nexus.guide_open)
+        {
+            pc.cancel();
+        }
         // Cancel even when authentication routes away from the dashboard, where
         // the modal itself is no longer rendered.
         if self.nexus.profile_launch.is_some()
@@ -337,6 +351,7 @@ impl App {
                 }
                 if streaming
                     && settings.match_stream_refresh
+                    && !self.controllers.stream.with(|s| s.is_pc)
                     && platform.with(|p| p.refresh.available)
                 {
                     platform.send(PlatformCommand::PreviewRefresh {
@@ -881,6 +896,12 @@ impl App {
             || "Reporting is unavailable in this build.".to_owned(),
             |r| r.status(),
         );
+        let pc = self
+            .nexus
+            .pc
+            .as_ref()
+            .map(|pc| pc.snapshot())
+            .unwrap_or_default();
         let actions = library_handle.with(|library| {
             let user = user_handle.read();
             let cx = DashCtx {
@@ -895,6 +916,7 @@ impl App {
                 consoles: &consoles,
                 platform: platform.as_ref(),
                 maintenance: &maintenance,
+                pc: &pc,
                 settings: &settings,
                 stream: &stream,
                 artwork: self.artwork.as_ref(),
@@ -1519,6 +1541,61 @@ impl App {
             DashAction::RestoreIntelligence => self.commit_adviser_change(ctx, true),
             DashAction::ApplyIntelligence => self.commit_adviser_change(ctx, false),
             DashAction::OpenAdvancedSettings => self.settings_open = true,
+            DashAction::PcCancel => {
+                if let Some(pc) = &self.nexus.pc {
+                    pc.cancel();
+                }
+            }
+            DashAction::Pc(command) => {
+                if !self.controllers.settings.read().pc_streaming_enabled
+                    || self.controllers.stream.with(|s| s.active)
+                    || crate::local_game::status().active()
+                {
+                    return;
+                }
+                if self.nexus.pc.is_none() && self.services.is_some() {
+                    let Some(root) = crate::settings::data_dir().map(|p| p.join("pc-streaming"))
+                    else {
+                        return;
+                    };
+                    let ctx = ctx.clone();
+                    match crate::pc_hosts::Service::spawn(
+                        root,
+                        Arc::new(move || ctx.request_repaint()),
+                    ) {
+                        Ok(pc) => self.nexus.pc = Some(pc),
+                        Err(_) => {
+                            self.nexus
+                                .dashboard
+                                .show_toast("Cannot start PC host worker", now);
+                            return;
+                        }
+                    }
+                }
+                if let Some(pc) = &self.nexus.pc {
+                    pc.request(command);
+                }
+            }
+            DashAction::PlayPc {
+                host_id,
+                app_id,
+                title_name,
+            } => {
+                if self.controllers.settings.read().pc_streaming_enabled
+                    && !self.controllers.stream.with(|s| s.active)
+                    && !crate::local_game::status().active()
+                {
+                    if let Some(pc) = &self.nexus.pc {
+                        pc.cancel();
+                    }
+                    self.nexus.minimised = false;
+                    self.controllers.stream.send(StreamCommand::StartPcStream {
+                        host_id,
+                        app_id,
+                        title_name,
+                    });
+                }
+            }
             DashAction::Maintenance(command) => {
                 self.nexus
                     .maintenance
@@ -1998,7 +2075,7 @@ impl App {
     }
 
     /// The parts of the report only the running app knows.
-    fn diagnostics_report(&self) -> nexus_diagnostics::Report {
+    pub(super) fn diagnostics_report(&self) -> nexus_diagnostics::Report {
         let mut report = nexus_diagnostics::Report::new();
         report.section(
             "Version",
@@ -2045,6 +2122,11 @@ impl App {
             report.section("Structured stutter report (local)", body);
         }
         let stream = self.controllers.stream.read().clone();
+        if stream.is_pc {
+            report.section("Native PC streaming counters (no host address, PIN, certificate, key or URL)", format!(
+                "{:?}\nDecoder outputs/errors: {}/{}\nRTT, packet loss, measured bitrate and actual display timing: unavailable", stream.pc_stats,
+                stream.decode_stats.frames_decoded, stream.decode_stats.decode_errors));
+        }
         report.section("Receiver network recovery observations", format!(
             "incomplete-frame window: {:?}\npackets arriving after NACK (not confirmed retransmissions): {}\nafter-NACK delay sum/max ms: {}/{}",
             stream.decode_stats.recovery_window, stream.video_stats.arrivals_after_nack,
@@ -2193,6 +2275,16 @@ impl App {
     }
 
     fn stutter_tick(&mut self, ctx: &egui::Context, settings: &AppSettings) {
+        if self.controllers.stream.with(|s| s.is_pc) {
+            // Xbox pipeline/loss/REMB evidence does not describe PC transport.
+            // Keep learned Xbox profiles and public Xbox stutter reports isolated.
+            self.nexus.observations.idle();
+            self.nexus.intelligence.idle();
+            if let Some(reporter) = &self.nexus.reporter {
+                reporter.set_activity(false, self.controllers.stream.with(|s| s.active));
+            }
+            return;
+        }
         let now = ctx.input(|i| i.time);
         let (active, home) = self.controllers.stream.with(|s| (s.active, s.is_home));
         if active && !self.nexus.was_streaming {

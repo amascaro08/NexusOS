@@ -633,6 +633,10 @@ pub enum LibraryFilterKind {
 }
 
 pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    if dash.pc_panel {
+        page(ui, "pc-library", |ui| pc_library(ui, dash, cx, actions));
+        return;
+    }
     let lib = cx.library;
     let steam = cx.maintenance.steam.as_deref();
     let catalogs = crate::providers::Catalogs { cloud: lib, steam };
@@ -654,6 +658,14 @@ pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
     }
     page(ui, "library", |ui| {
         ui.add_space(8.0);
+        if crate::pc_hosts::available()
+            && row_button(ui, "PC streaming (experimental)", Icon::Library).clicked()
+        {
+            dash.pc_panel = true;
+            if cx.settings.pc_streaming_enabled {
+                actions.push(DashAction::Pc(crate::pc_hosts::Command::Load));
+            }
+        }
         for provider in crate::providers::registered(
             cx.settings.local_steam_enabled,
             cx.maintenance.steam_launcher,
@@ -2373,6 +2385,26 @@ pub fn settings(
             );
         }
         if selected == SettingsSection::Display {
+            info(ui, "Local image processing · stream quality is unchanged");
+            for preset in crate::image_profiles::Preset::ALL {
+                let selected = crate::image_profiles::Preset::selected(&s) == Some(preset);
+                if option_row(ui, preset.label(), preset.description(), selected).clicked()
+                    && !selected
+                {
+                    preset.apply(&mut s);
+                    changed = true;
+                }
+            }
+            if crate::image_profiles::Preset::selected(&s).is_none() {
+                info(
+                    ui,
+                    "Custom image settings are active. Advanced settings keep their existing values until you choose a preset.",
+                );
+            }
+            info(
+                ui,
+                "Compare GPU timing and battery discharge under the same scene. These presets do not claim measured battery savings or change settings automatically.",
+            );
             if let Some(platform) = cx.platform {
                 let refresh = &platform.refresh;
                 if refresh.available {
@@ -3083,6 +3115,301 @@ pub fn parse_hex(hex: &str) -> Option<Color32> {
     }
     let v = u32::from_str_radix(h, 16).ok()?;
     Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
+fn pc_library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    use crate::pc_hosts::Command;
+    let back = if dash.pc_add || dash.pc_edit.is_some() || dash.pc_forget.is_some() {
+        "Back to saved PCs"
+    } else {
+        "Back to game library"
+    };
+    if row_button(ui, back, Icon::ChevronLeft).clicked() {
+        dash.pc_back();
+        actions.push(DashAction::PcCancel);
+        return;
+    }
+    info(ui, "Native PC streaming · experimental");
+    info(
+        ui,
+        "Install Sunshine on your PC. NexusOS plays the stream here using native H.264 SDR video and stereo audio.",
+    );
+    if !cx.settings.pc_streaming_enabled {
+        if row_button(ui, "Enable native PC streaming", Icon::Gamepad).clicked() {
+            let mut settings = cx.settings.clone();
+            settings.pc_streaming_enabled = true;
+            actions.push(DashAction::ApplySettings(settings));
+            actions.push(DashAction::Pc(Command::Load));
+        }
+        return;
+    }
+    if !cx.pc.error.is_empty() {
+        info(ui, &cx.pc.error);
+    }
+    if !cx.pc.status.is_empty() {
+        info(ui, &cx.pc.status);
+    }
+    if cx.pc.busy {
+        if let Some(pin) = &cx.pc.pin {
+            ui.label(
+                egui::RichText::new(format!("Pairing PIN: {pin}"))
+                    .size(32.0)
+                    .color(TEXT),
+            );
+            info(
+                ui,
+                "Enter this PIN in Sunshine's web interface on your PC. It expires when this attempt ends.",
+            );
+        }
+        if row_button(ui, "Cancel PC request", Icon::Close).clicked() {
+            actions.push(DashAction::PcCancel);
+        }
+        return;
+    }
+    if cx.gaming_active {
+        info(
+            ui,
+            "Close the current stream or local game before changing PC hosts.",
+        );
+        return;
+    }
+    if let Some(id) = dash.pc_forget.clone() {
+        info(
+            ui,
+            "Remove this saved PC from NexusOS? Sunshine's pairing and running apps will be left unchanged.",
+        );
+        if row_button(ui, "Keep saved PC", Icon::ChevronLeft).clicked() {
+            dash.pc_forget = None;
+        }
+        if row_button(ui, "Remove saved PC", Icon::Close).clicked() {
+            actions.push(DashAction::Pc(Command::Forget(id)));
+            dash.pc_forget = None;
+        }
+        return;
+    }
+    if let Some(id) = &dash.pc_edit {
+        if let Some(host) = cx.pc.hosts.iter().find(|host| &host.id == id) {
+            pc_host_settings(ui, dash, host, actions);
+        } else {
+            dash.pc_edit = None;
+        }
+        return;
+    }
+    if dash.pc_add || cx.pc.hosts.is_empty() {
+        pc_address(ui, dash, actions);
+    } else if row_button(ui, "Add another PC", Icon::Gamepad).clicked() {
+        dash.pc_add = true;
+        dash.pending_focus = true;
+    }
+    if !dash.pc_add {
+        if row_button(ui, "Reload saved PCs", Icon::Refresh).clicked() {
+            actions.push(DashAction::Pc(Command::Load));
+        }
+        for host in &cx.pc.hosts {
+            ui.push_id(&host.id, |ui| {
+                info(ui, &format!("{} · {}", host.name, host.address));
+                if row_button(ui, &format!("Load apps from {}", host.name), Icon::Library).clicked()
+                {
+                    actions.push(DashAction::Pc(Command::Apps(host.id.clone())));
+                }
+                if row_button(
+                    ui,
+                    &format!("Stream settings for {}", host.name),
+                    Icon::Settings,
+                )
+                .clicked()
+                {
+                    dash.pc_edit = Some(host.id.clone());
+                    dash.pending_focus = true;
+                }
+            });
+        }
+        if let Some(id) = &cx.pc.apps_host {
+            info(ui, "PC apps · disconnect leaves the host app running");
+            for app in &cx.pc.apps {
+                ui.push_id(app.id, |ui| {
+                    if row_button(ui, &format!("Play {}", app.title), Icon::Gamepad).clicked() {
+                        actions.push(DashAction::PlayPc {
+                            host_id: id.clone(),
+                            app_id: app.id,
+                            title_name: app.title.clone(),
+                        });
+                    }
+                });
+            }
+            if cx.pc.apps.is_empty() {
+                info(
+                    ui,
+                    "This host did not return any apps. Configure its app list in Sunshine, then refresh.",
+                );
+            }
+        }
+    }
+    if row_button(ui, "Disable native PC streaming", Icon::Close).clicked() {
+        let mut settings = cx.settings.clone();
+        settings.pc_streaming_enabled = false;
+        actions.push(DashAction::PcCancel);
+        actions.push(DashAction::ApplySettings(settings));
+    }
+}
+
+fn pc_address(ui: &mut Ui, dash: &mut Dashboard, actions: &mut Vec<DashAction>) {
+    use crate::pc_hosts::Command;
+    ui.add_space(12.0);
+    info(
+        ui,
+        "Pair another PC · enter its numeric IP address. Default GameStream HTTP port: 47989. Use IP:port for a custom port.",
+    );
+    ui.label(
+        egui::RichText::new(if dash.pc_address.is_empty() {
+            "PC address"
+        } else {
+            &dash.pc_address
+        })
+        .size(22.0)
+        .color(TEXT),
+    );
+    // Controller keypad and physical keyboard share the bounded numeric address.
+    let typed = ui.ctx().input(|i| {
+        i.events
+            .iter()
+            .filter_map(|event| {
+                if let egui::Event::Text(text) | egui::Event::Paste(text) = event {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    for text in typed {
+        for ch in text.chars() {
+            if dash.pc_address.len() < 64 && (ch.is_ascii_hexdigit() || ".:[]".contains(ch)) {
+                dash.pc_address.push(ch);
+            }
+        }
+    }
+    for row in ["1234567", "890.:[]", "abcdef"] {
+        ui.horizontal(|ui| {
+            for ch in row.chars() {
+                if crate::ui::kit::Button::new(&ch.to_string())
+                    .min_width(48.0)
+                    .height(44.0)
+                    .show(ui)
+                    .clicked()
+                    && dash.pc_address.len() < 64
+                {
+                    dash.pc_address.push(ch);
+                }
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        if crate::ui::kit::Button::new("Delete address character")
+            .show(ui)
+            .clicked()
+        {
+            dash.pc_address.pop();
+        }
+        if crate::ui::kit::Button::new("Clear PC address")
+            .show(ui)
+            .clicked()
+        {
+            dash.pc_address.clear();
+        }
+    });
+    let address = dash
+        .pc_address
+        .parse::<std::net::SocketAddr>()
+        .ok()
+        .or_else(|| {
+            dash.pc_address
+                .parse::<std::net::IpAddr>()
+                .ok()
+                .map(|ip| std::net::SocketAddr::new(ip, 47989))
+        })
+        .filter(|a| a.port() > 0 && !a.ip().is_multicast() && !a.ip().is_unspecified());
+    ui.add_enabled_ui(address.is_some(), |ui| {
+        if row_button(ui, "Pair with PC", Icon::Gamepad).clicked()
+            && let Some(address) = address
+        {
+            actions.push(DashAction::Pc(Command::Pair(address)));
+        }
+    });
+    if !dash.pc_address.is_empty() && address.is_none() {
+        info(
+            ui,
+            "Enter a valid numeric IP address, optionally followed by its port.",
+        );
+    }
+}
+
+fn pc_host_settings(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    host: &crate::pc_hosts::Host,
+    actions: &mut Vec<DashAction>,
+) {
+    use crate::pc_hosts::{Command, Preferences};
+    info(
+        ui,
+        &format!("{} · applies on the next connection", host.name),
+    );
+    let pref = host.preferences;
+    if row_button(
+        ui,
+        &format!("PC resolution: {}p · change", pref.height),
+        Icon::Settings,
+    )
+    .clicked()
+    {
+        actions.push(DashAction::Pc(Command::Preferences(
+            host.id.clone(),
+            Preferences {
+                height: if pref.height == 1080 { 720 } else { 1080 },
+                ..pref
+            },
+        )));
+    }
+    if row_button(
+        ui,
+        &format!("PC frame rate: {} FPS · change", pref.fps),
+        Icon::Settings,
+    )
+    .clicked()
+    {
+        actions.push(DashAction::Pc(Command::Preferences(
+            host.id.clone(),
+            Preferences {
+                fps: if pref.fps == 60 { 30 } else { 60 },
+                ..pref
+            },
+        )));
+    }
+    if row_button(
+        ui,
+        &format!("PC bitrate: {} Mbps · change", pref.bitrate_kbps / 1000),
+        Icon::Settings,
+    )
+    .clicked()
+    {
+        let steps = [5000, 10000, 15000, 20000, 30000, 40000, 50000];
+        let next = steps
+            .iter()
+            .copied()
+            .find(|value| *value > pref.bitrate_kbps)
+            .unwrap_or(5000);
+        actions.push(DashAction::Pc(Command::Preferences(
+            host.id.clone(),
+            Preferences {
+                bitrate_kbps: next,
+                ..pref
+            },
+        )));
+    }
+    if row_button(ui, &format!("Review removal of {}", host.name), Icon::Close).clicked() {
+        dash.pc_forget = Some(host.id.clone());
+    }
 }
 
 #[cfg(test)]
