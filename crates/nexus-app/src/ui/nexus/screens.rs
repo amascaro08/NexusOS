@@ -1968,16 +1968,8 @@ impl SettingsSection {
         Self::Continuity,
     ];
     /// The Settings home page, grouped so related categories sit together.
-    pub const GROUPS: [(&'static str, &'static [Self]); 5] = [
-        (
-            "Play",
-            &[
-                Self::Streaming,
-                Self::Continuity,
-                Self::Profiles,
-                Self::Intelligence,
-            ],
-        ),
+    pub const GROUPS: [(&'static str, &'static [Self]); 6] = [
+        ("Play", &[Self::Streaming, Self::Continuity]),
         (
             "Device",
             &[
@@ -1996,8 +1988,11 @@ impl SettingsSection {
                 Self::Updates,
                 Self::Storage,
                 Self::Account,
-                Self::Diagnostics,
             ],
+        ),
+        (
+            "Advanced",
+            &[Self::Profiles, Self::Intelligence, Self::Diagnostics],
         ),
     ];
 
@@ -2485,6 +2480,7 @@ pub fn settings(
             }
         }
         if selected == SettingsSection::Streaming {
+            group_label(ui, "Quality");
             info(
                 ui,
                 "Profiles request a quality from the Xbox service; the service decides what it actually sends.",
@@ -2496,23 +2492,6 @@ pub fn settings(
                     changed = true;
                 }
             }
-            if toggle_row(ui, "Show streaming diagnostics", s.hud_enabled).clicked() {
-                s.hud_enabled = !s.hud_enabled;
-                changed = true;
-            }
-            if toggle_row(ui, "Hardware video decoding (VA-API)", s.hardware_decode).clicked() {
-                s.hardware_decode = !s.hardware_decode;
-                s.stream_profile = "custom".into();
-                changed = true;
-            }
-            if toggle_row(ui, "Zero-copy video (experimental)", s.zero_copy_video).clicked() {
-                s.zero_copy_video = !s.zero_copy_video;
-                changed = true;
-            }
-            info(
-                ui,
-                "Attempts to show hardware-decoded frames without copying them through system memory. Intended to reduce transfers; latency and battery gains need device testing. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
-            );
             if toggle_row(
                 ui,
                 "Limit Remote Play requests to 1080p",
@@ -2527,6 +2506,7 @@ pub fn settings(
                 ui,
                 "Caps Remote Play requests at 1080p. Lower selected profiles stay lower, and the console/service may send a lower resolution. Cloud Gaming keeps its selected profile. Local FSR upscaling changes output size, not source detail.",
             );
+            group_label(ui, "Playback");
             if toggle_row(ui, "Reconnect automatically", s.auto_reconnect).clicked() {
                 s.auto_reconnect = !s.auto_reconnect;
                 changed = true;
@@ -2543,6 +2523,64 @@ pub fn settings(
                 ui,
                 "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.",
             );
+            if toggle_row(
+                ui,
+                "End the stream on sleep, reconnect on wake",
+                s.sleep_reconnect,
+            )
+            .clicked()
+            {
+                s.sleep_reconnect = !s.sleep_reconnect;
+                changed = true;
+            }
+            group_label(ui, "Network");
+            if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
+                s.wifi_tuning = !s.wifi_tuning;
+                changed = true;
+            }
+            info(
+                ui,
+                if !cfg!(target_os = "linux") || nexus_platform::wifi::helper_installed() {
+                    "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Power saving makes the adapter doze between packets, which shows up as stutters."
+                } else {
+                    "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Needs a one-time setup: run `nexusos --enable-wifi-tuning` in a terminal (asks for your password once)."
+                },
+            );
+            let ceilings: [(u32, &str); 6] = [
+                (0, "Profile default"),
+                (5_000, "5 Mbps"),
+                (10_000, "10 Mbps"),
+                (15_000, "15 Mbps"),
+                (20_000, "20 Mbps"),
+                (30_000, "30 Mbps"),
+            ];
+            let current = ceilings
+                .iter()
+                .position(|(k, _)| *k == s.bitrate_ceiling_kbps)
+                .unwrap_or(0);
+            if cycle_row(ui, "Bitrate ceiling", ceilings[current].1).clicked() {
+                s.bitrate_ceiling_kbps = ceilings[(current + 1) % ceilings.len()].0;
+                changed = true;
+            }
+            info(
+                ui,
+                "A lower ceiling can steady a weak connection. Applies on the next connection; the selected profile and the Xbox service still decide the final rate.",
+            );
+            group_label(ui, "Decoding");
+            if toggle_row(ui, "Hardware video decoding (VA-API)", s.hardware_decode).clicked() {
+                s.hardware_decode = !s.hardware_decode;
+                s.stream_profile = "custom".into();
+                changed = true;
+            }
+            if toggle_row(ui, "Zero-copy video (experimental)", s.zero_copy_video).clicked() {
+                s.zero_copy_video = !s.zero_copy_video;
+                changed = true;
+            }
+            info(
+                ui,
+                "Attempts to show hardware-decoded frames without copying them through system memory. Intended to reduce transfers; latency and battery gains need device testing. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
+            );
+            group_label(ui, "Experimental");
             if toggle_row(
                 ui,
                 "RTP timestamp pacing (experimental)",
@@ -2602,39 +2640,9 @@ pub fn settings(
                 ui,
                 "Uses repeated packet loss, recovery requests and assembly delays to adjust the bitrate ceiling. Learns bounded incomplete-frame recovery windows from packets arriving after NACK. Includes stability windows and cooldowns. Off by default; applies on the next connection.",
             );
-            for (kbps, label) in [
-                (0, "Profile bitrate ceiling"),
-                (5_000, "Bitrate ceiling: 5 Mbps"),
-                (10_000, "Bitrate ceiling: 10 Mbps"),
-                (15_000, "Bitrate ceiling: 15 Mbps"),
-                (20_000, "Bitrate ceiling: 20 Mbps"),
-                (30_000, "Bitrate ceiling: 30 Mbps"),
-            ] {
-                if option_row(ui, label, "Applies on the next connection; limited by the selected profile and Xbox service.", s.bitrate_ceiling_kbps == kbps).clicked() && s.bitrate_ceiling_kbps != kbps {
-                    s.bitrate_ceiling_kbps = kbps;
-                    changed = true;
-                }
-            }
-            if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
-                s.wifi_tuning = !s.wifi_tuning;
-                changed = true;
-            }
-            info(
-                ui,
-                if !cfg!(target_os = "linux") || nexus_platform::wifi::helper_installed() {
-                    "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Power saving makes the adapter doze between packets, which shows up as stutters."
-                } else {
-                    "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Needs a one-time setup: run `nexusos --enable-wifi-tuning` in a terminal (asks for your password once)."
-                },
-            );
-            if toggle_row(
-                ui,
-                "End the stream on sleep, reconnect on wake",
-                s.sleep_reconnect,
-            )
-            .clicked()
-            {
-                s.sleep_reconnect = !s.sleep_reconnect;
+            group_label(ui, "Diagnostics");
+            if toggle_row(ui, "Show streaming diagnostics", s.hud_enabled).clicked() {
+                s.hud_enabled = !s.hud_enabled;
                 changed = true;
             }
             if row_button(
