@@ -525,6 +525,7 @@ impl App {
                     self.nexus
                         .consoles
                         .send(crate::consoles::ConsoleCommand::Forget);
+                    self.nexus.social.send(crate::social::SocialCommand::Forget);
                 }
             }
         }
@@ -2063,6 +2064,65 @@ mod tests {
             h.get_by_label("Network");
             h.get_by_label("Controller");
         }
+    }
+
+    #[test]
+    fn social_tab_is_reachable_and_back_leaves_achievements() {
+        use crate::ui::nexus::{DashNav, Tab};
+        use nexus_xbox::social::{Friend, TitleProgress};
+        let (_fixture, mut app) = detached(AuthState::Authenticated);
+        let (social, snap, rx) =
+            crate::state::Handle::new(crate::social::SocialSnapshot::default());
+        *snap.write() = crate::social::SocialSnapshot {
+            friends: vec![
+                Friend {
+                    gamertag: "AvaRacer".into(),
+                    online: true,
+                    presence_text: "Playing Forza Horizon 5".into(),
+                    ..Friend::default()
+                },
+                Friend {
+                    gamertag: "Kestrel".into(),
+                    ..Friend::default()
+                },
+            ],
+            friends_loaded: true,
+            titles: vec![TitleProgress {
+                title_id: "2030093255".into(),
+                name: "Forza Horizon 5".into(),
+                total_achievements: 160,
+                ..TitleProgress::default()
+            }],
+            titles_loaded: true,
+            ..Default::default()
+        };
+        app.nexus.social = social;
+        app.nexus
+            .dashboard
+            .set_tab(&egui::Context::default(), Tab::Social);
+        {
+            let mut h = harness(&mut app);
+            h.run_steps(3);
+            h.get_by_label("AvaRacer");
+            h.get_by_label("Kestrel");
+            assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+            h.get_by_label("Forza Horizon 5").click_accesskit();
+            h.run_steps(3);
+            h.get_by_label("Back to Social");
+            assert!(focus_nav::unreachable_by_controller(&h).is_empty());
+        }
+        assert_eq!(
+            app.nexus.dashboard.achievements_title.as_deref(),
+            Some("2030093255")
+        );
+        // Opening the screens asked the controller (rate-limited) for data.
+        let asked: Vec<crate::social::SocialCommand> = rx.try_iter().collect();
+        assert!(asked.contains(&crate::social::SocialCommand::Friends { force: false }));
+        app.nexus
+            .dashboard
+            .on_nav(&egui::Context::default(), DashNav::Back);
+        assert!(app.nexus.dashboard.achievements_title.is_none());
+        assert_eq!(app.nexus.dashboard.tab(), Tab::Social);
     }
 
     #[test]
@@ -3642,10 +3702,76 @@ mod tests {
             ..ConsoleSnapshot::default()
         };
         app.nexus.consoles = consoles;
-        let shots: [(&str, Option<Tab>, bool); 6] = [
+        {
+            use nexus_xbox::social::{Achievement, Friend, TitleProgress};
+            let (social, snap, _rx) =
+                crate::state::Handle::new(crate::social::SocialSnapshot::default());
+            let friend = |tag: &str, online: bool, presence: &str| Friend {
+                xuid: "1".into(),
+                gamertag: tag.into(),
+                online,
+                presence_text: presence.into(),
+                ..Friend::default()
+            };
+            let mut achievements = std::collections::HashMap::new();
+            achievements.insert(
+                "2030093255".to_owned(),
+                crate::social::AchievementList {
+                    items: vec![
+                        Achievement {
+                            name: "Welcome to Mexico".into(),
+                            description: "Complete the opening drive.".into(),
+                            unlocked: true,
+                            unlocked_at: "2026-11-20T18:00:00Z".into(),
+                            gamerscore: 10,
+                            ..Achievement::default()
+                        },
+                        Achievement {
+                            name: "Road Trip".into(),
+                            description: "Drive 100 miles.".into(),
+                            in_progress: true,
+                            gamerscore: 30,
+                            ..Achievement::default()
+                        },
+                        Achievement {
+                            name: "Hidden".into(),
+                            secret: true,
+                            gamerscore: 50,
+                            ..Achievement::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+            );
+            *snap.write() = crate::social::SocialSnapshot {
+                friends: vec![
+                    friend("AvaRacer", true, "Playing Forza Horizon 5"),
+                    friend("Mossy", true, "Online"),
+                    friend("Kestrel", false, "Last seen 2h ago: Xbox App"),
+                ],
+                friends_loaded: true,
+                titles: vec![TitleProgress {
+                    title_id: "2030093255".into(),
+                    name: "Forza Horizon 5".into(),
+                    current_achievements: 12,
+                    total_achievements: 160,
+                    current_gamerscore: 245,
+                    total_gamerscore: 5000,
+                    progress_percent: 8,
+                    ..TitleProgress::default()
+                }],
+                titles_loaded: true,
+                achievements,
+                ..Default::default()
+            };
+            app.nexus.social = social;
+        }
+        let shots: [(&str, Option<Tab>, bool); 8] = [
             ("home", Some(Tab::Home), false),
             ("cloud", Some(Tab::Cloud), false),
             ("myxbox", Some(Tab::MyXbox), false),
+            ("social", Some(Tab::Social), false),
+            ("social-achievements", Some(Tab::Social), false),
             ("library", Some(Tab::Library), false),
             ("settings", Some(Tab::Settings), false),
             ("guide", Some(Tab::Home), true),
@@ -3654,6 +3780,9 @@ mod tests {
             let ctx = egui::Context::default();
             if let Some(tab) = tab {
                 app.nexus.dashboard.set_tab(&ctx, tab);
+            }
+            if name == "social-achievements" {
+                app.nexus.dashboard.open_achievements(&ctx, "2030093255");
             }
             app.nexus.guide_open = guide;
             let mut h = Harness::builder()

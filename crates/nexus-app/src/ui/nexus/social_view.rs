@@ -1,0 +1,509 @@
+//! Social: friends with presence and achievement progress (read-only Xbox Live data).
+
+use egui::{Align2, Color32, CornerRadius, Rect, Ui, Vec2, pos2, vec2};
+
+use super::screens::{group_label, hints, info, page, page_title, row_frame};
+use super::style::{self, TEXT, TEXT_DIM};
+use super::tiles::{empty_card, rail};
+use super::{DashAction, DashCtx, Dashboard};
+use crate::social::SocialCommand;
+use crate::ui::icons::{self, Icon};
+use crate::ui::widgets::ArtworkSource;
+
+/// How often an open screen re-asks the (rate-limited) controller, in seconds.
+const ASK_EVERY: f64 = 15.0;
+
+fn xuid<'a>(cx: &'a DashCtx<'_>) -> &'a str {
+    cx.consoles
+        .profile
+        .as_ref()
+        .map(|p| p.xuid.as_str())
+        .unwrap_or_default()
+}
+
+/// Requests what the Social screen shows (cheap: rate-limited twice).
+pub fn request(dash: &mut Dashboard, cx: &DashCtx<'_>, now: f64, actions: &mut Vec<DashAction>) {
+    if !cx.authenticated || !cx.settings.social_enabled {
+        return;
+    }
+    if dash.ask_social("friends", now, ASK_EVERY) {
+        actions.push(DashAction::Social(SocialCommand::Friends { force: false }));
+    }
+    let xuid = xuid(cx);
+    if !xuid.is_empty() && dash.ask_social("titles", now, ASK_EVERY) {
+        actions.push(DashAction::Social(SocialCommand::Titles {
+            xuid: xuid.to_owned(),
+            force: false,
+        }));
+    }
+}
+
+/// A round gamerpic with the initial underneath while loading.
+pub fn avatar(
+    ui: &Ui,
+    artwork: &dyn ArtworkSource,
+    url: &str,
+    center: egui::Pos2,
+    radius: f32,
+    name: &str,
+) {
+    style::avatar_placeholder(ui, center, radius, name);
+    if url.is_empty() {
+        return;
+    }
+    let px = crate::ui::widgets::artwork_request_width(
+        crate::artwork::ArtworkKind::Tile,
+        radius * 2.0,
+        ui.pixels_per_point(),
+    );
+    if let crate::artwork::ArtworkState::Ready(texture) =
+        artwork.request(&[url.to_owned()], crate::artwork::ArtworkKind::Tile, px)
+    {
+        egui::Image::from_texture(&texture)
+            .corner_radius(CornerRadius::same(radius as u8))
+            .paint_at(
+                ui,
+                Rect::from_center_size(center, Vec2::splat(radius * 2.0)),
+            );
+    }
+}
+
+/// `5000` → `5,000`.
+pub fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A slim progress bar.
+pub fn progress_bar(ui: &Ui, rect: Rect, fraction: f32) {
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(3), Color32::from_white_alpha(28));
+    let w = rect.width() * fraction.clamp(0.0, 1.0);
+    if w > 0.5 {
+        ui.painter().rect_filled(
+            Rect::from_min_size(rect.min, vec2(w.max(6.0), rect.height())),
+            CornerRadius::same(3),
+            style::GREEN_BRIGHT,
+        );
+    }
+}
+
+fn friend_card(
+    ui: &mut Ui,
+    cx: &DashCtx<'_>,
+    friend: &nexus_xbox::social::Friend,
+) -> egui::Response {
+    let (rect, response) = style::target(ui, vec2(260.0, 92.0), &friend.gamertag);
+    let hot = response.has_focus() || response.hovered();
+    style::card(ui, rect, hot);
+    let c = pos2(rect.left() + 46.0, rect.center().y);
+    avatar(
+        ui,
+        cx.artwork,
+        &friend.gamerpic_url,
+        c,
+        26.0,
+        &friend.gamertag,
+    );
+    // Presence dot on the avatar.
+    ui.painter().circle_filled(
+        c + vec2(19.0, 19.0),
+        7.0,
+        Color32::from_rgb(0x12, 0x15, 0x14),
+    );
+    ui.painter().circle_filled(
+        c + vec2(19.0, 19.0),
+        5.0,
+        if friend.online {
+            style::GREEN_BRIGHT
+        } else {
+            style::TEXT_FAINT
+        },
+    );
+    crate::ui::widgets::paint_elided(
+        ui,
+        pos2(rect.left() + 86.0, rect.top() + 22.0),
+        &friend.gamertag,
+        style::bold(16.5),
+        TEXT,
+        rect.width() - 100.0,
+    );
+    let presence = if friend.presence_text.is_empty() {
+        if friend.online { "Online" } else { "Offline" }
+    } else {
+        friend.presence_text.as_str()
+    };
+    crate::ui::widgets::paint_wrapped(
+        ui,
+        pos2(rect.left() + 86.0, rect.top() + 44.0),
+        presence,
+        style::font(13.0),
+        if friend.online {
+            style::GREEN_BRIGHT
+        } else {
+            TEXT_DIM
+        },
+        rect.width() - 100.0,
+        2,
+    );
+    style::focus_outline(ui, &response, rect, style::RADIUS);
+    response
+}
+
+/// Home's "Friends online" rail; nothing when no friend is online.
+pub fn friends_online_rail(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>) {
+    if !cx.settings.social_enabled {
+        return;
+    }
+    let online: Vec<&nexus_xbox::social::Friend> = cx.social.online_friends().take(12).collect();
+    if online.is_empty() {
+        return;
+    }
+    style::heading(ui, &format!("Friends online · {}", online.len()));
+    let mut open = false;
+    rail(ui, "home-friends", 104.0, |ui| {
+        for friend in online {
+            open |= friend_card(ui, cx, friend).clicked();
+        }
+    });
+    if open {
+        dash.set_tab(ui.ctx(), super::Tab::Social);
+    }
+}
+
+pub fn social(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    let now = ui.input(|i| i.time);
+    if let Some(title_id) = dash.achievements_title.clone() {
+        achievements_page(ui, dash, cx, &title_id, now, actions);
+        return;
+    }
+    request(dash, cx, now, actions);
+    let social = cx.social;
+    page(ui, "social", |ui| {
+        ui.add_space(4.0);
+        if !cx.authenticated {
+            page_title(ui, "Social", "");
+            info(
+                ui,
+                "Sign in with Microsoft to see your friends and achievements.",
+            );
+            return;
+        }
+        if !cx.settings.social_enabled {
+            page_title(ui, "Social", "Friends and achievements are turned off.");
+            info(
+                ui,
+                "When on, NexusOS reads your friend list, their online status and your achievement progress from Xbox Live — only while you look at them. Nothing is posted or stored.",
+            );
+            if style::button(
+                ui,
+                "Show friends and achievements",
+                Some(Icon::Users),
+                true,
+                48.0,
+            )
+            .clicked()
+            {
+                let mut settings = cx.settings.clone();
+                settings.social_enabled = true;
+                actions.push(DashAction::ApplySettings(settings));
+            }
+            return;
+        }
+        let online = social.online_friends().count();
+        page_title(
+            ui,
+            "Social",
+            &if social.friends_loaded {
+                format!(
+                    "{} friend{} · {online} online",
+                    social.friends.len(),
+                    if social.friends.len() == 1 { "" } else { "s" }
+                )
+            } else {
+                "Loading your friends…".to_owned()
+            },
+        );
+
+        group_label(ui, "Friends");
+        if !social.friends_error.is_empty() {
+            info(ui, &social.friends_error);
+        }
+        if social.friends_loaded && social.friends.is_empty() && social.friends_error.is_empty() {
+            empty_card(
+                ui,
+                vec2(560.0, 90.0),
+                "No friends yet. People you follow on Xbox appear here with what they're playing.",
+            );
+        } else if !social.friends.is_empty() {
+            rail(ui, "social-friends", 104.0, |ui| {
+                for friend in social.friends.iter().take(60) {
+                    friend_card(ui, cx, friend);
+                }
+            });
+        }
+
+        group_label(ui, "Achievements");
+        if !social.titles_error.is_empty() {
+            info(ui, &social.titles_error);
+        }
+        if social.titles_loaded && social.titles.is_empty() && social.titles_error.is_empty() {
+            empty_card(
+                ui,
+                vec2(560.0, 90.0),
+                "Games you play with achievements appear here with your progress.",
+            );
+        }
+        for title in social.titles.iter().take(30) {
+            let (rect, response, _) = row_frame(ui, &title.name, 76.0);
+            let img = Rect::from_min_size(rect.min + vec2(12.0, 10.0), Vec2::splat(56.0));
+            if !crate::ui::widgets::remote_image(
+                ui,
+                cx.artwork,
+                std::slice::from_ref(&title.image_url),
+                crate::artwork::ArtworkKind::Tile,
+                img,
+                8.0,
+            ) {
+                icons::paint(ui.painter(), img.shrink(14.0), Icon::Trophy, TEXT_DIM);
+            }
+            ui.painter().text(
+                pos2(img.right() + 16.0, rect.top() + 22.0),
+                Align2::LEFT_CENTER,
+                &title.name,
+                style::semibold(16.5),
+                TEXT,
+            );
+            ui.painter().text(
+                pos2(img.right() + 16.0, rect.top() + 44.0),
+                Align2::LEFT_CENTER,
+                format!(
+                    "{} of {} achievements · {} / {} G",
+                    title.current_achievements,
+                    title.total_achievements,
+                    thousands(title.current_gamerscore),
+                    thousands(title.total_gamerscore)
+                ),
+                style::font(13.0),
+                TEXT_DIM,
+            );
+            progress_bar(
+                ui,
+                Rect::from_min_size(
+                    pos2(img.right() + 16.0, rect.top() + 58.0),
+                    vec2((rect.width() - 200.0).max(80.0), 6.0),
+                ),
+                title.progress_percent as f32 / 100.0,
+            );
+            ui.painter().text(
+                pos2(rect.right() - 18.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                format!("{}%", title.progress_percent),
+                style::bold(16.0),
+                TEXT,
+            );
+            if response.clicked() {
+                dash.achievements_title = Some(title.title_id.clone());
+                dash.mark_pending_focus();
+            }
+        }
+        ui.add_space(6.0);
+        if style::button(ui, "Refresh", Some(Icon::Refresh), false, 44.0).clicked() {
+            actions.push(DashAction::Social(SocialCommand::Friends { force: true }));
+            let xuid = xuid(cx);
+            if !xuid.is_empty() {
+                actions.push(DashAction::Social(SocialCommand::Titles {
+                    xuid: xuid.to_owned(),
+                    force: true,
+                }));
+            }
+        }
+        ui.label(
+            egui::RichText::new(
+                "Read-only Xbox Live data, loaded only while you look at it. Nothing is posted, and nothing is kept after NexusOS closes.",
+            )
+            .color(style::TEXT_FAINT)
+            .size(12.5),
+        );
+    });
+    hints(ui, &[("A", "Select"), ("B", "Home"), ("LB/RB", "Tabs")]);
+}
+
+fn achievements_page(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    title_id: &str,
+    now: f64,
+    actions: &mut Vec<DashAction>,
+) {
+    let xuid = xuid(cx).to_owned();
+    if cx.settings.social_enabled
+        && !xuid.is_empty()
+        && dash.ask_social("achievements", now, ASK_EVERY)
+    {
+        actions.push(DashAction::Social(SocialCommand::Achievements {
+            xuid: xuid.clone(),
+            title_id: title_id.to_owned(),
+        }));
+        actions.push(DashAction::Social(SocialCommand::Titles {
+            xuid,
+            force: false,
+        }));
+    }
+    let progress = cx.social.progress_for(title_id);
+    let name = progress
+        .map(|p| p.name.clone())
+        .or_else(|| {
+            cx.library
+                .all_items
+                .iter()
+                .find(|c| c.xbox_title_id == title_id)
+                .map(|c| c.name.clone())
+        })
+        .unwrap_or_else(|| "Achievements".to_owned());
+    let list = cx.social.achievements.get(title_id);
+    page(ui, &format!("achievements-{title_id}"), |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if style::button(ui, "Back to Social", Some(Icon::ChevronLeft), false, 40.0).clicked() {
+                dash.achievements_title = None;
+                dash.mark_pending_focus();
+            }
+        });
+        page_title(
+            ui,
+            &name,
+            &progress
+                .map(|p| {
+                    format!(
+                        "{} of {} achievements · {} / {} Gamerscore",
+                        p.current_achievements,
+                        p.total_achievements,
+                        thousands(p.current_gamerscore),
+                        thousands(p.total_gamerscore)
+                    )
+                })
+                .unwrap_or_default(),
+        );
+        if let Some(p) = progress {
+            let (r, _) = ui.allocate_exact_size(vec2(560.0, 8.0), egui::Sense::hover());
+            progress_bar(ui, r, p.progress_percent as f32 / 100.0);
+            ui.add_space(6.0);
+        }
+        match list {
+            Some(l) if !l.error.is_empty() => info(ui, &l.error),
+            Some(l) if l.loading && l.items.is_empty() => info(ui, "Loading achievements…"),
+            None => info(ui, "Loading achievements…"),
+            Some(l) if l.items.is_empty() => empty_card(
+                ui,
+                vec2(520.0, 80.0),
+                "This game has no achievements to show.",
+            ),
+            _ => {}
+        }
+        if let Some(l) = list {
+            for a in &l.items {
+                let hidden = a.secret && !a.unlocked;
+                let label = if hidden {
+                    "Secret achievement"
+                } else {
+                    a.name.as_str()
+                };
+                let (rect, _response, _) = row_frame(ui, label, 72.0);
+                let icon_rect = Rect::from_min_size(rect.min + vec2(12.0, 10.0), Vec2::splat(52.0));
+                let drawn = a.unlocked
+                    && !a.icon_url.is_empty()
+                    && crate::ui::widgets::remote_image(
+                        ui,
+                        cx.artwork,
+                        std::slice::from_ref(&a.icon_url),
+                        crate::artwork::ArtworkKind::Tile,
+                        icon_rect,
+                        8.0,
+                    );
+                if !drawn {
+                    style::icon_chip(
+                        ui,
+                        icon_rect,
+                        Icon::Trophy,
+                        if a.unlocked {
+                            style::GREEN_BRIGHT
+                        } else {
+                            style::TEXT_FAINT
+                        },
+                    );
+                }
+                ui.painter().text(
+                    pos2(icon_rect.right() + 16.0, rect.top() + 24.0),
+                    Align2::LEFT_CENTER,
+                    label,
+                    style::semibold(16.0),
+                    if a.unlocked { TEXT } else { TEXT_DIM },
+                );
+                let detail = if hidden {
+                    "Keep playing to reveal this one.".to_owned()
+                } else {
+                    a.description.clone()
+                };
+                crate::ui::widgets::paint_elided(
+                    ui,
+                    pos2(icon_rect.right() + 16.0, rect.top() + 38.0),
+                    &detail,
+                    style::font(13.0),
+                    TEXT_DIM,
+                    rect.width() - 260.0,
+                );
+                let status = if a.unlocked {
+                    a.unlocked_at
+                        .get(..10)
+                        .map(|d| format!("Unlocked {d}"))
+                        .unwrap_or_else(|| "Unlocked".into())
+                } else if a.in_progress {
+                    "In progress".to_owned()
+                } else {
+                    "Locked".to_owned()
+                };
+                ui.painter().text(
+                    pos2(rect.right() - 18.0, rect.top() + 24.0),
+                    Align2::RIGHT_CENTER,
+                    format!("{} G", a.gamerscore),
+                    style::bold(15.0),
+                    if a.unlocked {
+                        style::GREEN_BRIGHT
+                    } else {
+                        TEXT
+                    },
+                );
+                ui.painter().text(
+                    pos2(rect.right() - 18.0, rect.top() + 46.0),
+                    Align2::RIGHT_CENTER,
+                    status,
+                    style::font(12.5),
+                    TEXT_DIM,
+                );
+            }
+        }
+    });
+    hints(ui, &[("A", "Select"), ("B", "Back"), ("LB/RB", "Tabs")]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thousands;
+
+    #[test]
+    fn thousands_separators() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(5000), "5,000");
+        assert_eq!(thousands(1234567), "1,234,567");
+    }
+}

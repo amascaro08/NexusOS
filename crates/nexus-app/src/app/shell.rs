@@ -102,6 +102,8 @@ pub struct NexusShell {
     export_job: Option<BootJob>,
     /// Wi-Fi settings (NetworkManager).
     pub wifi: crate::wifi::WifiHandle,
+    /// Friends and achievements (read-only, on demand).
+    pub social: crate::social::SocialHandle,
     pub pc: Option<crate::pc_hosts::Service>,
     pub captures: crate::captures::Service,
     pub notifications: crate::notifications::Centre,
@@ -178,6 +180,7 @@ impl NexusShell {
             boot_job: None,
             export_job: None,
             wifi: Handle::detached(Default::default()),
+            social: Handle::detached(Default::default()),
             pc: None,
             captures: crate::captures::Service::new(),
             notifications: Default::default(),
@@ -219,6 +222,12 @@ impl NexusShell {
             Arc::clone(&repaint),
         ));
         self.wifi = crate::wifi::spawn(Arc::clone(&repaint));
+        self.social = crate::social::spawn(
+            Arc::clone(&services.xbl),
+            Arc::clone(&services.web_token),
+            Arc::clone(&repaint),
+            services.runtime.clone(),
+        );
         self.maintenance = crate::maintenance::Maintenance::spawn(Arc::clone(&repaint));
         self.platform = Some(PlatformMonitor::spawn(root.clone(), repaint));
         // Controller lighting is not offered: on current Bazzite InputPlumber owns the
@@ -1005,6 +1014,7 @@ impl App {
         let library_handle = self.controllers.library.clone();
         let user_handle = self.user_data.handle();
         let wifi = self.nexus.wifi.read();
+        let social = self.nexus.social.read();
         let reporting_status = self.nexus.reporter.as_ref().map_or_else(
             || "Reporting is unavailable in this build.".to_owned(),
             |r| r.status(),
@@ -1060,6 +1070,7 @@ impl App {
                 boot_session: &self.nexus.boot,
                 boot_session_busy: self.nexus.boot_job.is_some(),
                 wifi: &wifi,
+                social: &social,
                 reporting_status: &reporting_status,
                 intelligence: &self.nexus.intelligence,
                 power_status: if stream.active {
@@ -1808,6 +1819,7 @@ impl App {
                 self.clear_pending_connection();
                 self.controllers.stream.send(StreamCommand::StopStreaming);
                 self.nexus.consoles.send(ConsoleCommand::Forget);
+                self.nexus.social.send(crate::social::SocialCommand::Forget);
                 self.controllers.session.send(SessionCommand::SignOut);
             }
             DashAction::ExportDiagnostics => self.save_logs(now),
@@ -1862,6 +1874,7 @@ impl App {
                 self.nexus.dashboard.show_toast(&feedback, now);
             }
             DashAction::Wifi(command) => self.nexus.wifi.send(command),
+            DashAction::Social(command) => self.nexus.social.send(command),
             DashAction::ResumeStream => self.resume_stream(ctx),
             DashAction::CheckForUpdate => {
                 if let Some(u) = &self.nexus.updater {
@@ -2081,6 +2094,31 @@ impl App {
                     );
                 }
                 self.resume_stream(&ctx);
+            }
+            GuideAction::Social => {
+                self.nexus.guide_open = false;
+                if stream.active {
+                    self.nexus.minimised = true;
+                    self.controllers
+                        .stream
+                        .send(StreamCommand::SetInputFocused(false));
+                    self.controllers.stream.send(StreamCommand::ReleaseAll);
+                }
+                // A cloud game with a known Xbox title opens straight to its achievements.
+                let xbox_title = (stream.active && !stream.is_home && !stream.is_pc)
+                    .then(|| {
+                        self.controllers.library.with(|l| {
+                            l.item_by_id(&stream.title_id)
+                                .map(|c| c.xbox_title_id.clone())
+                                .filter(|id| !id.is_empty())
+                        })
+                    })
+                    .flatten();
+                match xbox_title {
+                    Some(id) => self.nexus.dashboard.open_achievements(&ctx, &id),
+                    None => self.nexus.dashboard.set_tab(&ctx, Tab::Social),
+                }
+                self.pad_nav.suspend();
             }
             GuideAction::Captures | GuideAction::Notifications => {
                 let gallery = action == GuideAction::Captures;

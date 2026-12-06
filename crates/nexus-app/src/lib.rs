@@ -42,6 +42,7 @@ pub mod session_escape;
 pub mod session_profiles;
 pub mod settings;
 pub mod smart_resume;
+pub mod social;
 pub mod sounds;
 pub mod state;
 pub mod steam_launch;

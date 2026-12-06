@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod client;
 pub mod error;
 pub mod session;
+pub mod social;
 pub mod token_store;
 pub mod transport;
 pub mod xbl;

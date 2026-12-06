@@ -516,6 +516,10 @@ pub struct AppSettings {
     pub pacing_preference: String,
     /// Turn Wi-Fi power saving off while streaming (needs `nexusos --enable-wifi-tuning`).
     pub wifi_tuning: bool,
+    /// Show friends, presence and achievements (read-only Xbox Live data, on demand).
+    pub social_enabled: bool,
+    /// High-contrast interface: stronger borders, brighter secondary text.
+    pub high_contrast: bool,
     /// Explicit opt-in to public, structured GitHub diagnostics after a stream ends.
     pub auto_submit_stutters: bool,
     pub stutter_threshold_ms: u32,
@@ -579,6 +583,8 @@ impl Default for AppSettings {
             desktop_via_steam: true,
             remote_play_1080p: true,
             wifi_tuning: true,
+            social_enabled: true,
+            high_contrast: false,
             auto_submit_stutters: false,
             stutter_threshold_ms: 50,
             profile_prompts: false,

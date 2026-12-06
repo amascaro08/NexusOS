@@ -19,6 +19,8 @@ pub enum GuideAction {
     Screenshot,
     Captures,
     Notifications,
+    /// Social: friends and achievements (opens the dashboard; the stream keeps running).
+    Social,
     SetVolume(f32),
     SetBrightness(f32),
     ConfirmRefresh,
@@ -313,6 +315,9 @@ impl Guide {
                 }
                 if stream.is_some_and(|s| s.connected() && s.video_frame_serial > 0) {
                     row(ui, Icon::Camera, "Take screenshot", GuideAction::Screenshot, &mut action);
+                }
+                if settings.social_enabled {
+                    row(ui, Icon::Users, "Friends & achievements", GuideAction::Social, &mut action);
                 }
                 row(ui, Icon::Camera, "Capture gallery", GuideAction::Captures, &mut action);
                 row(ui, Icon::Bell, "Notifications", GuideAction::Notifications, &mut action);

@@ -12,6 +12,7 @@ pub(crate) mod capture_panel;
 pub mod guide;
 pub mod screens;
 pub mod search;
+pub mod social_view;
 pub mod style;
 pub mod tiles;
 pub mod wifi_panel;
@@ -32,15 +33,17 @@ pub enum Tab {
     Home,
     Cloud,
     MyXbox,
+    Social,
     Library,
     Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 6] = [
         Tab::Home,
         Tab::Cloud,
         Tab::MyXbox,
+        Tab::Social,
         Tab::Library,
         Tab::Settings,
     ];
@@ -49,6 +52,7 @@ impl Tab {
             Tab::Home => "Home",
             Tab::Cloud => "Cloud Gaming",
             Tab::MyXbox => "My Xbox",
+            Tab::Social => "Social",
             Tab::Library => "Library",
             Tab::Settings => "Settings",
         }
@@ -93,6 +97,8 @@ pub struct DashCtx<'a> {
     pub power_status: &'a str,
     pub observations: &'a crate::observation_history::Notebook,
     pub reporting_status: &'a str,
+    /// Friends, presence and achievements (read-only, on demand).
+    pub social: &'a crate::social::SocialSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,6 +159,7 @@ pub enum DashAction {
     RestartForUpdate,
     SetBootSession(bool),
     Wifi(crate::wifi::WifiCommand),
+    Social(crate::social::SocialCommand),
     Exit,
 }
 
@@ -221,6 +228,11 @@ pub struct Dashboard {
     /// A console the user asked to wake and then connect to.
     pub pending_connect: Option<String>,
     pub toast: Option<(String, f64)>,
+    /// Social › the title whose achievements are shown (Xbox Live title id).
+    pub achievements_title: Option<String>,
+    /// When each kind of social data was last requested (UI time), so screens ask the
+    /// rate-limited controller at most every few seconds instead of every frame.
+    social_asked: std::collections::HashMap<&'static str, f64>,
 }
 
 impl Default for Dashboard {
@@ -262,7 +274,34 @@ impl Dashboard {
             pc_cancel_requested: false,
             pending_connect: None,
             toast: None,
+            achievements_title: None,
+            social_asked: Default::default(),
         }
+    }
+
+    /// Whether a screen should (re)request social data of `kind` now: at most every
+    /// `every` seconds of UI time. The controller rate-limits network requests itself.
+    pub fn ask_social(&mut self, kind: &'static str, now: f64, every: f64) -> bool {
+        let due = self
+            .social_asked
+            .get(kind)
+            .is_none_or(|t| now - t >= every || now < *t);
+        if due {
+            self.social_asked.insert(kind, now);
+        }
+        due
+    }
+
+    /// Re-establish focus on the next frame (after a sub-page change).
+    pub fn mark_pending_focus(&mut self) {
+        self.pending_focus = true;
+    }
+
+    /// Opens Social › achievements of `xbox_title_id`.
+    pub fn open_achievements(&mut self, ctx: &egui::Context, xbox_title_id: &str) {
+        self.set_tab(ctx, Tab::Social);
+        self.achievements_title = Some(xbox_title_id.to_owned());
+        self.pending_focus = true;
     }
 
     pub fn tab(&self) -> Tab {
@@ -274,6 +313,7 @@ impl Dashboard {
             self.focus_memory.insert(self.tab, id);
         }
         self.tab = tab;
+        self.achievements_title = None;
         self.capture_ui.reset();
         self.pc_panel = false;
         self.pc_forget = None;
@@ -415,6 +455,11 @@ impl Dashboard {
                 }
                 if self.tab == Tab::Settings && self.profile_review.is_some() {
                     self.close_profile_review(ctx);
+                    return;
+                }
+                if self.tab == Tab::Social && self.achievements_title.take().is_some() {
+                    self.pending_focus = true;
+                    ctx.request_repaint();
                     return;
                 }
                 let was_details = self.details.take().is_some();
@@ -570,6 +615,7 @@ impl Dashboard {
                 Tab::Home => screens::home(&mut child, self, cx, &mut actions),
                 Tab::Cloud => screens::cloud(&mut child, self, cx, &mut actions),
                 Tab::MyXbox => screens::my_xbox(&mut child, self, cx, &mut actions),
+                Tab::Social => social_view::social(&mut child, self, cx, &mut actions),
                 Tab::Library => screens::library(&mut child, self, cx, &mut actions),
                 Tab::Settings => screens::settings(&mut child, self, cx, &mut actions),
             }

@@ -140,6 +140,7 @@ fn load_cards(json: &Path) -> Vec<LibraryCard> {
                 supported_input_types: vec![],
                 max_players,
                 display_art_url: String::new(),
+                xbox_title_id: String::new(),
                 categories: g
                     .get("genres")
                     .and_then(|a| a.as_array())

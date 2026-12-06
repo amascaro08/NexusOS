@@ -88,6 +88,16 @@ impl XboxLiveClient {
         format!("XBL3.0 x={uhs};{token}")
     }
 
+    /// `XBL3.0` authorization for the web token (shared with [`crate::social`]).
+    pub(crate) fn xbl_auth(uhs: &str, token: &str) -> String {
+        Self::auth_header(uhs, token)
+    }
+
+    /// [`Self::send`] for sibling modules.
+    pub(crate) async fn send_checked(&self, request: HttpRequest) -> Result<HttpResponse> {
+        self.send(request).await
+    }
+
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse> {
         let response = self.transport.send(request).await?;
         if !response.is_success() {

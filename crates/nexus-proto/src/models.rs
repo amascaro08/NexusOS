@@ -195,6 +195,9 @@ pub struct CloudLibraryItem {
     pub supported_input_types: Vec<String>,
     #[serde(rename = "isInMRU")]
     pub is_in_mru: bool,
+    /// Xbox Live title id (decimal, `XboxTitleId`): links achievements and presence.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub xbox_title_id: String,
 }
 
 /// `normalizeArtUrl`: protocol-relative catalog URLs become https.
@@ -233,6 +236,9 @@ pub struct LibraryCard {
     pub supported_input_types: Vec<String>,
     pub max_players: u32,
     pub display_art_url: String,
+    /// Xbox Live title id (decimal), when the catalogue provides one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub xbox_title_id: String,
 }
 
 impl CloudLibraryItem {
@@ -276,6 +282,7 @@ impl CloudLibraryItem {
         self.description = product.product_description.clone();
         self.categories = product.categories.clone();
         self.gallery_image_urls = product.gallery_image_urls.clone();
+        self.xbox_title_id = product.xbox_title_id.clone();
     }
 
     /// `libraryItemToVariant`: the card shape consumed by the browse views.
@@ -311,6 +318,7 @@ impl CloudLibraryItem {
             supported_input_types: self.supported_input_types.clone(),
             max_players: library_filter::max_players_for(&self.attributes),
             display_art_url: normalize_art_url(display_source),
+            xbox_title_id: self.xbox_title_id.clone(),
         }
     }
 

@@ -17,7 +17,7 @@ const TILE: f32 = 150.0;
 const BIG_TILE: f32 = 230.0;
 
 /// Common page scaffolding: left padding and a vertical scroll area.
-fn page(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+pub(super) fn page(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     let height = (ui.available_height() - 48.0).max(100.0);
     egui::ScrollArea::vertical()
         .id_salt(style::id(id))
@@ -176,6 +176,11 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
             }
         } else {
             game_rail(ui, dash, cx, "home-jump", &recent, true, true, actions);
+        }
+        {
+            let now = ui.input(|i| i.time);
+            super::social_view::request(dash, cx, now, actions);
+            super::social_view::friends_online_rail(ui, dash, cx);
         }
         if recent.is_empty() && !lib.is_loading && !lib.last_error.is_empty() {
             catalogue_recovery(ui, dash, cx, actions);
@@ -389,7 +394,7 @@ pub fn quick_console(
     None
 }
 
-fn hints(ui: &Ui, items: &[(&str, &str)]) {
+pub(super) fn hints(ui: &Ui, items: &[(&str, &str)]) {
     let r = ui.max_rect();
     style::hints(ui, pos2(r.right() - style::PAD, r.bottom() - 14.0), items);
 }
@@ -1016,10 +1021,42 @@ pub fn details(
     {
         actions.push(DashAction::ToggleFavorite(card.title_id.clone()));
     }
+    // Achievements (read-only Xbox Live data), when the catalogue links the title.
+    let social_title =
+        (cx.authenticated && cx.settings.social_enabled && !card.xbox_title_id.is_empty())
+            .then_some(card.xbox_title_id.as_str());
+    if let Some(id) = social_title {
+        let now = ui.input(|i| i.time);
+        super::social_view::request(dash, cx, now, actions);
+        if style::button(&mut row, "Achievements", Some(Icon::Trophy), false, 52.0).clicked() {
+            dash.open_achievements(ui.ctx(), id);
+        }
+    }
     if style::button(&mut row, "Back", Some(Icon::ChevronLeft), false, 52.0).clicked() {
         dash.on_nav(ui.ctx(), super::DashNav::Back);
     }
     y = buttons.bottom() + 24.0;
+    if let Some(p) = social_title.and_then(|id| cx.social.progress_for(id)) {
+        ui.painter().text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            format!(
+                "Achievements  ·  {} of {}  ·  {} / {} G",
+                p.current_achievements,
+                p.total_achievements,
+                super::social_view::thousands(p.current_gamerscore),
+                super::social_view::thousands(p.total_gamerscore)
+            ),
+            style::semibold(14.5),
+            TEXT,
+        );
+        super::social_view::progress_bar(
+            ui,
+            Rect::from_min_size(pos2(left, y + 24.0), vec2(width.min(520.0), 6.0)),
+            p.progress_percent as f32 / 100.0,
+        );
+        y += 44.0;
+    }
 
     if let Some(record) = cx.user.record(&card.title_id) {
         let when = chrono::DateTime::from_timestamp(record.last_played as i64, 0)
@@ -3172,7 +3209,7 @@ fn update_text(status: &crate::updater::UpdateStatus, current: &str) -> String {
 }
 
 /// A page title with an optional one-line subtitle.
-fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
+pub(super) fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.add_space(4.0);
     ui.label(
         egui::RichText::new(title)
@@ -3190,7 +3227,7 @@ fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
 }
 
 /// A small uppercase group label inside a page.
-fn group_label(ui: &mut Ui, text: &str) {
+pub(super) fn group_label(ui: &mut Ui, text: &str) {
     ui.add_space(12.0);
     ui.label(
         egui::RichText::new(text.to_uppercase())
@@ -3201,7 +3238,7 @@ fn group_label(ui: &mut Ui, text: &str) {
     ui.add_space(2.0);
 }
 
-fn info(ui: &mut Ui, text: &str) {
+pub(super) fn info(ui: &mut Ui, text: &str) {
     let width = ui.available_width().min(860.0);
     ui.allocate_ui(vec2(width, 0.0), |ui| {
         ui.set_max_width(width);
@@ -3236,7 +3273,7 @@ fn settings_card(ui: &mut Ui, title: &str, description: &str, icon: Icon) -> egu
     response
 }
 
-fn row_frame(ui: &mut Ui, label: &str, height: f32) -> (Rect, egui::Response, bool) {
+pub(super) fn row_frame(ui: &mut Ui, label: &str, height: f32) -> (Rect, egui::Response, bool) {
     let w = ui.available_width().min(860.0);
     let (rect, response) = style::target(ui, vec2(w, height), label);
     let hot = response.has_focus() || response.hovered();
