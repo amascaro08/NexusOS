@@ -234,6 +234,8 @@ pub struct Dashboard {
     pub toast: Option<(String, f64)>,
     /// Social › the title whose achievements are shown (Xbox Live title id).
     pub achievements_title: Option<String>,
+    /// Social › a friend's profile (xuid).
+    pub friend_view: Option<String>,
     /// When each kind of social data was last requested (UI time), so screens ask the
     /// rate-limited controller at most every few seconds instead of every frame.
     social_asked: std::collections::HashMap<&'static str, f64>,
@@ -279,6 +281,7 @@ impl Dashboard {
             pending_connect: None,
             toast: None,
             achievements_title: None,
+            friend_view: None,
             social_asked: Default::default(),
         }
     }
@@ -301,6 +304,13 @@ impl Dashboard {
         self.pending_focus = true;
     }
 
+    /// Opens Social › a friend's profile.
+    pub fn open_friend(&mut self, ctx: &egui::Context, xuid: &str) {
+        self.set_tab(ctx, Tab::Social);
+        self.friend_view = Some(xuid.to_owned());
+        self.pending_focus = true;
+    }
+
     /// Opens Social › achievements of `xbox_title_id`.
     pub fn open_achievements(&mut self, ctx: &egui::Context, xbox_title_id: &str) {
         self.set_tab(ctx, Tab::Social);
@@ -318,6 +328,7 @@ impl Dashboard {
         }
         self.tab = tab;
         self.achievements_title = None;
+        self.friend_view = None;
         self.capture_ui.reset();
         self.pc_panel = false;
         self.pc_forget = None;
@@ -461,7 +472,10 @@ impl Dashboard {
                     self.close_profile_review(ctx);
                     return;
                 }
-                if self.tab == Tab::Social && self.achievements_title.take().is_some() {
+                if self.tab == Tab::Social
+                    && (self.achievements_title.take().is_some()
+                        || self.friend_view.take().is_some())
+                {
                     self.pending_focus = true;
                     ctx.request_repaint();
                     return;

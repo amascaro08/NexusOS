@@ -7,15 +7,24 @@ pub enum Category {
     Connection,
     Battery,
     Update,
+    /// Friends coming online (opt-in: not in the default enabled set).
+    Social,
 }
 impl Category {
-    pub const ALL: [Self; 4] = [Self::Capture, Self::Connection, Self::Battery, Self::Update];
+    pub const ALL: [Self; 5] = [
+        Self::Capture,
+        Self::Connection,
+        Self::Battery,
+        Self::Update,
+        Self::Social,
+    ];
     pub fn bit(self) -> u8 {
         match self {
             Self::Capture => 1,
             Self::Connection => 2,
             Self::Battery => 4,
             Self::Update => 8,
+            Self::Social => 16,
         }
     }
     pub fn label(self) -> &'static str {
@@ -24,30 +33,32 @@ impl Category {
             Self::Connection => "Connection",
             Self::Battery => "Battery",
             Self::Update => "Update",
+            Self::Social => "Friends online",
         }
     }
 }
 #[derive(Clone, Debug)]
 pub struct Notice {
     pub category: Category,
-    pub text: &'static str,
+    pub text: String,
     pub time: String,
 }
 #[derive(Default)]
 pub struct Centre {
     pub history: VecDeque<Notice>,
-    toast: Option<(Category, &'static str, f64)>,
+    toast: Option<(Category, String, f64)>,
     disabled: u8,
-    last: Option<(Category, &'static str, f64)>,
+    last: Option<(Category, String, f64)>,
     active: bool,
     connected: bool,
     battery_level: u8,
 }
 impl Centre {
     pub fn configure(&mut self, enabled: u8) {
-        self.disabled = !enabled & 15;
+        self.disabled = !enabled & 31;
         if self
             .toast
+            .as_ref()
             .is_some_and(|(category, _, _)| self.disabled & category.bit() != 0)
         {
             self.toast = None;
@@ -56,15 +67,17 @@ impl Centre {
     pub fn push(
         &mut self,
         category: Category,
-        text: &'static str,
+        text: impl Into<String>,
         now: f64,
         dnd: bool,
         suppress: bool,
     ) {
+        let text = text.into();
         if category != Category::Capture
             && self
                 .last
-                .is_some_and(|(c, t, at)| c == category && t == text && now - at < 10.0)
+                .as_ref()
+                .is_some_and(|(c, t, at)| *c == category && *t == text && now - at < 10.0)
         {
             return;
         }
@@ -73,10 +86,10 @@ impl Centre {
         }
         self.history.push_back(Notice {
             category,
-            text,
+            text: text.clone(),
             time: chrono::Local::now().format("%H:%M").to_string(),
         });
-        self.last = Some((category, text, now));
+        self.last = Some((category, text.clone(), now));
         if !dnd && !suppress && self.disabled & category.bit() == 0 {
             self.toast = Some((category, text, now + 4.0));
         }
@@ -145,7 +158,7 @@ impl Centre {
             self.toast = None;
             return;
         }
-        let Some((_, text, until)) = self.toast else {
+        let Some((_, text, until)) = self.toast.clone() else {
             return;
         };
         if now >= until {

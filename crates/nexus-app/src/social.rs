@@ -46,12 +46,32 @@ pub struct SocialSnapshot {
     pub titles_error: String,
     /// By Xbox Live title id.
     pub achievements: HashMap<String, AchievementList>,
+    /// A friend's recently played titles, by xuid.
+    pub friend_titles: HashMap<String, FriendTitles>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FriendTitles {
+    pub items: Vec<TitleProgress>,
+    pub loading: bool,
+    pub error: String,
 }
 
 impl SocialSnapshot {
     pub fn online_friends(&self) -> impl Iterator<Item = &Friend> {
         self.friends.iter().filter(|f| f.online)
     }
+    pub fn friend(&self, xuid: &str) -> Option<&Friend> {
+        self.friends.iter().find(|f| f.xuid == xuid)
+    }
+
+    /// Friends playing `xbox_title_id` right now.
+    pub fn playing(&self, xbox_title_id: &str) -> impl Iterator<Item = &Friend> {
+        self.friends.iter().filter(move |f| {
+            f.online && !xbox_title_id.is_empty() && f.playing_title_id == xbox_title_id
+        })
+    }
+
     pub fn progress_for(&self, xbox_title_id: &str) -> Option<&TitleProgress> {
         if xbox_title_id.is_empty() {
             return None;
@@ -68,6 +88,8 @@ pub enum SocialCommand {
     Titles { xuid: String, force: bool },
     /// Load the achievements of one title.
     Achievements { xuid: String, title_id: String },
+    /// Load a friend's recently played titles (their profile page).
+    FriendTitles { xuid: String },
     /// Signed out: drop everything.
     Forget,
 }
@@ -234,6 +256,47 @@ impl Controller {
                             Err(e) => {
                                 tracing::warn!(target: LOG, "achievements unavailable: {e}");
                                 list.error = "Couldn't load achievements for this game.".into();
+                            }
+                        }
+                    });
+                });
+            }
+            SocialCommand::FriendTitles { xuid } => {
+                {
+                    let key = format!("friend:{xuid}");
+                    let mut last = self.last_achievements.lock();
+                    let busy = self
+                        .snapshot
+                        .read()
+                        .friend_titles
+                        .get(&xuid)
+                        .is_some_and(|l| l.loading);
+                    if xuid.is_empty()
+                        || busy
+                        || !due(last.get(&key).copied(), now, PROGRESS_MIN_INTERVAL, false)
+                    {
+                        return;
+                    }
+                    last.insert(key, now);
+                }
+                self.update(|s| s.friend_titles.entry(xuid.clone()).or_default().loading = true);
+                let this = Arc::clone(self);
+                self.runtime.spawn(async move {
+                    let web = this.web.read().clone();
+                    let result = this.xbl.title_history(&web.uhs, &web.token, &xuid).await;
+                    this.update(|s| {
+                        let list = s.friend_titles.entry(xuid.clone()).or_default();
+                        list.loading = false;
+                        match result {
+                            Ok(items) => {
+                                list.items = items;
+                                list.error.clear();
+                            }
+                            Err(e) => {
+                                tracing::warn!(target: LOG, "friend's games unavailable: {e}");
+                                list.error =
+                                    "Their games aren't available. They may have made them private."
+                                        .into();
                             }
                         }
                     });

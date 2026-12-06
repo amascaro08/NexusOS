@@ -20,7 +20,7 @@ use crate::xbl::XboxLiveClient;
 use crate::{Error, Result};
 
 pub const FRIENDS_URL: &str =
-    "https://peoplehub.xboxlive.com/users/me/people/social/decoration/presencedetail";
+    "https://peoplehub.xboxlive.com/users/me/people/social/decoration/detail,presencedetail";
 
 /// A friend (someone the user follows) with what they are doing now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +35,10 @@ pub struct Friend {
     /// The title they are playing (Xbox Live title id), when known.
     pub playing_title_id: String,
     pub favorite: bool,
+    /// Total Gamerscore (from the `detail` decoration), when shared.
+    pub gamerscore: u32,
+    /// Profile bio, when shared.
+    pub bio: String,
 }
 
 /// A recently played title with the user's achievement progress.
@@ -119,6 +123,8 @@ pub fn parse_friends(value: &Value) -> Vec<Friend> {
                         presence_text: s(&p["presenceText"]),
                         playing_title_id: playing,
                         favorite: p["isFavorite"].as_bool().unwrap_or(false),
+                        gamerscore: n(&p["gamerScore"]),
+                        bio: s(&p["detail"]["bio"]),
                         gamertag,
                     }
                 })
@@ -224,6 +230,48 @@ pub fn parse_achievements(value: &Value) -> Vec<Achievement> {
     out
 }
 
+/// One title on a friend's profile, with both players' progress.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Comparison {
+    pub title_id: String,
+    pub name: String,
+    pub image_url: String,
+    /// The friend's progress (0–100) and Gamerscore in this title.
+    pub theirs_percent: u32,
+    pub theirs_gamerscore: u32,
+    /// Yours, when you have played it too.
+    pub mine_percent: Option<u32>,
+    pub mine_gamerscore: Option<u32>,
+    pub total_gamerscore: u32,
+}
+
+/// Lines a friend's recent titles up against yours: titles you both played first (in
+/// their order), then the rest of theirs.
+pub fn compare(mine: &[TitleProgress], theirs: &[TitleProgress]) -> Vec<Comparison> {
+    let mut shared = Vec::new();
+    let mut only_theirs = Vec::new();
+    for t in theirs {
+        let m = mine.iter().find(|m| m.title_id == t.title_id);
+        let row = Comparison {
+            title_id: t.title_id.clone(),
+            name: t.name.clone(),
+            image_url: t.image_url.clone(),
+            theirs_percent: t.progress_percent,
+            theirs_gamerscore: t.current_gamerscore,
+            mine_percent: m.map(|m| m.progress_percent),
+            mine_gamerscore: m.map(|m| m.current_gamerscore),
+            total_gamerscore: t.total_gamerscore,
+        };
+        if m.is_some() {
+            shared.push(row);
+        } else {
+            only_theirs.push(row);
+        }
+    }
+    shared.extend(only_theirs);
+    shared
+}
+
 /// A decimal Xbox Live title id or xuid (anything else is refused before it reaches a URL).
 fn numeric(id: &str) -> Result<&str> {
     if !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()) {
@@ -313,6 +361,7 @@ mod tests {
              "presenceText": "Last seen 2h ago", "isFavorite": true},
             {"xuid": "2", "gamertag": "Old", "modernGamertag": "Ava",
              "presenceState": "Online", "presenceText": "Playing Forza Horizon 5",
+             "gamerScore": "12345", "detail": {"bio": "Racing fan"},
              "displayPicRaw": "https://images.example/a.png",
              "presenceDetails": [
                  {"IsPrimary": false, "TitleId": "750323071"},
@@ -324,6 +373,8 @@ mod tests {
         let tags: Vec<&str> = f.iter().map(|f| f.gamertag.as_str()).collect();
         assert_eq!(tags, ["Ava", "bob", "zed"]);
         assert_eq!(f[0].playing_title_id, "2030093255");
+        assert_eq!(f[0].gamerscore, 12345);
+        assert_eq!(f[0].bio, "Racing fan");
         assert!(f[0].online && !f[2].online && f[2].favorite);
     }
 
@@ -364,6 +415,26 @@ mod tests {
         assert_eq!(a[1].icon_url, "https://i/2.png");
         assert_eq!(a[2].description, "Do the thing");
         assert!(a[3].in_progress && a[3].secret);
+    }
+
+    #[test]
+    fn comparison_puts_shared_titles_first() {
+        let t = |id: &str, pct: u32| TitleProgress {
+            title_id: id.into(),
+            name: id.into(),
+            progress_percent: pct,
+            current_gamerscore: pct * 10,
+            total_gamerscore: 1000,
+            ..Default::default()
+        };
+        let mine = vec![t("2", 40)];
+        let theirs = vec![t("1", 10), t("2", 90), t("3", 5)];
+        let c = compare(&mine, &theirs);
+        let ids: Vec<&str> = c.iter().map(|c| c.title_id.as_str()).collect();
+        assert_eq!(ids, ["2", "1", "3"]);
+        assert_eq!(c[0].mine_percent, Some(40));
+        assert_eq!(c[0].theirs_percent, 90);
+        assert_eq!(c[1].mine_percent, None);
     }
 
     #[test]

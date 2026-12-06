@@ -104,6 +104,9 @@ pub struct NexusShell {
     pub wifi: crate::wifi::WifiHandle,
     /// Friends and achievements (read-only, on demand).
     pub social: crate::social::SocialHandle,
+    /// Friends seen online at the last friend-list update (for "came online" toasts).
+    friends_online_seen: Option<std::collections::HashSet<String>>,
+    friends_polled_at: Option<f64>,
     /// This run wrote the "running" marker (production only).
     pub run_marked: bool,
     /// The previous run did not shut down normally (crash, killed, power loss).
@@ -186,6 +189,8 @@ impl NexusShell {
             wifi: Handle::detached(Default::default()),
             social: Handle::detached(Default::default()),
             run_marked: false,
+            friends_online_seen: None,
+            friends_polled_at: None,
             unclean_exit: false,
             pc: None,
             captures: crate::captures::Service::new(),
@@ -447,6 +452,7 @@ impl App {
             ctx.input(|i| i.time),
             settings.notification_dnd,
         );
+        self.watch_friends(ctx, &settings, streaming);
         let (completion, saved) = self.nexus.captures.completion();
         if completion != self.nexus.capture_completion {
             self.nexus.capture_completion = completion;
@@ -618,6 +624,65 @@ impl App {
             .spawn(move || {
                 *slot.lock() = Some(crate::boot_session::set_enabled(enable));
             });
+    }
+
+    /// Opt-in "friend came online" notifications (Settings › Notifications › Friends
+    /// online). Only while that category and Social are on: the friend list is refreshed
+    /// every three minutes on the dashboard — never while streaming — and friends who
+    /// were offline at the previous update and are online now are announced. During a
+    /// stream nothing is polled; changes noticed afterwards enter history quietly.
+    fn watch_friends(&mut self, ctx: &egui::Context, settings: &AppSettings, streaming: bool) {
+        use crate::notifications::Category;
+        const EVERY: f64 = 180.0;
+        let authenticated = !self.guest
+            && self
+                .controllers
+                .session
+                .with(|s| s.state == crate::state::AuthState::Authenticated);
+        let enabled = authenticated
+            && settings.social_enabled
+            && settings.notification_categories & Category::Social.bit() != 0;
+        if !enabled {
+            self.nexus.friends_online_seen = None;
+            self.nexus.friends_polled_at = None;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let current = self.nexus.social.with(|s| {
+            s.friends_loaded.then(|| {
+                s.friends
+                    .iter()
+                    .filter(|f| f.online)
+                    .map(|f| (f.xuid.clone(), f.gamertag.clone(), f.presence_text.clone()))
+                    .collect::<Vec<_>>()
+            })
+        });
+        if let Some(current) = current {
+            let ids: std::collections::HashSet<String> =
+                current.iter().map(|(x, _, _)| x.clone()).collect();
+            for text in came_online(self.nexus.friends_online_seen.as_ref(), &current) {
+                self.nexus.notifications.push(
+                    Category::Social,
+                    text,
+                    now,
+                    settings.notification_dnd,
+                    streaming,
+                );
+            }
+            self.nexus.friends_online_seen = Some(ids);
+        }
+        if !streaming
+            && self
+                .nexus
+                .friends_polled_at
+                .is_none_or(|t| now - t >= EVERY || now < t)
+        {
+            self.nexus.friends_polled_at = Some(now);
+            self.nexus
+                .social
+                .send(crate::social::SocialCommand::Friends { force: false });
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY));
     }
 
     /// Sleep and wake: end the stream cleanly before the system sleeps (the console or
@@ -2820,6 +2885,29 @@ fn run_diagnose() -> String {
         .join("\n")
 }
 
+/// Messages for friends online now who were not online at the previous update.
+/// Nothing on the first update (`previous` is `None`): that is not "coming online".
+/// `current`: `(xuid, gamertag, presence text)` of online friends.
+pub(crate) fn came_online(
+    previous: Option<&std::collections::HashSet<String>>,
+    current: &[(String, String, String)],
+) -> Vec<String> {
+    let Some(previous) = previous else {
+        return Vec::new();
+    };
+    current
+        .iter()
+        .filter(|(xuid, _, _)| !previous.contains(xuid))
+        .map(|(_, tag, presence)| {
+            if presence.is_empty() || presence == "Online" {
+                format!("{tag} is online")
+            } else {
+                format!("{tag} · {presence}")
+            }
+        })
+        .collect()
+}
+
 /// The zoom that fits the dashboard (laid out for about 1200×720 points) into a window of
 /// `w`×`h` physical pixels: never wider than the window allows, never below 1×.
 ///
@@ -3625,5 +3713,28 @@ mod zoom_tests {
             c,
             StreamCommand::StartHomeStream { .. } | StreamCommand::StartCloudStream { .. }
         )));
+    }
+
+    #[test]
+    fn only_friends_who_were_offline_are_announced() {
+        let row = |x: &str, tag: &str, p: &str| (x.to_owned(), tag.to_owned(), p.to_owned());
+        let current = vec![
+            row("1", "Ava", "Playing Forza Horizon 5"),
+            row("2", "Mo", "Online"),
+        ];
+        assert!(
+            super::came_online(None, &current).is_empty(),
+            "first update is quiet"
+        );
+        let previous: std::collections::HashSet<String> = ["2".to_owned()].into();
+        assert_eq!(
+            super::came_online(Some(&previous), &current),
+            ["Ava · Playing Forza Horizon 5"]
+        );
+        let previous: std::collections::HashSet<String> = std::collections::HashSet::new();
+        assert_eq!(
+            super::came_online(Some(&previous), &current)[1],
+            "Mo is online"
+        );
     }
 }

@@ -167,14 +167,16 @@ pub fn friends_online_rail(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>) 
         return;
     }
     style::heading(ui, &format!("Friends online · {}", online.len()));
-    let mut open = false;
+    let mut open = None;
     rail(ui, "home-friends", 104.0, |ui| {
         for friend in online {
-            open |= friend_card(ui, cx, friend).clicked();
+            if friend_card(ui, cx, friend).clicked() {
+                open = Some(friend.xuid.clone());
+            }
         }
     });
-    if open {
-        dash.set_tab(ui.ctx(), super::Tab::Social);
+    if let Some(xuid) = open {
+        dash.open_friend(ui.ctx(), &xuid);
     }
 }
 
@@ -182,6 +184,10 @@ pub fn social(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut
     let now = ui.input(|i| i.time);
     if let Some(title_id) = dash.achievements_title.clone() {
         achievements_page(ui, dash, cx, &title_id, now, actions);
+        return;
+    }
+    if let Some(xuid) = dash.friend_view.clone() {
+        friend_page(ui, dash, cx, &xuid, now, actions);
         return;
     }
     request(dash, cx, now, actions);
@@ -243,11 +249,18 @@ pub fn social(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut
                 "No friends yet. People you follow on Xbox appear here with what they're playing.",
             );
         } else if !social.friends.is_empty() {
+            let mut open = None;
             rail(ui, "social-friends", 104.0, |ui| {
                 for friend in social.friends.iter().take(60) {
-                    friend_card(ui, cx, friend);
+                    if friend_card(ui, cx, friend).clicked() {
+                        open = Some(friend.xuid.clone());
+                    }
                 }
             });
+            if let Some(xuid) = open {
+                dash.friend_view = Some(xuid);
+                dash.mark_pending_focus();
+            }
         }
 
         group_label(ui, "Achievements");
@@ -334,6 +347,174 @@ pub fn social(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut
         );
     });
     hints(ui, &[("A", "Select"), ("B", "Home"), ("LB/RB", "Tabs")]);
+}
+
+fn friend_page(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    friend_xuid: &str,
+    now: f64,
+    actions: &mut Vec<DashAction>,
+) {
+    let mine = xuid(cx).to_owned();
+    if cx.settings.social_enabled && dash.ask_social("friend", now, ASK_EVERY) {
+        actions.push(DashAction::Social(SocialCommand::FriendTitles {
+            xuid: friend_xuid.to_owned(),
+        }));
+        if !mine.is_empty() {
+            actions.push(DashAction::Social(SocialCommand::Titles {
+                xuid: mine,
+                force: false,
+            }));
+        }
+    }
+    let friend = cx.social.friend(friend_xuid);
+    let titles = cx.social.friend_titles.get(friend_xuid);
+    let tag = friend
+        .map(|f| f.gamertag.clone())
+        .unwrap_or_else(|| "Friend".into());
+    page(ui, &format!("friend-{friend_xuid}"), |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if style::button(ui, "Back to Social", Some(Icon::ChevronLeft), false, 40.0).clicked() {
+                dash.friend_view = None;
+                dash.mark_pending_focus();
+            }
+        });
+        // Header: avatar, gamertag, presence, Gamerscore, bio.
+        let (head, _) = ui.allocate_exact_size(vec2(860.0, 110.0), egui::Sense::hover());
+        let c = pos2(head.left() + 48.0, head.center().y);
+        avatar(
+            ui,
+            cx.artwork,
+            friend.map(|f| f.gamerpic_url.as_str()).unwrap_or_default(),
+            c,
+            44.0,
+            &tag,
+        );
+        ui.painter().text(
+            pos2(head.left() + 112.0, head.top() + 26.0),
+            Align2::LEFT_CENTER,
+            &tag,
+            style::bold(style::TITLE),
+            TEXT,
+        );
+        if let Some(f) = friend {
+            let presence = if f.presence_text.is_empty() {
+                if f.online { "Online" } else { "Offline" }
+            } else {
+                f.presence_text.as_str()
+            };
+            ui.painter().text(
+                pos2(head.left() + 112.0, head.top() + 58.0),
+                Align2::LEFT_CENTER,
+                presence,
+                style::font(15.0),
+                if f.online {
+                    style::GREEN_BRIGHT
+                } else {
+                    style::dim()
+                },
+            );
+            let mut line = String::new();
+            if f.gamerscore > 0 {
+                line = format!("{} Gamerscore", thousands(f.gamerscore));
+            }
+            if !f.bio.is_empty() {
+                if !line.is_empty() {
+                    line.push_str("  ·  ");
+                }
+                line.push_str(&f.bio);
+            }
+            crate::ui::widgets::paint_elided(
+                ui,
+                pos2(head.left() + 112.0, head.top() + 76.0),
+                &line,
+                style::font(13.5),
+                style::dim(),
+                head.width() - 130.0,
+            );
+        }
+        group_label(ui, "Games · you vs them");
+        match titles {
+            Some(l) if !l.error.is_empty() => info(ui, &l.error),
+            None => info(ui, "Loading their games…"),
+            Some(l) if l.loading && l.items.is_empty() => info(ui, "Loading their games…"),
+            Some(l) if l.items.is_empty() => {
+                empty_card(ui, vec2(560.0, 80.0), "No games with achievements to show.")
+            }
+            _ => {}
+        }
+        if let Some(l) = titles {
+            for row in nexus_xbox::social::compare(&cx.social.titles, &l.items)
+                .into_iter()
+                .take(30)
+            {
+                let (rect, response, _) = row_frame(ui, &row.name, 84.0);
+                let img = Rect::from_min_size(rect.min + vec2(12.0, 12.0), Vec2::splat(60.0));
+                if !crate::ui::widgets::remote_image(
+                    ui,
+                    cx.artwork,
+                    std::slice::from_ref(&row.image_url),
+                    crate::artwork::ArtworkKind::Tile,
+                    img,
+                    8.0,
+                ) {
+                    icons::paint(ui.painter(), img.shrink(16.0), Icon::Trophy, TEXT_DIM);
+                }
+                let x = img.right() + 16.0;
+                ui.painter().text(
+                    pos2(x, rect.top() + 20.0),
+                    Align2::LEFT_CENTER,
+                    &row.name,
+                    style::semibold(16.0),
+                    TEXT,
+                );
+                let bar_w = ((rect.width() - 300.0) / 2.0).max(80.0);
+                let bars = [
+                    ("You", row.mine_percent, row.mine_gamerscore),
+                    (
+                        tag.as_str(),
+                        Some(row.theirs_percent),
+                        Some(row.theirs_gamerscore),
+                    ),
+                ];
+                for (i, (who, pct, gs)) in bars.into_iter().enumerate() {
+                    let bx = x + i as f32 * (bar_w + 40.0);
+                    let label = match (pct, gs) {
+                        (Some(p), Some(g)) => format!("{who}  {p}% · {} G", thousands(g)),
+                        _ => format!("{who}  not played"),
+                    };
+                    crate::ui::widgets::paint_elided(
+                        ui,
+                        pos2(bx, rect.top() + 38.0),
+                        &label,
+                        style::font(12.5),
+                        style::dim(),
+                        bar_w + 30.0,
+                    );
+                    progress_bar(
+                        ui,
+                        Rect::from_min_size(pos2(bx, rect.top() + 60.0), vec2(bar_w, 6.0)),
+                        pct.unwrap_or(0) as f32 / 100.0,
+                    );
+                }
+                if response.clicked() {
+                    dash.achievements_title = Some(row.title_id.clone());
+                    dash.mark_pending_focus();
+                }
+            }
+        }
+        ui.label(
+            egui::RichText::new(
+                "What appears depends on their Xbox privacy settings. Select a game for your own achievements in it.",
+            )
+            .color(style::TEXT_FAINT)
+            .size(12.5),
+        );
+    });
+    hints(ui, &[("A", "Select"), ("B", "Back"), ("LB/RB", "Tabs")]);
 }
 
 fn achievements_page(

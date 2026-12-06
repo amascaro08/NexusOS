@@ -1110,6 +1110,44 @@ pub fn details(
         );
         y += 44.0;
     }
+    if let Some(id) = social_title {
+        let playing: Vec<&nexus_xbox::social::Friend> = cx.social.playing(id).take(5).collect();
+        if !playing.is_empty() {
+            let mut x = left + 16.0;
+            for f in &playing {
+                super::social_view::avatar(
+                    ui,
+                    cx.artwork,
+                    &f.gamerpic_url,
+                    pos2(x, y + 14.0),
+                    14.0,
+                    &f.gamertag,
+                );
+                x += 22.0;
+            }
+            let total = cx.social.playing(id).count();
+            let text = match total {
+                1 => format!("{} is playing this now", playing[0].gamertag),
+                2 => format!(
+                    "{} and {} are playing this now",
+                    playing[0].gamertag, playing[1].gamertag
+                ),
+                n => format!(
+                    "{} and {} other friends are playing this now",
+                    playing[0].gamertag,
+                    n - 1
+                ),
+            };
+            ui.painter().text(
+                pos2(x + 12.0, y + 14.0),
+                Align2::LEFT_CENTER,
+                text,
+                style::semibold(14.0),
+                style::GREEN_BRIGHT,
+            );
+            y += 40.0;
+        }
+    }
 
     if let Some(record) = cx.user.record(&card.title_id) {
         let when = chrono::DateTime::from_timestamp(record.last_played as i64, 0)
@@ -2286,7 +2324,7 @@ pub fn settings(
             }
             for notice in cx.notifications.history.iter().rev() {
                 ui.label(format!("{} · {}", notice.time, notice.category.label()));
-                ui.label(notice.text);
+                ui.label(&notice.text);
                 ui.separator();
             }
         }
