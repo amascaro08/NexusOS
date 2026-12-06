@@ -178,6 +178,7 @@ impl StreamSession {
         title_id: &str,
     ) -> Result<SessionState> {
         let deadline = Instant::now() + timeout.max(Duration::from_millis(1));
+        let mut attempt = 0;
         loop {
             if Instant::now() >= deadline {
                 return Err(Error::Timeout(format!(
@@ -232,7 +233,9 @@ impl StreamSession {
                 }
             }
 
-            tokio::time::sleep(poll_interval).await;
+            // NexusOS: poll sooner at first (states often flip within a second).
+            tokio::time::sleep(crate::client::ramped_delay(poll_interval, attempt)).await;
+            attempt += 1;
         }
     }
 

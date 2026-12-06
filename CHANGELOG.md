@@ -2,6 +2,38 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.9.2 — 2026-12-06
+
+Faster connection setup. Picture, audio, power and controls are unchanged.
+
+- **Quicker connection steps.** While a session starts, NexusOS checks for the service's
+  answer much sooner: the first checks come a quarter of the usual interval apart, then
+  half, then the regular pace. This applies to session start-up, console sign-in, the
+  video/audio setup (SDP) and the network path (ICE). An answer that arrives after 300 ms is
+  now seen at about 300 ms instead of up to a second later. It adds only a few extra small
+  requests per step, and none of the time limits got shorter.
+- **No long stall before start.** Clearing an old session left behind by a previous run
+  now gives up after 6 s instead of waiting for a slow network's full timeout.
+- The streaming diagnostics overlay's *Latest setup attempt* line shows when each step was reached,
+  so start-up times can be compared without exporting logs.
+
+### Test on the ROG Ally
+
+1. Update to 0.9.2 and start Remote Play to your console a few times (home Wi-Fi, then a
+   hotspot if possible). Note the time on the launch screen when the picture appears and
+   compare with v0.9.1; the *Latest setup attempt* line in streaming diagnostics lists each step.
+2. Start a Cloud Gaming title, including one with a queue: the queue estimate still
+   shows and the game still starts.
+3. Quit a stream and immediately start another: it starts normally (the old session is
+   cleared).
+
+### Risks and rollback
+
+The early checks add a few extra small requests in the first two seconds of each
+connection step; if the service ever rate-limits them, the start could fail where it
+used to succeed. Roll back with Settings → Updates → alternate build → v0.9.1, the
+retained previous AppImage, or `~/.local/bin/nexusos-recovery previous`.
+
 ## 0.9.1 — 2026-12-06
 
 FSR review: newer FSR versions cannot run on a video stream, so NexusOS keeps FSR 1.0

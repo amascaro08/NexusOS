@@ -73,6 +73,28 @@ impl PollPolicy {
             interval,
         }
     }
+
+    /// Delay before poll number `attempt` (from 0); see [`ramped_delay`].
+    pub fn delay(&self, attempt: u32) -> Duration {
+        ramped_delay(self.interval, attempt)
+    }
+}
+
+/// Polls that come early, before the regular interval applies. They are extra: they
+/// don't count against `max_attempts`, so a policy never gives up sooner than before.
+pub const RAMP_POLLS: u32 = 6;
+
+/// NexusOS: the delay before poll number `attempt` (from 0) of something expected
+/// soon. The first four polls come a quarter-interval apart and the next two at half,
+/// then every `interval` — so an answer that is ready after 300 ms is seen at ~300 ms
+/// rather than a full interval later. That is a handful of extra small GETs per
+/// connection step, at most.
+pub fn ramped_delay(interval: Duration, attempt: u32) -> Duration {
+    match attempt {
+        0..4 => interval / 4,
+        4..RAMP_POLLS => interval / 2,
+        _ => interval,
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -414,18 +436,22 @@ impl XCloudApiClient {
 
         // Poll until the server publishes the answer.
         let mut remaining = policy.max_attempts;
+        let mut attempt = 0;
         loop {
             if remaining == 0 {
                 return Err(Error::Timeout("Request timed out".to_owned()));
             }
-            tokio::time::sleep(policy.interval).await;
+            tokio::time::sleep(policy.delay(attempt)).await;
             let poll = self
                 .authorized_request("GET", &path, Vec::new(), false)
                 .await?;
             if let Some(answer) = sdp_answer_from_response(&poll)? {
                 return Ok(answer);
             }
-            remaining -= 1;
+            if attempt >= RAMP_POLLS {
+                remaining -= 1;
+            }
+            attempt += 1;
         }
     }
 
@@ -520,17 +546,21 @@ impl XCloudApiClient {
 
         let max_attempts = policy.max_attempts;
         let mut remaining = max_attempts;
+        let mut attempt = 0;
         loop {
             if remaining == 0 {
                 // No remote candidates published; not fatal.
                 return Ok(Vec::new());
             }
-            tokio::time::sleep(policy.interval).await;
+            tokio::time::sleep(policy.delay(attempt)).await;
+            attempt += 1;
             let poll = self
                 .authorized_request("GET", &path, Vec::new(), false)
                 .await?;
             if poll.status == 204 || poll.body.is_empty() {
-                remaining -= 1;
+                if attempt > RAMP_POLLS {
+                    remaining -= 1;
+                }
                 continue;
             }
             let root = json_root(&poll.body);
@@ -550,7 +580,7 @@ impl XCloudApiClient {
             tracing::info!(
                 target: LOG,
                 "ICE poll {}: HTTP {}, {} candidate(s), high priority: {}",
-                max_attempts - remaining + 1,
+                attempt,
                 poll.status,
                 remote.len(),
                 high_priority
@@ -1554,7 +1584,7 @@ mod tests {
         let transport = Arc::new(FakeTransport::new());
         let client = client(&transport);
         transport.enqueue("/sdp", Reply::new(204, Vec::new()));
-        for _ in 0..3 {
+        for _ in 0..3 + RAMP_POLLS {
             transport.enqueue("/sdp", Reply::new(204, Vec::new()));
         }
         let err = client
@@ -1562,7 +1592,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Timeout(_)), "{err}");
-        assert_eq!(transport.requests().len(), 4);
+        // The POST, the early (ramp) polls, then the counted attempts.
+        assert_eq!(transport.requests().len(), 1 + RAMP_POLLS as usize + 3);
     }
 
     #[tokio::test]
@@ -1586,7 +1617,7 @@ mod tests {
         let transport = Arc::new(FakeTransport::new());
         let client = client(&transport);
         transport.enqueue("/ice", Reply::new(200, Vec::new()));
-        for _ in 0..2 {
+        for _ in 0..2 + RAMP_POLLS {
             transport.enqueue("/ice", Reply::new(204, Vec::new()));
         }
         let result = client
@@ -1594,7 +1625,20 @@ mod tests {
             .await
             .unwrap();
         assert!(result.is_empty());
-        assert_eq!(transport.requests().len(), 3);
+        assert_eq!(transport.requests().len(), 1 + RAMP_POLLS as usize + 2);
+    }
+
+    #[test]
+    fn early_polls_come_sooner_and_never_shorten_the_wait() {
+        let i = Duration::from_millis(1000);
+        let delays: Vec<u64> = (0..8)
+            .map(|n| ramped_delay(i, n).as_millis() as u64)
+            .collect();
+        assert_eq!(delays, [250, 250, 250, 250, 500, 500, 1000, 1000]);
+        // Ramp polls are extra, so the total patience is at least the old
+        // `max_attempts * interval`.
+        let ramp: Duration = (0..RAMP_POLLS).map(|n| ramped_delay(i, n)).sum();
+        assert_eq!(ramp, Duration::from_millis(2000));
     }
 
     #[tokio::test]

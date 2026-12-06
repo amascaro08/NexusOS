@@ -90,6 +90,8 @@ pub const RETRY_DELAY: Duration = Duration::from_millis(2000);
 pub const STATS_INTERVAL: Duration = Duration::from_millis(1000);
 /// `waitUntil*(pollIntervalMs = 1000, ...)`.
 pub const SESSION_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+/// Upper bound for the best-effort stale-session cleanup before a start.
+pub const STALE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(6);
 /// `waitUntilReadyOrProvisioned(1000, 300000, ...)` for cloud sessions.
 pub const CLOUD_PROVISION_TIMEOUT: Duration = Duration::from_millis(300_000);
 /// `waitUntilProvisioned(1000, 60000, ...)` / `waitUntilReady(1000, 60000)`.
@@ -935,9 +937,15 @@ impl Shared {
                     "Connection setup observation; not first displayed picture");
             }
         };
-        // The service allows one session per account; clear any left behind.
-        if let Err(error) = api.cleanup_stale_sessions(kind).await {
-            tracing::debug!(target: LOG, "cleanupStaleSessions: {error}");
+        // The service allows one session per account; clear any left behind. NexusOS:
+        // bounded, so a slow network can't hold the start at this best-effort step
+        // until the HTTP timeout (the service answers a real conflict at start).
+        match tokio::time::timeout(STALE_CLEANUP_TIMEOUT, api.cleanup_stale_sessions(kind)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::debug!(target: LOG, "cleanupStaleSessions: {error}"),
+            Err(_) => {
+                tracing::info!(target: LOG, "Stale-session cleanup took too long; continuing")
+            }
         }
 
         timing(Stage::CleanupFinished);
