@@ -154,6 +154,9 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
     page(ui, "home", |ui| {
         ui.add_space(4.0);
         home_hero(ui, dash, cx, actions);
+        if cx.unclean_exit {
+            unclean_exit_card(ui, actions);
+        }
         continue_playing(ui, cx, actions);
         pending_connection(ui, dash, cx, actions);
         style::heading(ui, "Jump back in");
@@ -216,6 +219,56 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
     );
 }
 
+/// Shown once after a run that did not shut down normally.
+fn unclean_exit_card(ui: &mut Ui, actions: &mut Vec<DashAction>) {
+    let width = ui.available_width().min(860.0);
+    egui::Frame::new()
+        .fill(style::WARN.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0, style::WARN.gamma_multiply(0.6)))
+        .corner_radius(CornerRadius::same(style::RADIUS))
+        .inner_margin(egui::Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(width - 32.0);
+            ui.horizontal(|ui| {
+                crate::ui::icons::paint(
+                    ui.painter(),
+                    Rect::from_min_size(ui.cursor().min + vec2(0.0, 2.0), Vec2::splat(22.0)),
+                    Icon::Info,
+                    style::WARN,
+                );
+                ui.add_space(30.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new("NexusOS didn't close normally last time")
+                            .font(style::semibold(16.5))
+                            .color(TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "If something went wrong, saving logs now keeps the details. Nothing is sent anywhere.",
+                        )
+                        .font(style::font(13.5))
+                        .color(style::dim()),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        if style::button(ui, "Save logs", Some(Icon::Download), false, 40.0)
+                            .clicked()
+                        {
+                            actions.push(DashAction::ExportDiagnostics);
+                            actions.push(DashAction::DismissUncleanExit);
+                        }
+                        if style::button(ui, "Dismiss", Some(Icon::Close), false, 40.0).clicked() {
+                            actions.push(DashAction::DismissUncleanExit);
+                        }
+                    });
+                });
+            });
+        });
+    ui.add_space(6.0);
+}
+
 /// "Good evening" plus the one or two things most likely wanted next: return to the
 /// running game, or play on the console used last; and browsing cloud games.
 fn home_hero(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
@@ -267,7 +320,7 @@ fn home_hero(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut 
     ui.label(
         egui::RichText::new(subtitle)
             .font(style::font(style::BODY))
-            .color(TEXT_DIM),
+            .color(style::dim()),
     );
     ui.add_space(12.0);
     ui.horizontal(|ui| {
@@ -1978,7 +2031,7 @@ impl SettingsSection {
             Self::Profiles => "Save, review and restore streaming setups",
             Self::Display => "Supported refresh modes and automatic restoration",
             Self::Controller => "Buttons, paddles and guide shortcuts",
-            Self::System => "Streaming power limits, sounds and fullscreen",
+            Self::System => "Streaming power limits, brightness and fullscreen",
             Self::Storage => "Filesystem space and reviewed artwork cleanup",
             Self::GamingMode => "Start NexusOS in Bazzite Gaming Mode",
             Self::Updates => "Version, download progress and restart",
@@ -1986,7 +2039,7 @@ impl SettingsSection {
             Self::Diagnostics => "Stutter reports, troubleshooting and app details",
             Self::Captures => "Source screenshots, preview and reviewed deletion",
             Self::Notifications => "Local history and Do Not Disturb",
-            Self::Accessibility => "Readable scale, reduced motion and dashboard artwork",
+            Self::Accessibility => "Text size, contrast, motion, menu buttons and sounds",
             Self::Continuity => "Remember a connected session and review before reconnecting",
         }
     }
@@ -2143,6 +2196,38 @@ pub fn settings(
             }
             if toggle_row(ui, "Dynamic dashboard artwork", s.dashboard_artwork).clicked() {
                 s.dashboard_artwork = !s.dashboard_artwork;
+                changed = true;
+            }
+            if toggle_row(ui, "High contrast", s.high_contrast).clicked() {
+                s.high_contrast = !s.high_contrast;
+                changed = true;
+            }
+            info(
+                ui,
+                "Solid panels with bright borders, a thicker focus ring, brighter secondary text and a plain background.",
+            );
+            group_label(ui, "Menu controls");
+            if toggle_row(ui, "Swap A and B in menus", s.menu_swap_ab).clicked() {
+                s.menu_swap_ab = !s.menu_swap_ab;
+                changed = true;
+            }
+            info(
+                ui,
+                "B selects and A goes back, in NexusOS menus only. Button hints follow; games are not affected (see Controller for in-game options).",
+            );
+            let repeat = crate::ui::pad_nav::RepeatSpeed::from_id(&s.nav_repeat);
+            if cycle_row(
+                ui,
+                "Scrolling speed when holding a direction",
+                repeat.label(),
+            )
+            .clicked()
+            {
+                s.nav_repeat = repeat.next().id().to_owned();
+                changed = true;
+            }
+            if toggle_row(ui, "Navigation sounds", s.ui_sounds).clicked() {
+                s.ui_sounds = !s.ui_sounds;
                 changed = true;
             }
             info(
@@ -2838,10 +2923,6 @@ pub fn settings(
                     );
                 }
             }
-            if toggle_row(ui, "Navigation sounds", s.ui_sounds).clicked() {
-                s.ui_sounds = !s.ui_sounds;
-                changed = true;
-            }
             if toggle_row(ui, "Start in fullscreen", s.fullscreen).clicked() {
                 s.fullscreen = !s.fullscreen;
                 changed = true;
@@ -3047,6 +3128,17 @@ pub fn settings(
                     .map(|p| format!("Signed in as {}", p.gamertag))
                     .unwrap_or_else(|| "Signed in with Microsoft".into());
                 info(ui, &who);
+                if toggle_row(ui, "Show friends and achievements", s.social_enabled).clicked() {
+                    s.social_enabled = !s.social_enabled;
+                    changed = true;
+                    if !s.social_enabled {
+                        actions.push(DashAction::Social(crate::social::SocialCommand::Forget));
+                    }
+                }
+                info(
+                    ui,
+                    "Reads your friend list, their online status and your achievements from Xbox Live while you look at them. Nothing is posted or stored.",
+                );
                 if row_button(ui, "Sign out", Icon::SignOut).clicked() {
                     actions.push(DashAction::SignOut);
                 }
@@ -3220,7 +3312,7 @@ pub(super) fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
         ui.label(
             egui::RichText::new(subtitle)
                 .font(style::font(style::CAPTION + 1.0))
-                .color(TEXT_DIM),
+                .color(style::dim()),
         );
     }
     ui.add_space(6.0);
@@ -3242,7 +3334,7 @@ pub(super) fn info(ui: &mut Ui, text: &str) {
     let width = ui.available_width().min(860.0);
     ui.allocate_ui(vec2(width, 0.0), |ui| {
         ui.set_max_width(width);
-        ui.add(egui::Label::new(egui::RichText::new(text).color(TEXT_DIM).size(14.0)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(text).color(style::dim()).size(14.0)).wrap());
     });
 }
 

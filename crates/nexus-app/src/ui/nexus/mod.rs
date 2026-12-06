@@ -99,6 +99,8 @@ pub struct DashCtx<'a> {
     pub reporting_status: &'a str,
     /// Friends, presence and achievements (read-only, on demand).
     pub social: &'a crate::social::SocialSnapshot,
+    /// The previous run did not shut down normally.
+    pub unclean_exit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +162,7 @@ pub enum DashAction {
     SetBootSession(bool),
     Wifi(crate::wifi::WifiCommand),
     Social(crate::social::SocialCommand),
+    DismissUncleanExit,
     Exit,
 }
 
@@ -168,6 +171,7 @@ fn background_artwork(
     battery: Option<&nexus_platform::power::BatteryStatus>,
 ) -> bool {
     settings.dashboard_artwork
+        && !settings.high_contrast
         && !(settings.power_mode == crate::power_policy::Mode::Endurance
             && battery.is_some_and(|b| {
                 !b.charging() && b.state == nexus_platform::power::ChargeState::Discharging

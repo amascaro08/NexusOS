@@ -104,6 +104,10 @@ pub struct NexusShell {
     pub wifi: crate::wifi::WifiHandle,
     /// Friends and achievements (read-only, on demand).
     pub social: crate::social::SocialHandle,
+    /// This run wrote the "running" marker (production only).
+    pub run_marked: bool,
+    /// The previous run did not shut down normally (crash, killed, power loss).
+    pub unclean_exit: bool,
     pub pc: Option<crate::pc_hosts::Service>,
     pub captures: crate::captures::Service,
     pub notifications: crate::notifications::Centre,
@@ -181,6 +185,8 @@ impl NexusShell {
             export_job: None,
             wifi: Handle::detached(Default::default()),
             social: Handle::detached(Default::default()),
+            run_marked: false,
+            unclean_exit: false,
             pc: None,
             captures: crate::captures::Service::new(),
             notifications: Default::default(),
@@ -221,6 +227,11 @@ impl NexusShell {
             services.runtime.clone(),
             Arc::clone(&repaint),
         ));
+        self.unclean_exit = crate::run_marker::start();
+        self.run_marked = true;
+        if self.unclean_exit {
+            tracing::warn!(target: LOG, "the previous NexusOS run did not shut down normally");
+        }
         self.wifi = crate::wifi::spawn(Arc::clone(&repaint));
         self.social = crate::social::spawn(
             Arc::clone(&services.xbl),
@@ -307,6 +318,11 @@ impl App {
         self.smart_resume_tick(ctx, &settings);
         self.pad_nav
             .set_system_config(crate::stream::system_button_config(&settings));
+        self.pad_nav.set_prefs(crate::ui::pad_nav::NavPrefs {
+            swap_ab: settings.menu_swap_ab,
+            repeat: crate::ui::pad_nav::RepeatSpeed::from_id(&settings.nav_repeat),
+        });
+        crate::ui::nexus::style::set_presentation(settings.high_contrast, settings.menu_swap_ab);
         self.apply_zoom(ctx, &settings);
         let local = self.nexus.maintenance.read();
         if local.steam_request > self.nexus.last_steam_request {
@@ -1071,6 +1087,7 @@ impl App {
                 boot_session_busy: self.nexus.boot_job.is_some(),
                 wifi: &wifi,
                 social: &social,
+                unclean_exit: self.nexus.unclean_exit,
                 reporting_status: &reporting_status,
                 intelligence: &self.nexus.intelligence,
                 power_status: if stream.active {
@@ -1875,6 +1892,7 @@ impl App {
             }
             DashAction::Wifi(command) => self.nexus.wifi.send(command),
             DashAction::Social(command) => self.nexus.social.send(command),
+            DashAction::DismissUncleanExit => self.nexus.unclean_exit = false,
             DashAction::ResumeStream => self.resume_stream(ctx),
             DashAction::CheckForUpdate => {
                 if let Some(u) = &self.nexus.updater {

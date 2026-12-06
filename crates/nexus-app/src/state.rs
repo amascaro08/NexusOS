@@ -520,6 +520,10 @@ pub struct AppSettings {
     pub social_enabled: bool,
     /// High-contrast interface: stronger borders, brighter secondary text.
     pub high_contrast: bool,
+    /// Menus only: B confirms and A goes back.
+    pub menu_swap_ab: bool,
+    /// Menus only: held-direction repeat speed (`slow`, `normal`, `fast`).
+    pub nav_repeat: String,
     /// Explicit opt-in to public, structured GitHub diagnostics after a stream ends.
     pub auto_submit_stutters: bool,
     pub stutter_threshold_ms: u32,
@@ -585,6 +589,8 @@ impl Default for AppSettings {
             wifi_tuning: true,
             social_enabled: true,
             high_contrast: false,
+            menu_swap_ab: false,
+            nav_repeat: "normal".into(),
             auto_submit_stutters: false,
             stutter_threshold_ms: 50,
             profile_prompts: false,

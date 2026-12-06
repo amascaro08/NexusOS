@@ -107,10 +107,67 @@ pub fn is_engaged(state: &RawGamepadState) -> bool {
         || !state.paddles.is_empty()
 }
 
+/// How fast a held direction repeats in menus.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl RepeatSpeed {
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "slow" => Self::Slow,
+            "fast" => Self::Fast,
+            _ => Self::Normal,
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Slow => "slow",
+            Self::Normal => "normal",
+            Self::Fast => "fast",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slow => "Slow",
+            Self::Normal => "Normal",
+            Self::Fast => "Fast",
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Slow => Self::Normal,
+            Self::Normal => Self::Fast,
+            Self::Fast => Self::Slow,
+        }
+    }
+    /// (delay before repeating, repeat interval) in seconds.
+    pub fn timing(self) -> (f64, f64) {
+        match self {
+            Self::Slow => (0.55, 0.16),
+            Self::Normal => (REPEAT_DELAY, REPEAT_INTERVAL),
+            Self::Fast => (0.28, 0.07),
+        }
+    }
+}
+
+/// Menu-only controller preferences (streamed games are unaffected).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct NavPrefs {
+    /// B confirms and A goes back (Nintendo-style layout).
+    pub swap_ab: bool,
+    pub repeat: RepeatSpeed,
+}
+
 /// Turns controller samples into navigation steps: buttons on their press edge,
 /// directions on the edge and then repeating while held.
 #[derive(Debug, Default)]
 pub struct PadNav {
+    prefs: NavPrefs,
     /// NexusOS: Command Center / Armoury Crate / paddle handling.
     system: nexus_input::system_buttons::SystemButtons,
     buttons: GamepadButtons,
@@ -131,9 +188,15 @@ impl PadNav {
         let config = self.system.config();
         *self = Self {
             wait_for_rest: true,
+            prefs: self.prefs,
             system: nexus_input::system_buttons::SystemButtons::new(config),
             ..Self::default()
         };
+    }
+
+    /// Menu button layout and repeat speed.
+    pub fn set_prefs(&mut self, prefs: NavPrefs) {
+        self.prefs = prefs;
     }
 
     /// NexusOS: how the guide, quick access and paddles behave in the dashboard.
@@ -171,9 +234,14 @@ impl PadNav {
             buttons: forwarded,
             ..*state
         };
+        let (accept, back) = if self.prefs.swap_ab {
+            (NavAction::Back, NavAction::Accept)
+        } else {
+            (NavAction::Accept, NavAction::Back)
+        };
         for (bit, action) in [
-            (GamepadButtons::A, NavAction::Accept),
-            (GamepadButtons::B, NavAction::Back),
+            (GamepadButtons::A, accept),
+            (GamepadButtons::B, back),
             (GamepadButtons::MENU, NavAction::Menu),
             (GamepadButtons::X, NavAction::X),
             (GamepadButtons::Y, NavAction::Y),
@@ -188,12 +256,13 @@ impl PadNav {
         self.buttons = state.buttons;
 
         let direction = direction(state);
+        let (delay, interval) = self.prefs.repeat.timing();
         if direction != self.held {
             self.held = direction;
-            self.next_repeat = now + REPEAT_DELAY;
+            self.next_repeat = now + delay;
             actions.extend(direction.map(NavAction::Move));
         } else if direction.is_some() && now >= self.next_repeat {
-            self.next_repeat = now + REPEAT_INTERVAL;
+            self.next_repeat = now + interval;
             actions.extend(direction.map(NavAction::Move));
         }
         actions
@@ -321,5 +390,34 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn swapped_layout_and_repeat_speed() {
+        let mut nav = PadNav::new();
+        nav.set_prefs(NavPrefs {
+            swap_ab: true,
+            repeat: RepeatSpeed::Fast,
+        });
+        assert_eq!(
+            nav.update(&buttons(GamepadButtons::B), 0.0),
+            [NavAction::Accept]
+        );
+        assert_eq!(nav.update(&buttons(GamepadButtons::NONE), 0.1), []);
+        assert_eq!(
+            nav.update(&buttons(GamepadButtons::A), 0.2),
+            [NavAction::Back]
+        );
+        let down = buttons(GamepadButtons::DPAD_DOWN);
+        assert_eq!(nav.update(&down, 1.0).len(), 1);
+        let (delay, _) = RepeatSpeed::Fast.timing();
+        assert_eq!(
+            nav.update(&down, 1.0 + delay).len(),
+            1,
+            "fast repeat starts earlier"
+        );
+        nav.suspend();
+        assert!(nav.prefs.swap_ab, "suspend keeps preferences");
+        assert_eq!(RepeatSpeed::from_id("slow").next(), RepeatSpeed::Normal);
     }
 }

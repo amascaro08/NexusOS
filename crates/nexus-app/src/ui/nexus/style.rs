@@ -35,6 +35,29 @@ pub const BORDER_HOT: Color32 = Color32::from_rgba_premultiplied(0x30, 0x30, 0x3
 pub const RADIUS: u8 = 10;
 pub const PAD: f32 = 40.0;
 
+static HIGH_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SWAP_AB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Applies the accessibility presentation settings (read by the painters below).
+pub fn set_presentation(high_contrast: bool, swap_ab: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    HIGH_CONTRAST.store(high_contrast, Relaxed);
+    SWAP_AB.store(swap_ab, Relaxed);
+}
+
+pub fn high_contrast() -> bool {
+    HIGH_CONTRAST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Secondary text: brighter in high contrast.
+pub fn dim() -> Color32 {
+    if high_contrast() {
+        Color32::from_rgb(0xd8, 0xdd, 0xdb)
+    } else {
+        TEXT_DIM
+    }
+}
+
 /// Type scale (logical px): page title, section, body, caption.
 pub const TITLE: f32 = 30.0;
 pub const SECTION: f32 = 21.0;
@@ -70,11 +93,33 @@ pub fn card(ui: &Ui, rect: Rect, hot: bool) {
 }
 
 pub fn card_radius(ui: &Ui, rect: Rect, hot: bool, radius: u8) {
+    let (fill, stroke) = if high_contrast() {
+        (
+            if hot {
+                Color32::from_rgb(0x26, 0x2c, 0x29)
+            } else {
+                Color32::from_rgb(0x0b, 0x0d, 0x0c)
+            },
+            Stroke::new(
+                if hot { 2.0 } else { 1.5 },
+                if hot {
+                    Color32::WHITE
+                } else {
+                    Color32::from_white_alpha(110)
+                },
+            ),
+        )
+    } else {
+        (
+            if hot { SURFACE_HOT } else { SURFACE },
+            Stroke::new(1.0, if hot { BORDER_HOT } else { BORDER }),
+        )
+    };
     ui.painter().rect(
         rect,
         CornerRadius::same(radius),
-        if hot { SURFACE_HOT } else { SURFACE },
-        Stroke::new(1.0, if hot { BORDER_HOT } else { BORDER }),
+        fill,
+        stroke,
         StrokeKind::Inside,
     );
 }
@@ -93,6 +138,23 @@ pub fn icon_chip(ui: &Ui, rect: Rect, icon: Icon, tint: Color32) {
 /// The white focus outline used on every focused element, slightly outside `rect`,
 /// with a soft accent glow behind it.
 pub fn focus_outline(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
+    if response.has_focus() && high_contrast() {
+        // Thick white ring with a dark inner edge: visible on any background.
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            CornerRadius::same(radius.saturating_add(2)),
+            Stroke::new(2.0, Color32::BLACK),
+            StrokeKind::Outside,
+        );
+        ui.painter().rect_stroke(
+            rect.expand(4.0),
+            CornerRadius::same(radius.saturating_add(4)),
+            Stroke::new(4.0, FOCUS),
+            StrokeKind::Outside,
+        );
+        focus_nav::ring_drawn(ui.ctx(), response.id);
+        return;
+    }
     if response.has_focus() {
         let t = crate::theme::animate(ui.ctx(), response.id.with("pulse"), true, 0.15);
         // Outer glow only (never painted over the element's own content/artwork).
@@ -198,6 +260,12 @@ pub fn vgradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
 
 /// Controller glyph (A/B/X/Y/LB/RB/≡/⧉) for hints.
 pub fn glyph(ui: &Ui, center: Pos2, label: &str, size: f32) -> Rect {
+    // Menus with A and B swapped show the button that actually does the action.
+    let label = match (SWAP_AB.load(std::sync::atomic::Ordering::Relaxed), label) {
+        (true, "A") => "B",
+        (true, "B") => "A",
+        _ => label,
+    };
     let color = match label {
         "A" => Color32::from_rgb(0x5c, 0xc1, 0x4e),
         "B" => Color32::from_rgb(0xe2, 0x4b, 0x3f),
@@ -245,10 +313,10 @@ pub fn hints(ui: &Ui, right_bottom: Pos2, items: &[(&str, &str)]) {
     for (button, text) in items.iter().rev() {
         let galley = ui
             .painter()
-            .layout_no_wrap((*text).to_owned(), font(14.0), TEXT_DIM);
+            .layout_no_wrap((*text).to_owned(), font(14.0), dim());
         x -= galley.size().x;
         ui.painter()
-            .galley(pos2(x, y - galley.size().y / 2.0), galley, TEXT_DIM);
+            .galley(pos2(x, y - galley.size().y / 2.0), galley, dim());
         x -= 8.0;
         let w = if button.chars().count() > 1 {
             22.0 * 1.6

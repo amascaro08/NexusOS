@@ -36,6 +36,7 @@ pub mod profiles;
 pub mod providers;
 pub mod reporting;
 pub mod rtp_clock;
+pub mod run_marker;
 pub mod services;
 pub mod session;
 pub mod session_escape;

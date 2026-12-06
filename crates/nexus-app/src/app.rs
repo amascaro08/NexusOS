@@ -894,6 +894,9 @@ impl App {
             tracing::warn!(target: LOG, "cannot save user data: {err}");
         }
         self.sync_settings();
+        if self.nexus.run_marked {
+            crate::run_marker::finish();
+        }
     }
 }
 
@@ -2063,6 +2066,27 @@ mod tests {
             h.run_steps(2);
             h.get_by_label("Network");
             h.get_by_label("Controller");
+        }
+    }
+
+    /// Battery: an idle dashboard must stop redrawing (no immediate repaint loop) on every
+    /// tab. Delayed repaints (a clock tick, a pending job) are fine.
+    #[test]
+    fn idle_dashboard_stops_redrawing() {
+        use crate::ui::nexus::Tab;
+        let (_fixture, app) = detached(AuthState::Authenticated);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_context_setup(theme::apply)
+            .with_max_steps(90)
+            .build_ui_state(|ui, app: &mut App| app.show_in(ui), app);
+        h.run_steps(3);
+        for tab in Tab::ALL {
+            let ctx = h.ctx.clone();
+            h.state_mut().nexus.dashboard.set_tab(&ctx, tab);
+            if let Err(e) = h.try_run() {
+                panic!("{tab:?} keeps redrawing while idle: {e}");
+            }
         }
     }
 
@@ -3766,7 +3790,9 @@ mod tests {
             };
             app.nexus.social = social;
         }
-        let shots: [(&str, Option<Tab>, bool); 8] = [
+        let shots: [(&str, Option<Tab>, bool); 10] = [
+            ("home-unclean-exit", Some(Tab::Home), false),
+            ("home-high-contrast", Some(Tab::Home), false),
             ("home", Some(Tab::Home), false),
             ("cloud", Some(Tab::Cloud), false),
             ("myxbox", Some(Tab::MyXbox), false),
@@ -3784,6 +3810,8 @@ mod tests {
             if name == "social-achievements" {
                 app.nexus.dashboard.open_achievements(&ctx, "2030093255");
             }
+            app.nexus.unclean_exit = name == "home-unclean-exit";
+            fixture.controllers.settings.write().high_contrast = name == "home-high-contrast";
             app.nexus.guide_open = guide;
             let mut h = Harness::builder()
                 .with_size(vec2(1280.0, 720.0))

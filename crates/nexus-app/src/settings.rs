@@ -192,6 +192,8 @@ struct NexusGroup {
     wifi_tuning: Option<bool>,
     social_enabled: Option<bool>,
     high_contrast: Option<bool>,
+    menu_swap_ab: Option<bool>,
+    nav_repeat: Option<String>,
     auto_reconnect: Option<bool>,
     smooth_playback: Option<bool>,
     adaptive_network: Option<bool>,
@@ -278,6 +280,8 @@ impl SettingsFile {
                 wifi_tuning: Some(s.wifi_tuning),
                 social_enabled: Some(s.social_enabled),
                 high_contrast: Some(s.high_contrast),
+                menu_swap_ab: Some(s.menu_swap_ab),
+                nav_repeat: Some(s.nav_repeat.clone()),
                 auto_reconnect: Some(s.auto_reconnect),
                 smooth_playback: Some(s.smooth_playback),
                 adaptive_network: Some(s.adaptive_network),
@@ -379,6 +383,13 @@ impl SettingsFile {
             wifi_tuning: self.nexus.wifi_tuning.unwrap_or(d.wifi_tuning),
             social_enabled: self.nexus.social_enabled.unwrap_or(d.social_enabled),
             high_contrast: self.nexus.high_contrast.unwrap_or(d.high_contrast),
+            menu_swap_ab: self.nexus.menu_swap_ab.unwrap_or(d.menu_swap_ab),
+            nav_repeat: self
+                .nexus
+                .nav_repeat
+                .clone()
+                .map(|r| crate::ui::pad_nav::RepeatSpeed::from_id(&r).id().to_owned())
+                .unwrap_or(d.nav_repeat),
             auto_reconnect: self.nexus.auto_reconnect.unwrap_or(d.auto_reconnect),
             smooth_playback: self.nexus.smooth_playback.unwrap_or(d.smooth_playback),
             adaptive_network: self.nexus.adaptive_network.unwrap_or(d.adaptive_network),
@@ -768,6 +779,8 @@ mod tests {
             wifi_tuning: false,
             social_enabled: false,
             high_contrast: true,
+            menu_swap_ab: true,
+            nav_repeat: "fast".into(),
             auto_reconnect: false,
             smooth_playback: true,
             adaptive_network: true,

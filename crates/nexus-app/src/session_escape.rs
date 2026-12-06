@@ -57,6 +57,8 @@ pub fn spawn(sample: impl Fn() -> NativeGamepadSample + Send + 'static) {
                             let _ = std::fs::write(f, "steam");
                         }
                         // The session wrapper starts Steam once NexusOS has exited.
+                        // A deliberate exit, not a crash.
+                        crate::run_marker::finish();
                         std::process::exit(0);
                     }
                 } else {
