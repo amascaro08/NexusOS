@@ -285,6 +285,10 @@ const SYSTEM_UI_FONT: Option<&str> = Some("/System/Library/Fonts/SFNS.ttf");
 #[cfg(not(target_os = "macos"))]
 const SYSTEM_UI_FONT: Option<&str> = None;
 
+/// Inter 4.1 variable font (SIL OFL 1.1, `assets/fonts/Inter-LICENSE.txt`): the UI font
+/// wherever the platform has no variable system UI font.
+const INTER_VARIABLE: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
+
 /// System fonts tried, in order, as glyph fallbacks for symbols the UI font lacks.
 #[cfg(target_os = "macos")]
 const SYMBOL_FALLBACK_FONTS: &[(&str, &str)] = &[
@@ -310,7 +314,13 @@ pub fn font_definitions() -> (FontDefinitions, bool) {
 
     let system = SYSTEM_UI_FONT.and_then(|path| std::fs::read(path).ok());
     let found = system.is_some();
-    let blob: Option<egui::epaint::text::Blob> = system.map(|bytes| Arc::new(bytes) as _);
+    // Without a platform variable font (Linux), use the bundled Inter variable font so
+    // the weights are real: egui's own font has a single light weight.
+    let blob: egui::epaint::text::Blob = match system {
+        Some(bytes) => Arc::new(bytes),
+        None => Arc::new(INTER_VARIABLE),
+    };
+    let blob = Some(blob);
 
     for weight in Weight::ALL {
         let mut family = Vec::new();

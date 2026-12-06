@@ -86,6 +86,7 @@ Foundation and contributors, BSD-3-Clause.
 
 ## Fonts
 
+* Inter 4.1 (variable) — SIL Open Font License 1.1, see `assets/fonts/Inter-LICENSE.txt`.
 * DejaVu Sans 2.37 — Bitstream Vera / DejaVu licence, see `assets/fonts/DejaVu-LICENSE.txt`.
 * Noto Sans CJK KR — SIL Open Font License 1.1, see `assets/fonts/NotoSansCJK-LICENSE.txt`.
 
