@@ -23,10 +23,10 @@ impl Preset {
                 "Bypass spatial upscaling. The display still scales the picture to fit."
             }
             Self::Gentle => {
-                "Conservative sharpening with the existing FSR noise damping. Never downscales."
+                "Conservative sharpening with FSR noise damping. Never downscales or renders past your screen."
             }
             Self::Crisp => {
-                "Higher local output target and stronger sharpening. More GPU work may be required."
+                "Stronger sharpening and a higher target on larger displays; capped at your screen's size."
             }
         }
     }

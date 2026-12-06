@@ -520,6 +520,8 @@ pub struct AppSettings {
     pub social_enabled: bool,
     /// High-contrast interface: stronger borders, brighter secondary text.
     pub high_contrast: bool,
+    /// FSR presets: sharpen streams already at display size with one RCAS pass.
+    pub sharpen_native: bool,
     /// Home rails in order (`home_layout` ids) and the hidden ones.
     pub home_order: Vec<String>,
     pub home_hidden: Vec<String>,
@@ -592,6 +594,7 @@ impl Default for AppSettings {
             wifi_tuning: true,
             social_enabled: true,
             high_contrast: false,
+            sharpen_native: true,
             home_order: crate::home_layout::default_order(),
             home_hidden: Vec::new(),
             menu_swap_ab: false,

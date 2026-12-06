@@ -174,6 +174,20 @@ impl UpscalePolicy {
         }
     }
 
+    /// This policy with its target limited to a display area of `display` physical pixels:
+    /// upscaling past the screen only to have the compositor shrink it again costs GPU
+    /// time (and battery) for no visible detail.
+    pub fn capped_to(self, display: Option<(u32, u32)>) -> Self {
+        match display {
+            Some((w, h)) if w > 0 && h > 0 => Self {
+                max_width: self.max_width.min(w),
+                max_height: self.max_height.min(h),
+                ..self
+            },
+            _ => self,
+        }
+    }
+
     /// Output size for a `width`×`height` source and whether that means upscaling.
     pub fn output_size(&self, width: u32, height: u32) -> ((u32, u32), bool) {
         if !self.enabled
@@ -622,6 +636,12 @@ pub struct VideoRenderer {
     rcas_bind_group: Option<wgpu::BindGroup>,
     source_size: (u32, u32),
     upscaled: bool,
+    /// Run RCAS at 1:1 when the source is not upscaled (it already fills the target).
+    sharpen_native: bool,
+    /// The display area the video is drawn into (physical pixels), capping the target.
+    display: Option<(u32, u32)>,
+    /// The current source is shown at native size through RCAS only.
+    sharpen_only: bool,
     output_generation: u64,
     sharpness: f32,
     denoise: bool,
@@ -743,6 +763,9 @@ impl VideoRenderer {
             rcas_bind_group: None,
             source_size: (0, 0),
             upscaled: false,
+            sharpen_native: false,
+            display: None,
+            sharpen_only: false,
             output_generation: 0,
             sharpness: DEFAULT_SHARPNESS,
             denoise: true,
@@ -773,6 +796,39 @@ impl VideoRenderer {
         self.sharpness
     }
 
+    /// Sharpen sources that are not upscaled (already at or above the target size) with
+    /// one RCAS pass at native size. FSR 1.0's sharpening otherwise only runs after EASU,
+    /// so a stream that already matches the display (1080p on a 1080p handheld) got none.
+    /// Rebuilds the targets on the next frame.
+    pub fn set_sharpen_native(&mut self, on: bool) {
+        if on != self.sharpen_native {
+            self.sharpen_native = on;
+            self.source_size = (0, 0);
+        }
+    }
+
+    /// The physical size of the area the video is shown in. Targets are rebuilt only
+    /// when it changes by more than a few pixels (window resizes, Gamescope modes).
+    pub fn set_display_size(&mut self, width: u32, height: u32) {
+        let changed = match self.display {
+            None => true,
+            Some((w, h)) => w.abs_diff(width) > 8 || h.abs_diff(height) > 8,
+        };
+        if changed && width > 0 && height > 0 {
+            self.display = Some((width, height));
+            self.source_size = (0, 0);
+        }
+    }
+
+    pub fn sharpen_native(&self) -> bool {
+        self.sharpen_native
+    }
+
+    /// Whether the current source is sharpened at native size.
+    pub fn sharpening_only(&self) -> bool {
+        self.sharpen_only
+    }
+
     /// Enables the RCAS noise damping (on by default; game streams carry codec noise).
     pub fn set_denoise(&mut self, denoise: bool) {
         if denoise != self.denoise {
@@ -801,6 +857,10 @@ impl VideoRenderer {
 
     /// `"FSR"`, `"FX"` or `""` for the HUD (`1440p → 2160p FX` in the Qt app).
     pub fn upscaler_label(&self) -> &'static str {
+        if self.sharpen_only {
+            // Native size, RCAS sharpening only.
+            return "RCAS";
+        }
         self.active.label()
     }
 
@@ -864,7 +924,9 @@ impl VideoRenderer {
         let ((out_w, out_h), upscaled) = if self.upscaler == Upscaler::Bypass {
             ((width, height), false)
         } else {
-            self.policy.output_size(width, height)
+            self.policy
+                .capped_to(self.display)
+                .output_size(width, height)
         };
         self.source_size = (width, height);
         self.upscaled = upscaled;
@@ -1014,10 +1076,46 @@ impl VideoRenderer {
             self.rgb = Some(rgb);
             self.easu_out = Some(easu_out);
         } else if active == Upscaler::Bypass {
-            self.rgb = None;
             self.easu_out = None;
             self.easu_bind_group = None;
-            self.rcas_bind_group = None;
+            self.sharpen_only = !upscaled
+                && self.policy.enabled
+                && self.sharpen_native
+                && self.upscaler != Upscaler::Bypass;
+            if self.sharpen_only {
+                // Convert into an intermediate, RCAS from it into the output (1:1).
+                let rgb = Target::new(&self.device, "video.rgb", width, height, false, false);
+                let output = self
+                    .output
+                    .as_ref()
+                    .ok_or(Error::EmptyFrame { width, height })?;
+                self.rcas_bind_group =
+                    Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("video.fsr_rcas.native"),
+                        layout: &self.rcas.layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&rgb.sampled),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&output.storage),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: self.rcas.uniform.as_entire_binding(),
+                            },
+                        ],
+                    }));
+                self.rgb = Some(rgb);
+            } else {
+                self.rgb = None;
+                self.rcas_bind_group = None;
+            }
+        }
+        if active != Upscaler::Bypass {
+            self.sharpen_only = false;
         }
         // Same line as the Qt item's "VideoToolbox/Metal source=… output=… MetalFX=…".
         info!(
@@ -1122,7 +1220,7 @@ impl VideoRenderer {
             width: frame.width,
             height: frame.height,
         })?;
-        let convert_target = if self.active == Upscaler::Bypass {
+        let convert_target = if self.active == Upscaler::Bypass && !self.sharpen_only {
             output
         } else {
             self.rgb.as_ref().unwrap_or(output)
@@ -1228,6 +1326,19 @@ impl VideoRenderer {
                     1,
                 );
             }
+        }
+        if self.sharpen_only
+            && let Some(rcas_bg) = &self.rcas_bind_group
+        {
+            // Native-size sharpening: RCAS only (no timestamps: the readback layout has
+            // EASU+RCAS slots only for upscaled frames).
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("video.fsr_rcas.native"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.rcas.pipeline);
+            pass.set_bind_group(0, rcas_bg, &[]);
+            pass.dispatch_workgroups(dispatch_size(output.width), dispatch_size(output.height), 1);
         }
         if let (Some(timing), Some(slot)) = (self.timing.as_mut(), timing_slot) {
             timing.encode_readback(enc, slot, self.active == Upscaler::Fsr);
@@ -1885,6 +1996,69 @@ mod tests {
     }
 
     #[test]
+    fn native_size_sources_are_sharpened_with_rcas_only() {
+        let Some((device, queue)) = gpu() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let policy = UpscalePolicy {
+            enabled: true,
+            max_width: 64,
+            max_height: 36,
+        };
+        let color = ColorInfo::default();
+        // Flat colour stays flat (RCAS never invents detail) at the same size.
+        let mut renderer = VideoRenderer::with_upscaler(&device, &queue, policy, Upscaler::Fsr);
+        renderer.set_sharpen_native(true);
+        let flat = cpu_frame(64, 36, |_, _| 0x80, 0x70, 0x90, color);
+        let want = reference_rgb(0x80, 0x70, 0x90, &color);
+        let (pixels, w, h) = render_and_read(&mut renderer, &device, &queue, &flat);
+        assert_eq!((w, h), (64, 36));
+        assert!(!renderer.is_upscaled());
+        assert!(renderer.sharpening_only());
+        assert_eq!(renderer.active_upscaler(), Upscaler::Bypass);
+        assert_eq!(renderer.upscaler_label(), "RCAS");
+        for px in &pixels {
+            for c in 0..3 {
+                assert!(
+                    (i32::from(px[c]) - i32::from(want[c])).abs() <= 2,
+                    "{px:?} vs {want:?}"
+                );
+            }
+        }
+        // A soft edge: the sharpened output has more contrast across it than the plain one.
+        let edge = cpu_frame(
+            64,
+            36,
+            |x, _| (40 + x * 3).min(235) as u8,
+            0x80,
+            0x80,
+            color,
+        );
+        let (sharp, _, _) = render_and_read(&mut renderer, &device, &queue, &edge);
+        let mut plain = VideoRenderer::with_upscaler(&device, &queue, policy, Upscaler::Fsr);
+        let (soft, _, _) = render_and_read(&mut plain, &device, &queue, &edge);
+        assert!(!plain.sharpening_only());
+        let spread = |px: &[[u8; 4]]| {
+            let row: Vec<i32> = (0..64).map(|x| i32::from(px[18 * 64 + x][1])).collect();
+            row.windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .max()
+                .unwrap_or(0)
+        };
+        assert!(
+            spread(&sharp) >= spread(&soft),
+            "sharpened {} < plain {}",
+            spread(&sharp),
+            spread(&soft)
+        );
+        // Turning it off goes back to a plain 1:1 picture.
+        renderer.set_sharpen_native(false);
+        let _ = render_and_read(&mut renderer, &device, &queue, &flat);
+        assert!(!renderer.sharpening_only());
+    }
+
+    #[test]
     fn requesting_metalfx_without_support_runs_fsr_and_labels_it() {
         let Some((device, queue)) = gpu() else {
             eprintln!("no GPU adapter; skipping");
@@ -2316,5 +2490,22 @@ mod tests {
             assert!(timings.convert_ms >= 0.0 && timings.convert_ms < 100.0);
             assert!(timings.easu_ms >= 0.0 && timings.rcas_ms >= 0.0);
         }
+    }
+
+    #[test]
+    fn display_caps_the_upscale_target() {
+        let p = UpscalePolicy {
+            enabled: true,
+            max_width: 2560,
+            max_height: 1440,
+        };
+        // 720p → 1440p target, but a 1080p display caps it at 1080p.
+        assert_eq!(p.output_size(1280, 720), ((2560, 1440), true));
+        let capped = p.capped_to(Some((1920, 1080)));
+        assert_eq!(capped.output_size(1280, 720), ((1920, 1080), true));
+        // A 1080p source on a 1080p display is not upscaled at all.
+        assert_eq!(capped.output_size(1920, 1080), ((1920, 1080), false));
+        // No display size known yet: the setting alone decides.
+        assert_eq!(p.capped_to(None), p);
     }
 }

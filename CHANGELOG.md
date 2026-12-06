@@ -2,6 +2,41 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.9.1 — 2026-12-06
+
+FSR review: newer FSR versions cannot run on a video stream, so NexusOS keeps FSR 1.0
+and now applies it where it was missing. See [image notes](docs/IMAGE_ENHANCEMENT.md).
+
+- **Sharpening at native size.** When the stream already matches the screen (1080p
+  Remote Play on the Ally's 1080p panel), FSR used to do nothing. With an FSR preset,
+  NexusOS now runs FSR's RCAS sharpening once at native size. The diagnostics overlay
+  shows `1080p RCAS`. Settings → Display → *Sharpen when not upscaling* turns it off;
+  the Native preset never sharpens.
+- **No upscaling past your screen.** The FSR target is now capped at the size of the
+  video area, so *FSR crisp* no longer renders 1440p on a 1080p panel only to shrink it
+  again — less GPU work, same picture. External 1440p/4K displays still get the full target.
+- FSR 2/3/4 need the game engine's depth, motion vectors and camera jitter (FSR 4 also
+  needs RDNA 4 graphics); a video stream has none of these, so they are not used.
+
+### Test on the ROG Ally
+
+1. Update to 0.9.1. Remote Play at 1080p with *FSR gentle*: turn on streaming diagnostics
+   and confirm `1080p RCAS`; edges and text should look slightly crisper than v0.9.0
+   without halos. Toggle Settings → Display → *Sharpen when not upscaling* to compare.
+2. Cloud Gaming at 720p with *FSR gentle*: diagnostics show `720p → 1080p FSR` as before.
+3. *FSR crisp* on the built-in screen: the overlay shows `→ 1080p`, not `→ 1440p`; on an
+   external 1440p display (Desktop Mode) it shows `→ 1440p`.
+4. Native preset: no `RCAS`/`FSR` label. Compare GPU timing (overlay) and ten-minute
+   battery discharge between Native and FSR gentle in the same scene if you want numbers.
+
+### Risks and rollback
+
+Native-size sharpening adds one light GPU pass per frame when an FSR preset is used and
+the stream is not upscaled; turn it off in Settings → Display or choose Native. Some
+streams with heavy compression artefacts may look noisier when sharpened. Roll back
+with Settings → Updates → alternate build → v0.9.0, the retained previous AppImage, or
+`~/.local/bin/nexusos-recovery previous`.
+
 ## 0.9.0 — 2026-12-06
 
 Social part 2 and a second round of interface polish. Streaming, power and audio

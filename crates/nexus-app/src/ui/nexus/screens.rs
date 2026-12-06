@@ -2846,6 +2846,18 @@ pub fn settings(
                     changed = true;
                 }
             }
+            if s.upscale_enabled
+                && toggle_row_desc(
+                    ui,
+                    "Sharpen when not upscaling",
+                    "When the stream already matches your screen (1080p on a 1080p handheld) FSR has nothing to upscale; this still applies its RCAS sharpening in one light pass.",
+                    s.sharpen_native,
+                )
+                .clicked()
+            {
+                s.sharpen_native = !s.sharpen_native;
+                changed = true;
+            }
             if crate::image_profiles::Preset::selected(&s).is_none() {
                 info(
                     ui,

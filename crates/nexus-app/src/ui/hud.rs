@@ -93,6 +93,10 @@ pub fn hud_items_for_path(s: &StreamSnapshot, cpu_video: bool) -> Vec<HudItem> {
                 text.push(' ');
                 text.push_str(&s.upscaler_label);
             }
+        } else if !s.upscaled && s.upscaler_label == "RCAS" {
+            // Native size with sharpening only ("1080p RCAS").
+            text.push(' ');
+            text.push_str(&s.upscaler_label);
         }
         items.push(HudItem::new(text, theme::TEXT_PRIMARY));
     }
@@ -949,6 +953,10 @@ mod tests {
         s.upscaled = true;
         s.output_height = 0;
         assert_eq!(hud_items(&s)[0].text, "1440p", "unknown output height");
+        // Native size with sharpening only.
+        s.upscaled = false;
+        s.upscaler_label = "RCAS".into();
+        assert_eq!(hud_items(&s)[0].text, "1440p RCAS");
     }
 
     #[test]

@@ -195,6 +195,7 @@ struct NexusGroup {
     menu_swap_ab: Option<bool>,
     nav_repeat: Option<String>,
     home_order: Option<Vec<String>>,
+    sharpen_native: Option<bool>,
     home_hidden: Option<Vec<String>>,
     auto_reconnect: Option<bool>,
     smooth_playback: Option<bool>,
@@ -284,6 +285,7 @@ impl SettingsFile {
                 high_contrast: Some(s.high_contrast),
                 menu_swap_ab: Some(s.menu_swap_ab),
                 home_order: Some(s.home_order.clone()),
+                sharpen_native: Some(s.sharpen_native),
                 home_hidden: Some(s.home_hidden.clone()),
                 nav_repeat: Some(s.nav_repeat.clone()),
                 auto_reconnect: Some(s.auto_reconnect),
@@ -400,6 +402,7 @@ impl SettingsFile {
                 })
                 .unwrap_or(d.home_order),
             home_hidden: self.nexus.home_hidden.clone().unwrap_or(d.home_hidden),
+            sharpen_native: self.nexus.sharpen_native.unwrap_or(d.sharpen_native),
             nav_repeat: self
                 .nexus
                 .nav_repeat
@@ -803,6 +806,7 @@ mod tests {
                 "favourites".into(),
             ],
             home_hidden: vec!["friends".into()],
+            sharpen_native: false,
             nav_repeat: "fast".into(),
             auto_reconnect: false,
             smooth_playback: true,

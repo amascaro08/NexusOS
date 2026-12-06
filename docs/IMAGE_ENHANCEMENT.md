@@ -1,5 +1,34 @@
 # Local image choices and research
 
+## FSR review — v0.9.1
+
+**Why NexusOS stays on FSR 1.0.** FSR 2.x and 3.x upscaling are temporal: each frame is
+reconstructed from the engine's depth buffer, per-pixel motion vectors and sub-pixel
+camera jitter. FSR 3 frame generation needs the same inputs plus engine-side present
+control. FSR 4 is a machine-learning upscaler with the same engine inputs and targets
+RDNA 4 GPUs (the ROG Ally's Z1 / Z1 Extreme are RDNA 3). A game stream delivers only
+finished, compressed pictures — no depth, motion vectors or jitter — so none of these can
+run on it, and feeding them guessed inputs produces ghosting rather than detail. FSR 1.0
+(EASU + RCAS) is AMD's spatial, single-image upscaler and remains the right algorithm
+for streamed video.
+
+**What changed instead (v0.9.1):**
+
+* *Sharpen when not upscaling* (on by default with the FSR presets). Previously RCAS only
+  ran after EASU, so a stream that already matched the screen — the Ally's default 1080p
+  Remote Play on its 1080p panel — got no FSR processing at all. One RCAS pass now runs
+  at native size (shown as `1080p RCAS` in the diagnostics overlay). Native preset and
+  the switch in Settings → Display turn it off.
+* *Upscale target capped at the screen.* The target came only from the preset (1080p,
+  1440p or 2160p), so *FSR crisp* rendered 1440p on a 1080p panel just for the compositor
+  to shrink it. The target is now limited to the physical size of the video area, saving
+  GPU work with no visible detail lost; larger external displays still get the full target.
+
+Not done, and why: a half-precision (FP16) EASU/RCAS variant could reduce GPU time on
+RDNA, but needs on-device timing to show a benefit and adds a second shader path.
+Image-only frame interpolation remains as described below.
+
+
 ## Implemented for v0.5
 
 Display settings add three explicit, reversible presets for the existing renderer:

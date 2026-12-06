@@ -236,6 +236,7 @@ pub struct GpuVideo {
     upscale_enabled: bool,
     upscale_height: u32,
     sharpness: f32,
+    sharpen_native: bool,
     /// The upscaler requested of the live renderer (`AppSettings::upscaler`, or
     /// `NEXUSOS_UPSCALER` when set).
     upscaler: Upscaler,
@@ -259,6 +260,7 @@ impl GpuVideo {
             upscale_enabled: settings.upscale_enabled,
             upscale_height: crate::settings::normalize_upscale_height(settings.upscale_height),
             sharpness: settings.sharpness,
+            sharpen_native: settings.sharpen_native,
             upscaler: Upscaler::default(),
             env_upscaler: Upscaler::requested_from_env(),
             health: Arc::new(GpuHealth::default()),
@@ -293,6 +295,7 @@ impl GpuVideo {
             upscaler,
         );
         renderer.set_sharpness(settings.sharpness);
+        renderer.set_sharpen_native(settings.sharpen_native);
         info!(
             target: LOG,
             "video renderer ready: upscale={} upscaler={} sharpness={:.2} zero-copy={}",
@@ -311,6 +314,7 @@ impl GpuVideo {
         self.upscale_height = crate::settings::normalize_upscale_height(settings.upscale_height);
         self.upscaler = upscaler;
         self.sharpness = settings.sharpness;
+        self.sharpen_native = settings.sharpen_native;
     }
 
     /// Parks a replaced renderer until its in-flight frames are done (see
@@ -347,12 +351,16 @@ impl GpuVideo {
             return;
         }
         let upscaler = self.requested_upscaler(settings);
-        if upscaler == self.upscaler && settings.sharpness == self.sharpness {
+        if upscaler == self.upscaler
+            && settings.sharpness == self.sharpness
+            && settings.sharpen_native == self.sharpen_native
+        {
             return;
         }
         let mut egui_renderer = self.render_state.renderer.write();
         if let Some(vr) = egui_renderer.callback_resources.get_mut::<VideoRenderer>() {
             vr.set_sharpness(settings.sharpness);
+            vr.set_sharpen_native(settings.sharpen_native);
             if upscaler != self.upscaler {
                 info!(target: LOG, "upscaler → {}", upscaler.as_str());
                 vr.set_upscaler(upscaler);
@@ -360,6 +368,16 @@ impl GpuVideo {
         }
         self.upscaler = upscaler;
         self.sharpness = settings.sharpness;
+        self.sharpen_native = settings.sharpen_native;
+    }
+
+    /// The display area the video is drawn into, in physical pixels: caps the upscale
+    /// target so FSR never renders more pixels than the screen shows.
+    fn set_display_size(&mut self, width: u32, height: u32) {
+        let mut egui_renderer = self.render_state.renderer.write();
+        if let Some(vr) = egui_renderer.callback_resources.get_mut::<VideoRenderer>() {
+            vr.set_display_size(width, height);
+        }
     }
 
     /// The previous frame's encoder has been submitted by the time the next `show` runs:
@@ -1182,6 +1200,11 @@ impl StreamView {
         if gpu.health.should_fall_back() {
             return GpuStep::FallBack;
         }
+        let ppp = ui.pixels_per_point();
+        gpu.set_display_size(
+            (area.width() * ppp).round() as u32,
+            (area.height() * ppp).round() as u32,
+        );
         let Some(output) = gpu.prepare_frame(frame) else {
             return if gpu.health.record_failure() >= GPU_FALLBACK_AFTER_FAILURES {
                 GpuStep::FallBack
