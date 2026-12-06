@@ -194,6 +194,8 @@ struct NexusGroup {
     high_contrast: Option<bool>,
     menu_swap_ab: Option<bool>,
     nav_repeat: Option<String>,
+    home_order: Option<Vec<String>>,
+    home_hidden: Option<Vec<String>>,
     auto_reconnect: Option<bool>,
     smooth_playback: Option<bool>,
     adaptive_network: Option<bool>,
@@ -281,6 +283,8 @@ impl SettingsFile {
                 social_enabled: Some(s.social_enabled),
                 high_contrast: Some(s.high_contrast),
                 menu_swap_ab: Some(s.menu_swap_ab),
+                home_order: Some(s.home_order.clone()),
+                home_hidden: Some(s.home_hidden.clone()),
                 nav_repeat: Some(s.nav_repeat.clone()),
                 auto_reconnect: Some(s.auto_reconnect),
                 smooth_playback: Some(s.smooth_playback),
@@ -384,6 +388,18 @@ impl SettingsFile {
             social_enabled: self.nexus.social_enabled.unwrap_or(d.social_enabled),
             high_contrast: self.nexus.high_contrast.unwrap_or(d.high_contrast),
             menu_swap_ab: self.nexus.menu_swap_ab.unwrap_or(d.menu_swap_ab),
+            home_order: self
+                .nexus
+                .home_order
+                .clone()
+                .map(|o| {
+                    crate::home_layout::normalized(&o)
+                        .iter()
+                        .map(|s| s.id().to_owned())
+                        .collect()
+                })
+                .unwrap_or(d.home_order),
+            home_hidden: self.nexus.home_hidden.clone().unwrap_or(d.home_hidden),
             nav_repeat: self
                 .nexus
                 .nav_repeat
@@ -780,6 +796,13 @@ mod tests {
             social_enabled: false,
             high_contrast: true,
             menu_swap_ab: true,
+            home_order: vec![
+                "added".into(),
+                "jump".into(),
+                "friends".into(),
+                "favourites".into(),
+            ],
+            home_hidden: vec!["friends".into()],
             nav_repeat: "fast".into(),
             auto_reconnect: false,
             smooth_playback: true,

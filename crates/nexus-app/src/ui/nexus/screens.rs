@@ -159,53 +159,66 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
         }
         continue_playing(ui, cx, actions);
         pending_connection(ui, dash, cx, actions);
-        style::heading(ui, "Jump back in");
-        let recent = jump_back_in(cx.user, lib.shelf_items(SHELF_MRU), &lib.all_items, 8);
-        if recent.is_empty() {
-            if lib.is_loading {
-                empty_card(ui, vec2(BIG_TILE * 2.0, 110.0), "Loading your games…");
-            } else if !lib.last_error.is_empty() {
-                empty_card(
-                    ui,
-                    vec2(BIG_TILE * 2.0, 110.0),
-                    "Couldn't load the cloud catalogue. Check your connection; NexusOS will retry.",
-                );
-            } else {
-                empty_card(
-                    ui,
-                    vec2(BIG_TILE * 2.0, 110.0),
-                    "Games you play appear here. Browse Cloud Gaming to get started.",
-                );
-            }
-        } else {
-            game_rail(ui, dash, cx, "home-jump", &recent, true, true, actions);
-        }
         {
+            // Social data is requested whether or not the friends rail is shown: game
+            // pages and the guide use it too (rate-limited).
             let now = ui.input(|i| i.time);
             super::social_view::request(dash, cx, now, actions);
-            super::social_view::friends_online_rail(ui, dash, cx);
         }
-        if recent.is_empty() && !lib.is_loading && !lib.last_error.is_empty() {
-            catalogue_recovery(ui, dash, cx, actions);
-        }
-
-        let favs: Vec<&LibraryCard> = lib
-            .all_items
-            .iter()
-            .filter(|c| cx.user.is_favorite(&c.title_id))
-            .collect();
-        if !favs.is_empty() {
-            style::heading(ui, "Favourites");
-            game_rail(ui, dash, cx, "home-favs", &favs, false, false, actions);
-        }
-        let added: Vec<&LibraryCard> = lib
-            .shelf_items(SHELF_RECENTLY_ADDED)
-            .iter()
-            .take(20)
-            .collect();
-        if !added.is_empty() {
-            style::heading(ui, "Recently added to Cloud Gaming");
-            game_rail(ui, dash, cx, "home-added", &added, false, false, actions);
+        use crate::home_layout::Section;
+        for section in
+            crate::home_layout::visible(&cx.settings.home_order, &cx.settings.home_hidden)
+        {
+            match section {
+                Section::JumpBackIn => {
+                    style::heading(ui, "Jump back in");
+                    let recent =
+                        jump_back_in(cx.user, lib.shelf_items(SHELF_MRU), &lib.all_items, 8);
+                    if recent.is_empty() {
+                        if lib.is_loading {
+                            empty_card(ui, vec2(BIG_TILE * 2.0, 110.0), "Loading your games…");
+                        } else if !lib.last_error.is_empty() {
+                            empty_card(
+                                ui,
+                                vec2(BIG_TILE * 2.0, 110.0),
+                                "Couldn't load the cloud catalogue. Check your connection; NexusOS will retry.",
+                            );
+                            catalogue_recovery(ui, dash, cx, actions);
+                        } else {
+                            empty_card(
+                                ui,
+                                vec2(BIG_TILE * 2.0, 110.0),
+                                "Games you play appear here. Browse Cloud Gaming to get started.",
+                            );
+                        }
+                    } else {
+                        game_rail(ui, dash, cx, "home-jump", &recent, true, true, actions);
+                    }
+                }
+                Section::FriendsOnline => super::social_view::friends_online_rail(ui, dash, cx),
+                Section::Favourites => {
+                    let favs: Vec<&LibraryCard> = lib
+                        .all_items
+                        .iter()
+                        .filter(|c| cx.user.is_favorite(&c.title_id))
+                        .collect();
+                    if !favs.is_empty() {
+                        style::heading(ui, "Favourites");
+                        game_rail(ui, dash, cx, "home-favs", &favs, false, false, actions);
+                    }
+                }
+                Section::RecentlyAdded => {
+                    let added: Vec<&LibraryCard> = lib
+                        .shelf_items(SHELF_RECENTLY_ADDED)
+                        .iter()
+                        .take(20)
+                        .collect();
+                    if !added.is_empty() {
+                        style::heading(ui, "Recently added to Cloud Gaming");
+                        game_rail(ui, dash, cx, "home-added", &added, false, false, actions);
+                    }
+                }
+            }
         }
     });
     hints(
@@ -1984,9 +1997,10 @@ pub enum SettingsSection {
     Notifications,
     Accessibility,
     Continuity,
+    HomeScreen,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Network,
         Self::Bluetooth,
         Self::Streaming,
@@ -2004,10 +2018,14 @@ impl SettingsSection {
         Self::Notifications,
         Self::Accessibility,
         Self::Continuity,
+        Self::HomeScreen,
     ];
     /// The Settings home page, grouped so related categories sit together.
     pub const GROUPS: [(&'static str, &'static [Self]); 6] = [
-        ("Play", &[Self::Streaming, Self::Continuity]),
+        (
+            "Play",
+            &[Self::Streaming, Self::Continuity, Self::HomeScreen],
+        ),
         (
             "Device",
             &[
@@ -2053,6 +2071,7 @@ impl SettingsSection {
             Self::Notifications => "Notifications",
             Self::Accessibility => "Accessibility",
             Self::Continuity => "Smart Resume",
+            Self::HomeScreen => "Home screen",
         }
     }
     fn description(self) -> &'static str {
@@ -2074,6 +2093,7 @@ impl SettingsSection {
             Self::Notifications => "Local history and Do Not Disturb",
             Self::Accessibility => "Text size, contrast, motion, menu buttons and sounds",
             Self::Continuity => "Remember a connected session and review before reconnecting",
+            Self::HomeScreen => "Choose which rails Home shows and in what order",
         }
     }
     fn icon(self) -> Icon {
@@ -2095,6 +2115,7 @@ impl SettingsSection {
             Self::Notifications => Icon::Bell,
             Self::Accessibility => Icon::Accessibility,
             Self::Continuity => Icon::Resume,
+            Self::HomeScreen => Icon::Home,
         }
     }
 }
@@ -2254,6 +2275,39 @@ pub fn settings(
             if toggle_row_desc(ui, "Navigation sounds", "Reduced motion removes interface transitions, without changing streamed video. Static backgrounds avoid dashboard hero-image work; game tiles remain visible. Endurance on battery also uses a static dashboard. Physical battery gains need measurement.", s.ui_sounds).clicked() {
                 s.ui_sounds = !s.ui_sounds;
                 changed = true;
+            }
+        }
+        if selected == SettingsSection::HomeScreen {
+            info(
+                ui,
+                "Your greeting and Play buttons always come first. Rails with nothing to show stay hidden automatically.",
+            );
+            let order = crate::home_layout::normalized(&s.home_order);
+            let last = order.len() - 1;
+            for (i, section) in order.into_iter().enumerate() {
+                let shown = !s.home_hidden.iter().any(|h| h == section.id());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.allocate_ui(vec2(560.0, 56.0), |ui| {
+                        if toggle_row(ui, section.label(), shown).clicked() {
+                            s.home_hidden = crate::home_layout::toggled(&s.home_hidden, section);
+                            changed = true;
+                        }
+                    });
+                    ui.add_enabled_ui(i > 0, |ui| {
+                        if style::button(ui, "Up", Some(Icon::ChevronUp), false, 50.0).clicked() {
+                            s.home_order = crate::home_layout::moved(&s.home_order, section, true);
+                            changed = true;
+                        }
+                    });
+                    ui.add_enabled_ui(i < last, |ui| {
+                        if style::button(ui, "Down", Some(Icon::ChevronDown), false, 50.0).clicked()
+                        {
+                            s.home_order = crate::home_layout::moved(&s.home_order, section, false);
+                            changed = true;
+                        }
+                    });
+                });
             }
         }
         if selected == SettingsSection::Continuity {

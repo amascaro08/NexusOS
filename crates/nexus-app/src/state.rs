@@ -520,6 +520,9 @@ pub struct AppSettings {
     pub social_enabled: bool,
     /// High-contrast interface: stronger borders, brighter secondary text.
     pub high_contrast: bool,
+    /// Home rails in order (`home_layout` ids) and the hidden ones.
+    pub home_order: Vec<String>,
+    pub home_hidden: Vec<String>,
     /// Menus only: B confirms and A goes back.
     pub menu_swap_ab: bool,
     /// Menus only: held-direction repeat speed (`slow`, `normal`, `fast`).
@@ -589,6 +592,8 @@ impl Default for AppSettings {
             wifi_tuning: true,
             social_enabled: true,
             high_contrast: false,
+            home_order: crate::home_layout::default_order(),
+            home_hidden: Vec::new(),
             menu_swap_ab: false,
             nav_repeat: "normal".into(),
             auto_submit_stutters: false,

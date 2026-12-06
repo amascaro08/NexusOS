@@ -104,6 +104,8 @@ pub struct DashCtx<'a> {
     pub unclean_exit: bool,
 }
 
+// Short-lived per-frame actions; boxing the settings copy would only add noise.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum DashAction {
     Play(LibraryCard),

@@ -16,6 +16,7 @@ pub mod captures;
 pub mod consoles;
 pub mod frame_pacer;
 pub mod gamescope_focus;
+pub mod home_layout;
 pub mod image_profiles;
 pub mod intelligence;
 pub mod library;

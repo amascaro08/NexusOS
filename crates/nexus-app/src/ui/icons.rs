@@ -17,6 +17,7 @@ pub enum Icon {
     ChevronLeft,
     ChevronRight,
     ChevronDown,
+    ChevronUp,
     SidebarCollapse,
     SidebarExpand,
     Grid,
@@ -149,6 +150,7 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::ChevronLeft => poly(vec![p(15.0, 5.0), p(8.0, 12.0), p(15.0, 19.0)], false),
         Icon::ChevronRight => poly(vec![p(9.0, 5.0), p(16.0, 12.0), p(9.0, 19.0)], false),
         Icon::ChevronDown => poly(vec![p(6.0, 9.0), p(12.0, 15.0), p(18.0, 9.0)], false),
+        Icon::ChevronUp => poly(vec![p(6.0, 15.0), p(12.0, 9.0), p(18.0, 15.0)], false),
         Icon::SidebarCollapse | Icon::SidebarExpand => {
             rrect(r(3.5, 5.0, 20.5, 19.0), 2.5);
             line(p(9.5, 5.0), p(9.5, 19.0));
