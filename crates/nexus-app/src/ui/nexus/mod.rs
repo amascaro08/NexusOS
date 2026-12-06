@@ -10,6 +10,7 @@
 
 pub(crate) mod capture_panel;
 pub mod guide;
+pub mod osk;
 pub mod screens;
 pub mod search;
 pub mod social_view;

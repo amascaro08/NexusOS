@@ -8,9 +8,6 @@ use nexus_platform::nm::WifiNetwork;
 use super::style::{self, TEXT, TEXT_DIM};
 use crate::wifi::{WifiCommand, WifiSnapshot};
 
-const LOWER: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm-_."];
-const UPPER: [&str; 4] = ["1234567890", "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNM-_."];
-const SYMBOLS: [&str; 4] = ["!@#$%^&*()", "~`=+[]{}\\|", ";:'\",<>/?€", "£¥§°•¿¡«»¬"];
 /// Re-scan this often while the list is shown (seconds).
 const REFRESH_EVERY: f64 = 15.0;
 
@@ -495,93 +492,40 @@ impl WifiPanel {
             if text.is_empty() { TEXT_DIM } else { TEXT },
         );
 
-        let rows = match layer {
-            Layer::Lower => LOWER,
-            Layer::Upper => UPPER,
-            Layer::Symbols => SYMBOLS,
+        let mut keyboard = super::osk::Keyboard {
+            layer: match layer {
+                Layer::Lower => super::osk::Layer::Lower,
+                Layer::Upper => super::osk::Layer::Upper,
+                Layer::Symbols => super::osk::Layer::Symbols,
+            },
         };
-        let key = 56.0;
-        let gap = 6.0;
-        let kb_top = field.bottom() + 22.0;
-        let mut first_key = None;
+        let show_label = if *visible { "Hide" } else { "Show" };
+        let kb = keyboard.show(
+            ui,
+            "wifi",
+            pos2(left, field.bottom() + 22.0),
+            56.0,
+            text,
+            63,
+            !busy,
+            &[("show", show_label, 1.6), ("connect", "Connect", 2.0)],
+        );
+        *layer = match keyboard.layer {
+            super::osk::Layer::Lower => Layer::Lower,
+            super::osk::Layer::Upper => Layer::Upper,
+            super::osk::Layer::Symbols => Layer::Symbols,
+        };
+        let first_key = kb.first_key;
         let mut out = None;
-        for (r, row) in rows.iter().enumerate() {
-            for (c, ch) in row.chars().enumerate() {
-                let rect = Rect::from_min_size(
-                    pos2(
-                        left + c as f32 * (key + gap),
-                        kb_top + r as f32 * (key + gap),
-                    ),
-                    Vec2::splat(key),
-                );
-                // Ids by position: focus stays put when the layer changes.
-                let resp = key_button(ui, rect, &format!("wifi-key-{r}-{c}"), &ch.to_string());
-                first_key.get_or_insert(resp.id);
-                if resp.clicked() && !busy {
-                    text.push(ch);
-                }
+        match kb.extra {
+            Some("show") => *visible = !*visible,
+            Some("connect") => {
+                out = Some(WifiOut::Command(WifiCommand::Connect {
+                    ssid: ssid.to_owned(),
+                    password: Some(text.clone()),
+                }));
             }
-        }
-        let bottom = kb_top + 4.0 * (key + gap);
-        let specials: [(&str, &str, f32); 6] = [
-            (
-                "shift",
-                if *layer == Layer::Upper {
-                    "abc"
-                } else {
-                    "⇧ ABC"
-                },
-                1.6,
-            ),
-            (
-                "symbols",
-                if *layer == Layer::Symbols {
-                    "abc"
-                } else {
-                    "#+="
-                },
-                1.4,
-            ),
-            ("space", "Space", 2.2),
-            ("delete", "⌫", 1.2),
-            ("show", if *visible { "Hide" } else { "Show" }, 1.6),
-            ("connect", "Connect", 2.0),
-        ];
-        let mut x = left;
-        for (id, label, w) in specials {
-            let width = key * w + gap * (w - 1.0);
-            let rect = Rect::from_min_size(pos2(x, bottom), vec2(width, key));
-            let resp = key_button(ui, rect, &format!("wifi-key-{id}"), label);
-            if resp.clicked() && !busy {
-                match id {
-                    "shift" => {
-                        *layer = if *layer == Layer::Upper {
-                            Layer::Lower
-                        } else {
-                            Layer::Upper
-                        }
-                    }
-                    "symbols" => {
-                        *layer = if *layer == Layer::Symbols {
-                            Layer::Lower
-                        } else {
-                            Layer::Symbols
-                        }
-                    }
-                    "space" => text.push(' '),
-                    "delete" => {
-                        text.pop();
-                    }
-                    "show" => *visible = !*visible,
-                    _ => {
-                        out = Some(WifiOut::Command(WifiCommand::Connect {
-                            ssid: ssid.to_owned(),
-                            password: Some(text.clone()),
-                        }));
-                    }
-                }
-            }
-            x += width + gap;
+            _ => {}
         }
         if ui.ctx().memory(|m| m.allows_interaction(ui.layer_id()))
             && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter))
@@ -637,55 +581,9 @@ fn association_details(ui: &mut Ui, link: Option<&nexus_platform::nm::WifiLink>)
     }
 }
 
-fn key_button(ui: &mut Ui, rect: Rect, id: &str, label: &str) -> egui::Response {
-    let response = ui.interact(rect, style::id(id), egui::Sense::click());
-    let name = label.to_owned();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
-    crate::ui::focus_nav::register(ui, &response);
-    let sel = response.has_focus() || response.hovered();
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(4),
-        if sel {
-            Color32::from_rgb(0xe8, 0xec, 0xea)
-        } else {
-            style::TILE
-        },
-    );
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        style::semibold(if label.chars().count() > 1 {
-            15.0
-        } else {
-            21.0
-        }),
-        if sel { style::BG } else { TEXT },
-    );
-    style::focus_outline(ui, &response, rect, 4);
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn layers_have_ten_keys_per_row_and_no_duplicates_within_a_layer() {
-        for layer in [LOWER, UPPER, SYMBOLS] {
-            let mut all: Vec<char> = Vec::new();
-            for row in layer {
-                assert_eq!(row.chars().count(), 10, "{row}");
-                all.extend(row.chars());
-            }
-            let mut dedup = all.clone();
-            dedup.sort_unstable();
-            dedup.dedup();
-            // The digit row repeats in LOWER/UPPER only across layers, not within one.
-            assert_eq!(dedup.len(), all.len(), "{layer:?}");
-        }
-    }
 
     fn snapshot() -> WifiSnapshot {
         use nexus_platform::nm::Security;

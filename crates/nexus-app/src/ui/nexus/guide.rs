@@ -831,7 +831,10 @@ mod tests {
             h.run_steps(3);
             h.get_by_label("Welcome to Mexico · 10 G");
             h.get_by_label("Road Trip · 30 G");
-            assert!(h.query_by_label("Hidden one · 0 G").is_none(), "secret stays hidden");
+            assert!(
+                h.query_by_label("Hidden one · 0 G").is_none(),
+                "secret stays hidden"
+            );
             h.get_by_label("AvaRacer");
             assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
             if let Ok(dir) = std::env::var("NEXUSOS_SHOT_DIR") {

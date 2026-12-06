@@ -1,18 +1,17 @@
 //! Controller-friendly search: an on-screen keyboard plus live results from the real
 //! cloud catalogue. A physical keyboard types into the same query.
 
-use egui::{Align2, CornerRadius, Rect, Ui, Vec2, pos2, vec2};
+use egui::{Align2, CornerRadius, Rect, Ui, pos2, vec2};
 use nexus_proto::models::LibraryCard;
 
 use super::style::{self, TEXT, TEXT_DIM};
 use super::tiles;
 use crate::ui::widgets::ArtworkSource;
 
-const ROWS: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:&"];
-
 #[derive(Debug, Default)]
 pub struct Search {
     pub query: String,
+    keyboard: super::osk::Keyboard,
     focus_set: bool,
     return_focus: Option<egui::Id>,
 }
@@ -90,54 +89,23 @@ impl Search {
             },
         );
 
-        // Keyboard.
+        // Keyboard (shared with Wi-Fi passwords: capitals, digits and symbols).
         let key = 50.0;
-        let gap = 6.0;
-        let mut first_key = None;
-        let kb_top = field.bottom() + 24.0;
-        for (r, row) in ROWS.iter().enumerate() {
-            for (c, ch) in row.chars().enumerate() {
-                let rect = Rect::from_min_size(
-                    pos2(
-                        left + c as f32 * (key + gap),
-                        kb_top + r as f32 * (key + gap),
-                    ),
-                    Vec2::splat(key),
-                );
-                if let Some(resp) = self.key(ui, rect, &ch.to_string()) {
-                    if first_key.is_none() {
-                        first_key = Some(resp.id);
-                    }
-                    if resp.clicked() {
-                        self.query.push(ch);
-                    }
-                }
-            }
-        }
-        let bottom_y = kb_top + 4.0 * (key + gap);
-        let specials: [(&str, f32); 4] = [
-            ("Space", 3.0),
-            ("⌫ Delete", 2.5),
-            ("Clear", 2.0),
-            ("Done", 2.0),
-        ];
-        let mut x = left;
-        for (label, w) in specials {
-            let width = key * w + gap * (w - 1.0);
-            let rect = Rect::from_min_size(pos2(x, bottom_y), vec2(width, key));
-            if let Some(resp) = self.key(ui, rect, label)
-                && resp.clicked()
-            {
-                match label {
-                    "Space" => self.query.push(' '),
-                    "Clear" => self.query.clear(),
-                    "Done" => out = SearchOut::Close,
-                    _ => {
-                        self.query.pop();
-                    }
-                }
-            }
-            x += width + gap;
+        let kb = self.keyboard.show(
+            ui,
+            "search",
+            pos2(left, field.bottom() + 24.0),
+            key,
+            &mut self.query,
+            64,
+            true,
+            &[("clear", "Clear", 1.6), ("done", "Done", 2.0)],
+        );
+        let first_key = kb.first_key;
+        match kb.extra {
+            Some("clear") => self.query.clear(),
+            Some("done") => out = SearchOut::Close,
+            _ => {}
         }
         if !self.focus_set {
             if let Some(id) = first_key {
@@ -147,7 +115,7 @@ impl Search {
         }
 
         // Results.
-        let results_left = left + 10.0 * (key + gap) + 40.0;
+        let results_left = left + super::osk::Keyboard::width(key) + 40.0;
         let results = Rect::from_min_max(
             pos2(results_left, area.top() + 90.0),
             pos2(area.right() - style::PAD, area.bottom() - 60.0),
@@ -213,31 +181,6 @@ impl Search {
             out = SearchOut::Close;
         }
         out
-    }
-
-    fn key(&self, ui: &mut Ui, rect: Rect, label: &str) -> Option<egui::Response> {
-        let id = style::id(&format!("osk-{label}"));
-        let response = ui.interact(rect, id, egui::Sense::click());
-        crate::ui::focus_nav::register(ui, &response);
-        let sel = response.has_focus() || response.hovered();
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(4),
-            if sel {
-                egui::Color32::from_rgb(0xe8, 0xec, 0xea)
-            } else {
-                style::TILE
-            },
-        );
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            style::semibold(if label.len() > 1 { 15.0 } else { 20.0 }),
-            if sel { style::BG } else { TEXT },
-        );
-        style::focus_outline(ui, &response, rect, 4);
-        Some(response)
     }
 }
 
