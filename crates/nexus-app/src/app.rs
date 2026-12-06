@@ -1066,7 +1066,8 @@ pub const SMOKE_FRAMES_PER_SCREEN: usize = 3;
 
 /// A sample library for the smoke run: two shelves, a feature group, a few cards.
 pub fn smoke_library() -> LibrarySnapshot {
-    let card = |id: &str, name: &str| LibraryCard {
+    let card = |id: &str, name: &str| {
+        LibraryCard {
         title_id: id.to_owned(),
         product_id: format!("P{id}"),
         name: name.to_owned(),
@@ -1076,7 +1077,22 @@ pub fn smoke_library() -> LibrarySnapshot {
         hero_image_url: format!("https://example.invalid/{id}/hero.png"),
         publisher_name: "RayLabs".to_owned(),
         is_in_mru: id == "T1",
+        xbox_title_id: if id == "T2" {
+            "2030093255".to_owned()
+        } else {
+            String::new()
+        },
+        categories: vec!["Racing & flying".to_owned(), "Sports".to_owned()],
+        release_date: "2021-11-09".to_owned(),
+        max_players: 12,
+        gallery_image_urls: vec![
+            format!("https://example.invalid/{id}/shot1.png"),
+            format!("https://example.invalid/{id}/shot2.png"),
+            format!("https://example.invalid/{id}/shot3.png"),
+        ],
+        description: "Explore vibrant open-world landscapes in a sample title used to check the game page layout with a longer description that wraps over several lines.".to_owned(),
         ..LibraryCard::default()
+    }
     };
     let cards = vec![
         card("T1", "Halo Infinite"),
@@ -3769,7 +3785,10 @@ mod tests {
             );
             *snap.write() = crate::social::SocialSnapshot {
                 friends: vec![
-                    friend("AvaRacer", true, "Playing Forza Horizon 5"),
+                    Friend {
+                        playing_title_id: "2030093255".into(),
+                        ..friend("AvaRacer", true, "Playing Forza Horizon 5")
+                    },
                     friend("Mossy", true, "Online"),
                     friend("Kestrel", false, "Last seen 2h ago: Xbox App"),
                 ],
@@ -3790,7 +3809,8 @@ mod tests {
             };
             app.nexus.social = social;
         }
-        let shots: [(&str, Option<Tab>, bool); 10] = [
+        let shots: [(&str, Option<Tab>, bool); 11] = [
+            ("details", Some(Tab::Cloud), false),
             ("home-unclean-exit", Some(Tab::Home), false),
             ("home-high-contrast", Some(Tab::Home), false),
             ("home", Some(Tab::Home), false),
@@ -3809,6 +3829,9 @@ mod tests {
             }
             if name == "social-achievements" {
                 app.nexus.dashboard.open_achievements(&ctx, "2030093255");
+            }
+            if name == "details" {
+                app.nexus.dashboard.open_details(&ctx, "T2");
             }
             app.nexus.unclean_exit = name == "home-unclean-exit";
             fixture.controllers.settings.write().high_contrast = name == "home-high-contrast";

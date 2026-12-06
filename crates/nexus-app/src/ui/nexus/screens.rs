@@ -990,25 +990,47 @@ pub fn details(
         2,
     );
     y = title.bottom() + 8.0;
-    let mut meta = Vec::new();
     if !card.publisher_name.is_empty() {
-        meta.push(card.publisher_name.clone());
-    }
-    if let Some(cat) = card.categories.first() {
-        meta.push(cat.clone());
-    }
-    if card.max_players > 1 {
-        meta.push(format!("Up to {} players", card.max_players));
-    }
-    if !meta.is_empty() {
         ui.painter().text(
             pos2(tx, y + 10.0),
             Align2::LEFT_CENTER,
-            meta.join("  ·  "),
+            &card.publisher_name,
             style::font(15.0),
-            TEXT_DIM,
+            style::dim(),
         );
-        y += 28.0;
+        y += 26.0;
+    }
+    // Chips: genres, players, release year.
+    let mut chips: Vec<String> = card.categories.iter().take(3).cloned().collect();
+    if card.max_players > 1 {
+        chips.push(format!("Up to {} players", card.max_players));
+    }
+    if let Some(year) = card
+        .release_date
+        .get(..4)
+        .filter(|y| y.chars().all(|c| c.is_ascii_digit()))
+    {
+        chips.push(year.to_owned());
+    }
+    if !chips.is_empty() {
+        let mut x = tx;
+        for chip in &chips {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(chip.clone(), style::semibold(12.5), TEXT);
+            let r = Rect::from_min_size(pos2(x, y), vec2(galley.size().x + 20.0, 24.0));
+            ui.painter().rect(
+                r,
+                CornerRadius::same(12),
+                style::SURFACE_HOT,
+                egui::Stroke::new(1.0, style::BORDER_HOT),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter()
+                .galley(r.center() - galley.size() / 2.0, galley, TEXT);
+            x = r.right() + 8.0;
+        }
+        y += 34.0;
     }
     // Play methods: only those genuinely available.
     ui.painter().text(
@@ -1102,6 +1124,7 @@ pub fn details(
         dash.on_nav(ui.ctx(), super::DashNav::Back);
     }
     y = buttons.bottom() + 24.0;
+    let info_top = y;
     if let Some(p) = social_title.and_then(|id| cx.social.progress_for(id)) {
         ui.painter().text(
             pos2(left, y),
@@ -1198,15 +1221,64 @@ pub fn details(
         &card.description
     };
     if !description.is_empty() {
-        crate::ui::widgets::paint_wrapped(
+        ui.painter().text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            "About",
+            style::bold(style::SECTION - 2.0),
+            TEXT,
+        );
+        y += 30.0;
+        let r = crate::ui::widgets::paint_wrapped(
             ui,
             pos2(left, y),
             description,
             style::font(16.0),
             Color32::from_rgb(0xd6, 0xd9, 0xd8),
             width,
-            8,
+            6,
         );
+        y = r.bottom() + 22.0;
+    }
+    // Store screenshots: stacked in the free column to the right of the text, or in a
+    // row below it on narrow windows; only as many as fit.
+    let shots: Vec<&String> = card.gallery_image_urls.iter().take(4).collect();
+    let column_x = left + width + 48.0;
+    let column_w = (area.right() - style::PAD - column_x).min(420.0);
+    if !shots.is_empty() && column_w >= 260.0 {
+        let size = vec2(column_w, column_w * 9.0 / 16.0);
+        let mut sy = info_top;
+        for url in shots {
+            if sy + size.y > area.bottom() - 50.0 {
+                break;
+            }
+            crate::ui::widgets::remote_image(
+                ui,
+                cx.artwork,
+                std::slice::from_ref(url),
+                crate::artwork::ArtworkKind::Hero,
+                Rect::from_min_size(pos2(column_x, sy), size),
+                f32::from(style::RADIUS),
+            );
+            sy += size.y + 12.0;
+        }
+    } else if !shots.is_empty() {
+        let size = vec2(288.0, 162.0);
+        let mut x = left;
+        for url in shots {
+            if x + size.x > area.right() - style::PAD || y + size.y > area.bottom() - 50.0 {
+                break;
+            }
+            crate::ui::widgets::remote_image(
+                ui,
+                cx.artwork,
+                std::slice::from_ref(url),
+                crate::artwork::ArtworkKind::Hero,
+                Rect::from_min_size(pos2(x, y), size),
+                f32::from(style::RADIUS),
+            );
+            x += size.x + 14.0;
+        }
     }
     hints(ui, &[("A", "Select"), ("B", "Back")]);
 }
