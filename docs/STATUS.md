@@ -1,6 +1,15 @@
 # Development status
 
-_Last reviewed: 2026-12-05 · implementation version 0.7.0_
+_Last reviewed: 2026-12-06 · implementation version 0.8.0_
+
+v0.8.0 refreshes the dashboard design (bundled Inter font for real weights on Linux,
+glass cards, focus glow, per-category icons, Home greeting/primary actions, grouped
+Settings/Streaming/Controller pages, games-first Library) and adds a read-only Social
+tab (friends/presence, achievement progress and lists, on demand, memory only), high
+contrast, menu A/B swap and repeat speed, an unclean-shutdown Save logs prompt and an
+idle-redraw regression test. Software validation covers unit/UI tests and native
+visual review; live Xbox Live social responses and Ally acceptance remain pending.
+[Social](SOCIAL.md), [accessibility](ACCESSIBILITY.md).
 
 v0.4.1 is published with native adapter power review/confirmation and cancellable
 Bluetooth discovery. Strict Linux CI, AppImage/Flatpak validation and all five

@@ -2,6 +2,76 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.8.0 — 2026-12-06
+
+A premium, clearer dashboard, read-only Xbox friends and achievements, and accessibility
+and robustness polish. Streaming, power and audio behaviour are unchanged.
+
+- **Look and feel.** Bundled Inter variable font gives Linux real bold/semibold weights
+  (egui's own font has a single light weight). Glass card surfaces with hairline borders,
+  softer corners, an outer focus glow that never covers artwork, filled controller-button
+  hints, bold section headings and soft tile shadows. Every Settings category has its own
+  icon (Wi-Fi, Bluetooth, battery, drive, download, bell, camera, accessibility, sliders,
+  TV and more).
+- **Home.** A greeting header with the console's status and the main actions in one row:
+  *Play on <console>* (or *Return to <game>*) and *Browse cloud games*. Shortcut tiles
+  that duplicated the tabs are gone. A *Friends online* rail appears when friends are on.
+- **Clearer menus.** Settings home is grouped into Play, Device, Connections, Media &
+  alerts, System and Advanced. Streaming settings are grouped (Quality, Playback, Network,
+  Decoding, Experimental, Diagnostics) and the six bitrate rows became one. Controller
+  settings are grouped. My Xbox focuses the console's Connect button first (Refresh moved
+  below). Library shows games and filters first; PC streaming and Steam sit under *More
+  sources*. Featured rails top-align large and small tiles. The guide has a segmented
+  Game / Quick settings / Network switcher and no redundant *Close guide* entry.
+- **Social tab (new).** Friends with online status and what they're playing; recent games
+  with achievement progress; per-game achievement lists (secret ones stay hidden). Game
+  pages gain *Achievements*; the guide gains *Friends & achievements*. Read-only, loaded
+  only while shown (friends ≤ 1/min, progress ≤ 1/2 min), memory only, cleared on
+  sign-out, can be turned off in Account. See [Social](docs/SOCIAL.md).
+- **Accessibility.** High contrast; *Swap A and B in menus* with matching hints; Slow /
+  Normal / Fast scrolling repeat; navigation sounds moved to Accessibility.
+  See [accessibility](docs/ACCESSIBILITY.md).
+- **Robustness.** If NexusOS didn't shut down normally (crash, killed, power loss), Home
+  offers *Save logs* once. A regression test now fails if any idle dashboard tab keeps
+  redrawing (battery).
+
+### Test on the ROG Ally
+
+1. Update from v0.7.0 and confirm 0.8.0. Check Home, Cloud Gaming, My Xbox, Social,
+   Library and Settings in Gaming Mode and Desktop Mode: text should look crisp with clear
+   bold headings; focus rings visible on every focused item; D-pad, A, B and LB/RB work.
+2. Home: *Play on <console>* is selected first and connects in one press (wake works from
+   standby). With a stream minimised, *Return to <game>* replaces it.
+3. Social: friends load with correct online status and current game; Refresh updates them.
+   Open a game in Achievements: unlocked items show dates and Gamerscore; secret locked
+   ones stay hidden. B returns to Social. Open a Cloud game's page: *Achievements* opens
+   the same list. During a cloud game, guide → *Friends & achievements* opens that game's
+   achievements with the stream still running; return with the guide.
+4. Settings → Account → turn off *Show friends and achievements*: the Social tab explains
+   and offers to re-enable; the Home friends rail disappears.
+5. Settings → Accessibility: High contrast (plain background, bright borders, thick focus
+   ring) in Gaming and Desktop Mode; *Swap A and B in menus* (B selects, A goes back, hints
+   swap; games unaffected); each scrolling speed; navigation sounds toggle.
+6. Robustness: while NexusOS runs, kill it (`pkill -9 nexusos`) and reopen: Home shows
+   *NexusOS didn't close normally last time*; *Save logs* writes a file to Downloads and the
+   card disappears. Quit normally and reopen: no card. View + Menu held 5 s to Steam must
+   not trigger the card next time.
+7. Battery: compare ten minutes idle on Home against v0.7.0 with matched brightness and
+   power mode; report only measured differences.
+
+### Risks and rollback
+
+Social uses undocumented Xbox Live endpoints; if they change, the Social tab shows an
+error and the rest of NexusOS is unaffected — turn it off in Account. Friends' gamerpics
+load like game artwork. The new font adds about 0.9 MB. The unclean-shutdown card can also
+appear after a power loss or forced reboot; dismiss it. Layout changes moved some rows
+(navigation sounds, Advanced group, Library sources); nothing was removed except the
+redundant Home shortcut tiles and the guide's *Close guide* entry (B closes the guide).
+
+Roll back with Settings → Updates → alternate build → v0.7.0, the retained previous
+AppImage, or `~/.local/bin/nexusos-recovery previous`. Settings, sign-in, captures and
+pairings are preserved; the new settings are ignored by v0.7.0.
+
 ## 0.7.0 — 2026-12-05
 
 Add optional Smart Resume and controller-first accessibility controls while retaining

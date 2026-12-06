@@ -11,7 +11,20 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
-## Current owner priority — target v0.7.0
+## Current owner priority — target v0.8.0
+
+Updated 2026-12-06: the owner reported v0.7 working and asked for v0.8 covering Xbox
+social, polish and a premium, clearer interface; gameplay recording is not wanted.
+
+- [x] Premium visual refresh across Home, Cloud, My Xbox, Library, Settings and guide.
+- [x] Menus and steps that make sense: grouped Settings home and long pages, primary
+  action focused first, secondary sources below content.
+- [x] Read-only friends/presence and achievements (Phase four, first part).
+- [x] High contrast, menu A/B swap, repeat speed (Phase eight).
+- [x] Unclean-shutdown prompt and idle-redraw regression test.
+- [ ] Ally acceptance and live-service confirmation of the social endpoints.
+
+### Previous milestone — v0.7.0
 
 Updated 2026-12-05: v0.6.0 is published (PR #31), with all five downloads verified.
 The owner authorised continuing through a completed v0.7 release. Audio remains last.
