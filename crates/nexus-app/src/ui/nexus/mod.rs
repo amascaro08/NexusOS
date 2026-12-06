@@ -169,6 +169,16 @@ pub enum DashAction {
     Exit,
 }
 
+/// Opacity of a page `elapsed` seconds after it appeared: an eased 0.16 s fade.
+pub fn page_fade(elapsed: f64, reduced_motion: bool) -> f32 {
+    if reduced_motion || !elapsed.is_finite() {
+        return 1.0;
+    }
+    let t = (elapsed / 0.16).clamp(0.0, 1.0) as f32;
+    // Ease out; start from 0.35 so focus rings are never invisible.
+    0.35 + 0.65 * (1.0 - (1.0 - t).powi(3))
+}
+
 fn background_artwork(
     settings: &AppSettings,
     battery: Option<&nexus_platform::power::BatteryStatus>,
@@ -242,6 +252,9 @@ pub struct Dashboard {
     /// When each kind of social data was last requested (UI time), so screens ask the
     /// rate-limited controller at most every few seconds instead of every frame.
     social_asked: std::collections::HashMap<&'static str, f64>,
+    /// Page transitions: the shown page's identity and when it appeared.
+    view_key: u64,
+    view_since: f64,
 }
 
 impl Default for Dashboard {
@@ -286,6 +299,8 @@ impl Dashboard {
             achievements_title: None,
             friend_view: None,
             social_asked: Default::default(),
+            view_key: 0,
+            view_since: f64::NEG_INFINITY,
         }
     }
 
@@ -589,6 +604,31 @@ impl Dashboard {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         child.set_clip_rect(content);
+        // A short fade-in when the page changes (tab, details, sub-pages); none with
+        // Reduced motion.
+        {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.tab.hash(&mut h);
+            format!("{:?}", self.settings_section).hash(&mut h);
+            self.details.hash(&mut h);
+            self.achievements_title.hash(&mut h);
+            self.friend_view.hash(&mut h);
+            self.pc_panel.hash(&mut h);
+            let key = h.finish();
+            if key != self.view_key {
+                self.view_key = key;
+                self.view_since = now;
+            }
+            let t = page_fade(
+                now - self.view_since,
+                crate::theme::reduced_motion(ui.ctx()),
+            );
+            if t < 1.0 {
+                child.set_opacity(t);
+                ui.ctx().request_repaint();
+            }
+        }
 
         let rendered_view = (
             self.tab,
@@ -1033,5 +1073,13 @@ mod efficiency_tests {
         assert!(background_artwork(&settings, Some(&battery)));
         settings.dashboard_artwork = false;
         assert!(!background_artwork(&settings, Some(&battery)));
+    }
+
+    #[test]
+    fn page_fade_is_short_and_off_with_reduced_motion() {
+        assert!(super::page_fade(0.0, false) < 0.5);
+        assert_eq!(super::page_fade(0.2, false), 1.0);
+        assert_eq!(super::page_fade(0.0, true), 1.0);
+        assert_eq!(super::page_fade(f64::INFINITY, false), 1.0);
     }
 }

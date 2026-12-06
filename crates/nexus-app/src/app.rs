@@ -3697,7 +3697,7 @@ mod tests {
                     "",
                 );
             });
-        h.run_steps(4);
+        h.run_steps(14);
         h.render()
             .unwrap()
             .save(out.join("power-modes.png"))
@@ -3842,7 +3842,7 @@ mod tests {
                 .allow_missing_glyphs()
                 .wgpu()
                 .build_ui(|ui| app.show_in(ui));
-            h.run_steps(6);
+            h.run_steps(14);
             match h.render() {
                 Ok(image) => image.save(out.join(format!("{name}.png"))).unwrap(),
                 Err(e) => panic!("render failed: {e}"),
@@ -3891,13 +3891,13 @@ mod tests {
                 .allow_missing_glyphs()
                 .wgpu()
                 .build_ui(|ui| app.show_in(ui));
-            h.run_steps(4);
+            h.run_steps(14);
             h.render()
                 .unwrap()
                 .save(out.join("continue-home-large.png"))
                 .unwrap();
             h.get_by_label("Continue: Living Room").click_accesskit();
-            h.run_steps(4);
+            h.run_steps(14);
             h.render()
                 .unwrap()
                 .save(out.join("continue-review-large.png"))
@@ -3953,7 +3953,7 @@ mod tests {
                 .allow_missing_glyphs()
                 .wgpu()
                 .build_ui(|ui| app.show_in(ui));
-            h.run_steps(5);
+            h.run_steps(14);
             h.render()
                 .unwrap()
                 .save(out.join(format!("settings-{section:?}.png")))
@@ -3964,7 +3964,7 @@ mod tests {
                 h.run_steps(2);
                 let id = h.ctx.memory(|m| m.focused()).expect("Apply has focus");
                 crate::ui::focus_nav::focus_target(&h.ctx, id);
-                h.run_steps(6);
+                h.run_steps(14);
                 h.render()
                     .unwrap()
                     .save(out.join("settings-Intelligence-apply.png"))
@@ -4070,7 +4070,7 @@ mod tests {
                 .allow_missing_glyphs()
                 .wgpu()
                 .build_ui(|ui| shell.show_in(ui));
-            h.run_steps(5);
+            h.run_steps(14);
             h.render()
                 .unwrap()
                 .save(out.join(format!("{name}.png")))
@@ -4111,7 +4111,7 @@ mod tests {
                 app.observation_history_window(ui.ctx());
                 crate::ui::focus_nav::end_frame(ui.ctx());
             });
-        h.run_steps(6);
+        h.run_steps(14);
         h.render()
             .unwrap()
             .save(out.join("observation-history-review.png"))
@@ -4140,10 +4140,10 @@ mod tests {
                     compared.observation_history_window(ui.ctx());
                     crate::ui::focus_nav::end_frame(ui.ctx());
                 });
-            h.run_steps(5);
+            h.run_steps(14);
             h.get_by_label("Compare with selected baseline")
                 .click_accesskit();
-            h.run_steps(4);
+            h.run_steps(14);
             if incompatible {
                 h.render()
                     .unwrap()
@@ -4156,7 +4156,7 @@ mod tests {
                     .unwrap();
                 h.get_by_label("Confirm matching test conditions")
                     .click_accesskit();
-                h.run_steps(4);
+                h.run_steps(14);
                 h.render()
                     .unwrap()
                     .save(out.join("comparison-differences.png"))
@@ -4199,7 +4199,7 @@ mod tests {
             .allow_missing_glyphs()
             .wgpu()
             .build_ui(|ui| app.show_in(ui));
-        h.run_steps(6);
+        h.run_steps(14);
         h.render()
             .unwrap()
             .save(out.join("session-profile-review.png"))
@@ -4231,7 +4231,7 @@ mod tests {
                 app.profile_launch_window(ui.ctx(), Some(true));
                 crate::ui::focus_nav::end_frame(ui.ctx());
             });
-        h.run_steps(6);
+        h.run_steps(14);
         h.render()
             .unwrap()
             .save(out.join("profile-before-connection.png"))
@@ -4282,7 +4282,7 @@ mod tests {
                 .with_context_setup(theme::apply)
                 .allow_missing_glyphs()
                 .build_ui(|ui| app.show_in(ui));
-            h.run_steps(5);
+            h.run_steps(14);
             let start = std::time::Instant::now();
             h.run_steps(60);
             let ms = start.elapsed().as_secs_f64() * 1000.0 / 60.0;
