@@ -11,16 +11,16 @@
 | 6 — Bazzite integration | desktop install, Steam shortcut, hardware integration, optional session, recovery | ✅ implemented · awaiting hardware validation |
 | 7 — Production release | hardware-validated v1.0, security review, docs, licence audit | ⏳ after validation |
 
-## Next owner priority — target v0.9.0
+## Current owner priority — target v0.9.0 (social and UX shipped in 0.9.0; startup follows)
 
 Chosen 2026-12-06 after v0.8.0 was published: Social part 2, UX polish round 2 and
 faster Remote Play start. Library providers (Heroic/emulators) and audio stay later.
 
-- [ ] Social part 2: friend profile pages (gamercard, recent games, achievement
+- [x] Social part 2: friend profile pages (gamercard, recent games, achievement
   comparison), "friends play this" on game pages, opt-in friend-online toasts that
   respect Do Not Disturb and gameplay, friends/achievements pages inside the guide
   without leaving the stream. Read-only, on demand, rate-limited as in v0.8.
-- [ ] UX polish round 2: one shared full on-screen keyboard (search, Wi-Fi, PC address),
+- [x] UX polish round 2: one shared full on-screen keyboard (search, Wi-Fi, PC address),
   toggles with their description inside the row, customisable Home sections, a richer
   game page, smoother page transitions (respecting Reduced motion).
 - [ ] Faster Remote Play start: use the retained setup-stage timings from an owner Save

@@ -1,4 +1,19 @@
-# Friends and achievements — v0.8
+# Friends and achievements — v0.8, extended in v0.9
+
+## v0.9 additions
+
+* **Friend profiles**: gamercard (status, Gamerscore, bio from PeopleHub's `detail`
+  decoration) and the friend's recent titles from TitleHub, compared with yours (shared
+  titles first). Privacy settings can hide a friend's history; the page says so.
+* **Playing now** on game pages, from presence already loaded.
+* **Friends online notifications**: opt-in category (off by default). While on, the
+  friend list refreshes every 3 minutes on the dashboard only (never while streaming).
+  The first update after enabling is not announced. Do Not Disturb and gameplay rules
+  apply as for other notifications.
+* **Guide → Friends**: online friends plus the streamed cloud game's progress, recent
+  unlocks and next (non-secret) achievements, requested only while that page is open.
+
+## v0.8
 
 The **Social** tab (between My Xbox and Library) shows the people you follow on Xbox
 with their online status and what they are playing, and your recently played games

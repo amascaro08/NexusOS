@@ -1,6 +1,12 @@
 # Development status
 
-_Last reviewed: 2026-12-06 · implementation version 0.8.0_
+_Last reviewed: 2026-12-06 · implementation version 0.9.0_
+
+v0.9.0 adds friend profiles with progress comparison, playing-now on game pages, opt-in
+friend-online notifications, a guide Friends page, one shared on-screen keyboard,
+descriptions inside settings rows, customisable Home rails, a richer game page and short
+page fades. Faster Remote Play start awaits owner startup-timing exports. Live social
+responses and Ally acceptance remain pending.
 
 v0.8.0 refreshes the dashboard design (bundled Inter font for real weights on Linux,
 glass cards, focus glow, per-category icons, Home greeting/primary actions, grouped

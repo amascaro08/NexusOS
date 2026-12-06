@@ -2,6 +2,68 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.9.0 — 2026-12-06
+
+Social part 2 and a second round of interface polish. Streaming, power and audio
+behaviour are unchanged; faster Remote Play start is planned for a follow-up once
+startup timing exports are available.
+
+- **Friend profiles.** Select a friend (Social tab or Home's *Friends online*) to see
+  their gamercard — online status, Gamerscore, bio — and their recent games with your
+  progress side by side; games you both play come first. Select a game for your own
+  achievements in it. What appears depends on their Xbox privacy settings.
+- **Playing now.** Game pages show friends playing that game right now.
+- **Friends online notifications (opt-in).** New *Friends online* category in Settings →
+  Notifications, off by default. When on, the friend list refreshes every three minutes
+  on the dashboard — never while streaming — and friends who came online are announced.
+  Do Not Disturb hides the pop-up; during play it goes to history quietly.
+- **Guide → Friends.** A new guide page with who is online and, during a linked cloud
+  game, its achievement progress, recent unlocks and what's next (secret ones hidden),
+  without leaving the stream; *Open Social* goes to the full tab.
+- **One on-screen keyboard.** Search now uses the same full keyboard as Wi-Fi passwords
+  (capitals, digits, symbols, Space/Delete).
+- **Settings rows explain themselves.** Toggles and the bitrate row show their
+  explanation inside the row instead of loose text underneath.
+- **Customisable Home.** Settings → Home screen shows, hides and reorders the Jump back
+  in, Friends online, Favourites and Recently added rails. Greeting and Play stay first.
+- **Richer game page.** Genre / player / year chips, an *About* section and the store's
+  screenshots in the free column.
+- **Smoother navigation.** A short fade-in when the page changes; none with Reduced
+  motion.
+
+### Test on the ROG Ally
+
+1. Update from v0.8.0 and confirm 0.9.0 in Gaming and Desktop Mode; Home, Social,
+   Library and Settings render and navigate with D-pad, A, B and LB/RB.
+2. Social → select a friend: gamercard and their games load; shared games are first with
+   both progress bars; select a game for your achievements; B returns step by step.
+   A friend with private game history shows a clear message instead of an error.
+3. While a friend plays a cloud game you have, open that game's page: *<friend> is
+   playing this now* appears.
+4. Settings → Notifications → enable *Friends online*; wait on Home while a friend signs
+   in (up to ~3 minutes): a pop-up appears. Enable Do Not Disturb: no pop-up, history
+   still records it. During a stream nothing is checked.
+5. During a cloud game, open the guide → *Friends*: online friends and the game's
+   progress/unlocks show; the stream keeps running; *Open Social* opens the tab.
+6. Search (Y): type capitals and a symbol with the controller; results still match.
+   Wi-Fi password entry behaves as in v0.8.
+7. Settings → Home screen: hide Friends online, move Favourites up; Home follows and the
+   change survives a restart.
+8. Game page: chips, About and screenshots look right at 1080p and in Gaming Mode's
+   internal resolution. Toggle Reduced motion: page changes no longer fade.
+
+### Risks and rollback
+
+Friend profiles use the same undocumented Xbox Live services as v0.8 (TitleHub for
+another player's history); privacy settings can hide data. *Friends online* polling is
+opt-in and stops during streams. Settings rows now show their descriptions inside the
+row; no settings were removed. Home order/visibility settings are new and ignored by
+older versions.
+
+Roll back with Settings → Updates → alternate build → v0.8.0, the retained previous
+AppImage, or `~/.local/bin/nexusos-recovery previous`. Settings, sign-in, captures and
+pairings are preserved.
+
 ## 0.8.0 — 2026-12-06
 
 A premium, clearer dashboard, read-only Xbox friends and achievements, and accessibility
