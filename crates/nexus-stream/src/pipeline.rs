@@ -321,6 +321,8 @@ impl NativeMediaPipeline {
         self.video_jitter
             .set_adaptive_recovery(config.adaptive_network);
         self.video_jitter
+            .set_fast_local_recovery(config.fast_local_recovery);
+        self.video_jitter
             .set_recovery_preference(match config.recovery_preference.as_str() {
                 "ultra" => nexus_proto::video_jitter::RecoveryPreference::Responsiveness,
                 "smooth" => nexus_proto::video_jitter::RecoveryPreference::Smooth,

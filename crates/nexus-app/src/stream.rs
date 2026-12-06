@@ -300,6 +300,9 @@ pub fn stream_settings(settings: &AppSettings) -> StreamSettings {
         } else {
             String::new()
         },
+        home_bitrate_kbps: settings.remote_play_bitrate_kbps,
+        home_high_profile: settings.remote_play_high_profile,
+        fast_local_recovery: settings.fast_local_recovery,
     }
 }
 
@@ -1313,6 +1316,11 @@ impl HostCore {
                 }
                 self.controller.start_home_stream(&server_id, &console_name);
                 self.capture_resolution_request();
+            }
+            StreamCommand::PrewarmRemotePlay => {
+                if !self.controller.active() {
+                    self.controller.orchestrator().prewarm_home();
+                }
             }
             StreamCommand::StopStreaming => {
                 self.restart = None;

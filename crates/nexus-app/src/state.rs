@@ -364,6 +364,8 @@ pub enum StreamCommand {
         title_name: String,
     },
     StopStreaming,
+    /// Play on a console was focused: check ahead (read-only) so the start is quicker.
+    PrewarmRemotePlay,
     SetHudEnabled(bool),
     /// Re-apply live settings before the next launch (`applySettings`).
     ApplySettings(AppSettings),
@@ -504,6 +506,14 @@ pub struct AppSettings {
     pub desktop_via_steam: bool,
     /// Cap Remote Play requests at 1080p; lower profiles remain lower and service output may differ.
     pub remote_play_1080p: bool,
+    /// Remote Play bitrate request in kbps; 0 keeps the quality profile's.
+    pub remote_play_bitrate_kbps: u32,
+    /// Experimental: offer H.264 High profile to the console (falls back on retry).
+    pub remote_play_high_profile: bool,
+    /// Experimental: faster repeat requests for lost video on home networks.
+    pub fast_local_recovery: bool,
+    /// Check ahead, when Play on a console is focused, so the start skips a step.
+    pub prewarm_remote_play: bool,
     /// Reconnect automatically when the stream freezes or the connection drops.
     pub auto_reconnect: bool,
     /// Hold one frame back for evenly spaced frames (about one frame of extra delay).
@@ -591,6 +601,10 @@ impl Default for AppSettings {
             update_check: true,
             desktop_via_steam: true,
             remote_play_1080p: true,
+            remote_play_bitrate_kbps: 0,
+            remote_play_high_profile: false,
+            fast_local_recovery: false,
+            prewarm_remote_play: false,
             wifi_tuning: true,
             social_enabled: true,
             high_contrast: false,

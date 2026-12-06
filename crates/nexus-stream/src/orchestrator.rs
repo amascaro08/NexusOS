@@ -90,6 +90,25 @@ pub const RETRY_DELAY: Duration = Duration::from_millis(2000);
 pub const STATS_INTERVAL: Duration = Duration::from_millis(1000);
 /// `waitUntil*(pollIntervalMs = 1000, ...)`.
 pub const SESSION_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+/// How long a pre-start "no active session" check stays valid.
+pub const PREWARM_FRESH: Duration = Duration::from_secs(30);
+/// Pre-start checks run at most this often.
+pub const PREWARM_MIN_INTERVAL: Duration = Duration::from_secs(20);
+
+/// NexusOS: outcome of [`SignalingOrchestrator::prewarm_home`].
+#[derive(Debug, Clone, Copy)]
+struct Prewarm {
+    kind: StreamKind,
+    at: std::time::Instant,
+    clear: bool,
+}
+
+impl Prewarm {
+    fn is_fresh_clear(&self, kind: StreamKind, now: std::time::Instant) -> bool {
+        self.clear && self.kind == kind && now.saturating_duration_since(self.at) < PREWARM_FRESH
+    }
+}
+
 /// Upper bound for the best-effort stale-session cleanup before a start.
 pub const STALE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(6);
 /// `waitUntilReadyOrProvisioned(1000, 300000, ...)` for cloud sessions.
@@ -266,6 +285,11 @@ struct State {
     max_attempts: u32,
     failure_cleaned: bool,
     browser_ice_retry: bool,
+    /// NexusOS: a Remote Play attempt offering High profile failed; later attempts of
+    /// this connect offer the standard profile.
+    high_profile_fallback: bool,
+    /// NexusOS: result of the last pre-start check that no session is active.
+    prewarm: Option<Prewarm>,
 
     tasks: Tasks,
     startup: Tracker,
@@ -303,6 +327,8 @@ impl State {
             max_attempts: MAX_ATTEMPTS,
             failure_cleaned: false,
             browser_ice_retry: false,
+            high_profile_fallback: false,
+            prewarm: None,
             tasks: Tasks::default(),
             startup: Tracker::default(),
         }
@@ -393,6 +419,9 @@ impl Shared {
                 && self.transport.connection_state() != PeerConnectionState::Connected
             {
                 state.browser_ice_retry = true;
+            }
+            if state.kind == StreamKind::Home && !state.config.h264_profile_level_id.is_empty() {
+                state.high_profile_fallback = true;
             }
             tracing::warn!(
                 target: LOG,
@@ -940,11 +969,27 @@ impl Shared {
         // The service allows one session per account; clear any left behind. NexusOS:
         // bounded, so a slow network can't hold the start at this best-effort step
         // until the HTTP timeout (the service answers a real conflict at start).
-        match tokio::time::timeout(STALE_CLEANUP_TIMEOUT, api.cleanup_stale_sessions(kind)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::debug!(target: LOG, "cleanupStaleSessions: {error}"),
-            Err(_) => {
-                tracing::info!(target: LOG, "Stale-session cleanup took too long; continuing")
+        // A fresh pre-start check (Play was focused moments ago) that found no active
+        // session makes the cleanup redundant; used once, on the first attempt only.
+        let checked_clear = {
+            let mut state = self.state.lock();
+            let first = state.attempt <= 1;
+            state
+                .prewarm
+                .take()
+                .is_some_and(|p| first && p.is_fresh_clear(kind, std::time::Instant::now()))
+        };
+        if checked_clear {
+            tracing::info!(target: LOG, "No active session found moments ago; skipping cleanup");
+        } else {
+            match tokio::time::timeout(STALE_CLEANUP_TIMEOUT, api.cleanup_stale_sessions(kind))
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::debug!(target: LOG, "cleanupStaleSessions: {error}"),
+                Err(_) => {
+                    tracing::info!(target: LOG, "Stale-session cleanup took too long; continuing")
+                }
             }
         }
 
@@ -1066,7 +1111,15 @@ impl Shared {
         self.set_lifecycle_now(StreamLifecycleState::ConnectingWebRTC);
 
         let native = self.transport.rtcp_sender().is_some();
-        let config = self.state.lock().config.clone();
+        let config = {
+            let state = self.state.lock();
+            let mut config = state.config.clone();
+            if state.high_profile_fallback && !config.h264_profile_level_id.is_empty() {
+                tracing::info!(target: LOG, "Retrying with the standard H.264 profile");
+                config.h264_profile_level_id.clear();
+            }
+            config
+        };
 
         let offered = {
             let _peer = self.peer_lifecycle.lock();
@@ -1256,6 +1309,7 @@ impl Shared {
         let session = {
             let mut state = self.state.lock();
             state.disconnect_intent = intent;
+            state.prewarm = None;
             state
                 .startup
                 .finish(Outcome::Stopped, tokio::time::Instant::now());
@@ -1361,6 +1415,52 @@ impl SignalingOrchestrator {
         self.shared.home_api.lock().clone()
     }
 
+    /// NexusOS: called when Remote Play is about to be chosen (Play focused). Opens
+    /// the connection to the Remote Play service early (TLS) and checks, read-only,
+    /// that no session is active, so the start can skip its cleanup. Never runs during
+    /// a stream, and at most every [`PREWARM_MIN_INTERVAL`].
+    pub fn prewarm_home(&self) {
+        let Some(api) = self.home_api() else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        {
+            let mut state = self.shared.state.lock();
+            let idle = state.session.is_none()
+                && matches!(
+                    state.lifecycle,
+                    StreamLifecycleState::Idle
+                        | StreamLifecycleState::Disconnected
+                        | StreamLifecycleState::Failed
+                );
+            let recent = state
+                .prewarm
+                .is_some_and(|p| now.saturating_duration_since(p.at) < PREWARM_MIN_INTERVAL);
+            if !idle || recent {
+                return;
+            }
+            // Mark it now (not yet clear) so focus changes don't stack requests.
+            state.prewarm = Some(Prewarm {
+                kind: StreamKind::Home,
+                at: now,
+                clear: false,
+            });
+        }
+        let shared = Arc::clone(&self.shared);
+        self.shared.runtime.spawn(async move {
+            let clear = api
+                .active_sessions(StreamKind::Home)
+                .await
+                .is_some_and(|paths| paths.is_empty());
+            let mut state = shared.state.lock();
+            if let Some(p) = state.prewarm.as_mut().filter(|p| p.at == now) {
+                p.clear = clear;
+                p.at = std::time::Instant::now();
+            }
+            tracing::info!(target: LOG, clear, "Remote Play pre-start check");
+        });
+    }
+
     pub fn preferences(&self) -> StreamPreferences {
         self.shared.state.lock().preferences.clone()
     }
@@ -1391,6 +1491,7 @@ impl SignalingOrchestrator {
             state.user_token = msa_user_token.to_owned();
             state.attempt = 0;
             state.browser_ice_retry = false;
+            state.high_profile_fallback = false;
             state.startup.clear();
         }
         self.shared.start_attempt();
@@ -1591,6 +1692,12 @@ pub struct StreamSettings {
     pub adaptive_network: bool,
     pub recovery_preference: String,
     pub bitrate_ceiling_kbps: u32,
+    /// NexusOS: Remote Play bitrate request; 0 keeps the quality tier's.
+    pub home_bitrate_kbps: u32,
+    /// NexusOS (experimental): offer H.264 High profile to the console.
+    pub home_high_profile: bool,
+    /// NexusOS (experimental): see `StreamingConfig::fast_local_recovery`.
+    pub fast_local_recovery: bool,
 }
 
 impl Default for StreamSettings {
@@ -1606,6 +1713,9 @@ impl Default for StreamSettings {
             adaptive_network: false,
             recovery_preference: "balanced".into(),
             bitrate_ceiling_kbps: 0,
+            home_bitrate_kbps: 0,
+            home_high_profile: false,
+            fast_local_recovery: false,
         }
     }
 }
@@ -1854,7 +1964,17 @@ impl StreamController {
         config.video_width_hint = profile.width;
         config.video_height_hint = profile.height;
         config.max_bitrate_kbps = profile.max_bitrate_kbps;
-        config.max_video_bitrate_kbps = profile.max_bitrate_kbps;
+        if home && settings.home_bitrate_kbps > 0 {
+            config.bitrate_override_kbps = settings.home_bitrate_kbps;
+            config.max_bitrate_kbps = settings.home_bitrate_kbps;
+            tracing::info!(target: CONTROLLER_LOG, "Remote Play bitrate request {} kbps (setting)", settings.home_bitrate_kbps);
+        }
+        config.max_video_bitrate_kbps = config.max_bitrate_kbps;
+        if home && settings.home_high_profile {
+            config.h264_profile_level_id =
+                nexus_proto::streaming_config::H264_HIGH_PROFILE_LEVEL_ID.to_owned();
+        }
+        config.fast_local_recovery = settings.fast_local_recovery;
         if settings.bitrate_ceiling_kbps > 0 {
             config.max_bitrate_kbps = config.max_bitrate_kbps.min(settings.bitrate_ceiling_kbps);
             config.max_video_bitrate_kbps = config.max_bitrate_kbps;
@@ -2623,6 +2743,75 @@ mod tests {
             assert_eq!(state.config.max_video_bitrate_kbps, expected);
             assert!(state.config.adaptive_network);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_play_bitrate_and_high_profile_apply_to_home_streams_only() {
+        for (home, ceiling, expected) in [
+            (true, 0, 40_000),
+            (true, 15_000, 15_000),
+            (false, 0, 20_000),
+        ] {
+            let controller = StreamController::new(
+                None,
+                None,
+                Arc::new(FakeTransport::new()) as Arc<dyn Transport>,
+                StreamSettings {
+                    resolution_profile: "p1080".into(),
+                    bitrate_ceiling_kbps: ceiling,
+                    home_bitrate_kbps: 40_000,
+                    home_high_profile: true,
+                    fast_local_recovery: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            controller.state.lock().home = home;
+            controller.refresh_preferences();
+            let config = controller.orchestrator().config();
+            assert_eq!(config.max_bitrate_kbps, expected);
+            assert_eq!(config.h264_profile_level_id.is_empty(), !home);
+            assert!(config.fast_local_recovery);
+            // Survives the tier being re-applied when channels are installed.
+            let mut state = controller.orchestrator.shared.state.lock();
+            controller.orchestrator.shared.install_channels(&mut state);
+            assert_eq!(state.config.max_bitrate_kbps, expected);
+            assert_eq!(state.config.max_video_bitrate_kbps, expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_high_profile_attempt_retries_with_the_standard_profile() {
+        let fake = Arc::new(FakeTransport::new());
+        let o = orchestrator(&fake);
+        {
+            let mut state = o.shared.state.lock();
+            state.kind = StreamKind::Home;
+            state.attempt = 1;
+            state.config.h264_profile_level_id =
+                nexus_proto::streaming_config::H264_HIGH_PROFILE_LEVEL_ID.into();
+            o.shared
+                .fail(&mut state, StreamErrorCode::WebRtc, "answer rejected");
+            assert!(state.high_profile_fallback);
+        }
+        // A new connect (after the user stops this one) starts with High profile again.
+        o.disconnect(DisconnectIntent::UserInitiated);
+        o.connect_stream(StreamKind::Home, "console", "");
+        assert!(!o.shared.state.lock().high_profile_fallback);
+    }
+
+    #[test]
+    fn prewarm_counts_only_when_fresh_clear_and_for_the_same_kind() {
+        let t = std::time::Instant::now();
+        let p = Prewarm {
+            kind: StreamKind::Home,
+            at: t,
+            clear: true,
+        };
+        assert!(p.is_fresh_clear(StreamKind::Home, t + Duration::from_secs(5)));
+        assert!(!p.is_fresh_clear(StreamKind::Cloud, t));
+        assert!(!p.is_fresh_clear(StreamKind::Home, t + PREWARM_FRESH));
+        assert!(!Prewarm { clear: false, ..p }.is_fresh_clear(StreamKind::Home, t));
     }
 
     #[tokio::test(start_paused = true)]

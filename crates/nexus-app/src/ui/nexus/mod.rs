@@ -115,6 +115,8 @@ pub enum DashAction {
         name: String,
     },
     WakeAndConnect(String),
+    /// Play on a console got focus (see `StreamCommand::PrewarmRemotePlay`).
+    PrewarmRemotePlay,
     CancelPendingConnection,
     RefreshConsoles,
     RefreshLibrary,

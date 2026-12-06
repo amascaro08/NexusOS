@@ -371,6 +371,9 @@ fn home_hero(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut 
                     style::button(ui, &label, Some(icon), true, 56.0)
                 })
                 .inner;
+            if r.gained_focus() && !quick.wake {
+                actions.push(DashAction::PrewarmRemotePlay);
+            }
             if r.clicked() {
                 actions.push(if quick.wake {
                     DashAction::WakeAndConnect(quick.server_id.clone())
@@ -1490,7 +1493,11 @@ fn console_card(
         || dash.pending_connect.as_deref() == Some(c.server_id.as_str());
     if c.remote_play {
         if c.is_on() || !c.can_wake {
-            if style::button(&mut row, "Connect", Some(Icon::Play), true, 48.0).clicked() {
+            let r = style::button(&mut row, "Connect", Some(Icon::Play), true, 48.0);
+            if r.gained_focus() {
+                actions.push(DashAction::PrewarmRemotePlay);
+            }
+            if r.clicked() {
                 actions.push(DashAction::ConnectConsole {
                     server_id: c.server_id.clone(),
                     name: c.name.clone(),
@@ -2622,8 +2629,35 @@ pub fn settings(
                     changed = true;
                 }
             }
-            if toggle_row_desc(ui, "Limit Remote Play requests to 1080p", "Caps Remote Play requests at 1080p. Lower selected profiles stay lower, and the console/service may send a lower resolution. Cloud Gaming keeps its selected profile. Local FSR upscaling changes output size, not source detail.", s.remote_play_1080p).clicked() {
+            group_label(ui, "Remote Play");
+            if toggle_row_desc(ui, "Limit Remote Play requests to 1080p", "Caps Remote Play requests at 1080p, which matches the built-in screen. Turn off and choose Maximum quality to request 1440p from your console on an external display; the console may still send less. Cloud Gaming keeps its selected profile.", s.remote_play_1080p).clicked() {
                 s.remote_play_1080p = !s.remote_play_1080p;
+                changed = true;
+            }
+            let rates: [(u32, &str); 5] = [
+                (0, "Profile default"),
+                (25_000, "25 Mbps"),
+                (30_000, "30 Mbps"),
+                (40_000, "40 Mbps"),
+                (50_000, "50 Mbps"),
+            ];
+            let current = rates
+                .iter()
+                .position(|(k, _)| *k == s.remote_play_bitrate_kbps)
+                .unwrap_or(0);
+            if cycle_row_desc(
+                ui,
+                "Remote Play bitrate",
+                "Asks your console for more data per second: a sharper picture in fast scenes on strong home Wi-Fi. Profile default is 20 Mbps at 1080p. The console decides the final rate; the bitrate ceiling below still applies. Lower it if the picture stutters.",
+                rates[current].1,
+            )
+            .clicked()
+            {
+                s.remote_play_bitrate_kbps = rates[(current + 1) % rates.len()].0;
+                changed = true;
+            }
+            if toggle_row_desc(ui, "Get ready when Play is selected", "When Play on a console is highlighted, NexusOS connects to the Remote Play service early and checks that no old session is in the way, so starting is a little quicker. One small request at most every 20 seconds, never during a stream.", s.prewarm_remote_play).clicked() {
+                s.prewarm_remote_play = !s.prewarm_remote_play;
                 changed = true;
             }
             group_label(ui, "Playback");
@@ -2695,6 +2729,14 @@ pub fn settings(
                 changed = true;
             }
             group_label(ui, "Experimental");
+            if toggle_row_desc(ui, "High-quality video profile for Remote Play (experimental)", "Offers your console H.264 High profile, the one Cloud Gaming uses, for more detail at the same bitrate. If the console refuses, the automatic retry connects with the standard profile, so a start can take a few seconds longer.", s.remote_play_high_profile).clicked() {
+                s.remote_play_high_profile = !s.remote_play_high_profile;
+                changed = true;
+            }
+            if toggle_row_desc(ui, "Faster loss recovery on home networks (experimental)", "When the connection round trip is under 20 ms, lost video packets are asked for again after 20\u{2013}40 ms instead of 40 ms, so brief glitches clear sooner. Longer connections are unchanged.", s.fast_local_recovery).clicked() {
+                s.fast_local_recovery = !s.fast_local_recovery;
+                changed = true;
+            }
             if toggle_row_desc(
                 ui,
                 "RTP timestamp pacing (experimental)",

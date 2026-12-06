@@ -189,6 +189,10 @@ struct NexusGroup {
     update_check: Option<bool>,
     desktop_via_steam: Option<bool>,
     remote_play_1080p: Option<bool>,
+    remote_play_bitrate_kbps: Option<u32>,
+    remote_play_high_profile: Option<bool>,
+    fast_local_recovery: Option<bool>,
+    prewarm_remote_play: Option<bool>,
     wifi_tuning: Option<bool>,
     social_enabled: Option<bool>,
     high_contrast: Option<bool>,
@@ -280,6 +284,10 @@ impl SettingsFile {
                 update_check: Some(s.update_check),
                 desktop_via_steam: Some(s.desktop_via_steam),
                 remote_play_1080p: Some(s.remote_play_1080p),
+                remote_play_bitrate_kbps: Some(s.remote_play_bitrate_kbps),
+                remote_play_high_profile: Some(s.remote_play_high_profile),
+                fast_local_recovery: Some(s.fast_local_recovery),
+                prewarm_remote_play: Some(s.prewarm_remote_play),
                 wifi_tuning: Some(s.wifi_tuning),
                 social_enabled: Some(s.social_enabled),
                 high_contrast: Some(s.high_contrast),
@@ -386,6 +394,22 @@ impl SettingsFile {
             update_check: self.nexus.update_check.unwrap_or(d.update_check),
             desktop_via_steam: self.nexus.desktop_via_steam.unwrap_or(d.desktop_via_steam),
             remote_play_1080p: self.nexus.remote_play_1080p.unwrap_or(d.remote_play_1080p),
+            remote_play_bitrate_kbps: self
+                .nexus
+                .remote_play_bitrate_kbps
+                .unwrap_or(d.remote_play_bitrate_kbps),
+            remote_play_high_profile: self
+                .nexus
+                .remote_play_high_profile
+                .unwrap_or(d.remote_play_high_profile),
+            fast_local_recovery: self
+                .nexus
+                .fast_local_recovery
+                .unwrap_or(d.fast_local_recovery),
+            prewarm_remote_play: self
+                .nexus
+                .prewarm_remote_play
+                .unwrap_or(d.prewarm_remote_play),
             wifi_tuning: self.nexus.wifi_tuning.unwrap_or(d.wifi_tuning),
             social_enabled: self.nexus.social_enabled.unwrap_or(d.social_enabled),
             high_contrast: self.nexus.high_contrast.unwrap_or(d.high_contrast),
@@ -795,6 +819,10 @@ mod tests {
             update_check: false,
             desktop_via_steam: false,
             remote_play_1080p: false,
+            remote_play_bitrate_kbps: 0,
+            remote_play_high_profile: false,
+            fast_local_recovery: false,
+            prewarm_remote_play: false,
             wifi_tuning: false,
             social_enabled: false,
             high_contrast: true,

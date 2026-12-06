@@ -1730,6 +1730,15 @@ impl App {
                     now,
                 );
             }
+            DashAction::PrewarmRemotePlay => {
+                if self.controllers.settings.read().prewarm_remote_play
+                    && !self.controllers.stream.with(|s| s.active)
+                {
+                    self.controllers
+                        .stream
+                        .send(StreamCommand::PrewarmRemotePlay);
+                }
+            }
             DashAction::ConnectConsole { server_id, name } => {
                 if self.controllers.stream.with(|s| s.active) {
                     self.nexus

@@ -623,18 +623,7 @@ impl XCloudApiClient {
     /// service allows only one). Mirrors green-nx's cleanup_stale_sessions;
     /// failures are ignored.
     pub async fn cleanup_stale_sessions(&self, platform: StreamKind) -> Result<()> {
-        let path = format!("/v5/sessions/{}/active", stream_kind_name(platform));
-        // A 404 means there is no active-session endpoint.
-        let response = match self
-            .authorized_request("GET", &path, Vec::new(), false)
-            .await
-        {
-            Ok(response) if response.is_success() => response,
-            _ => return Ok(()),
-        };
-        let mut paths = Vec::new();
-        collect_session_paths(&json_root(&response.body), &mut paths);
-        for raw in paths {
+        for raw in self.active_sessions(platform).await.unwrap_or_default() {
             let full = if raw.starts_with('/') {
                 raw
             } else {
@@ -645,6 +634,23 @@ impl XCloudApiClient {
                 .await;
         }
         Ok(())
+    }
+
+    /// NexusOS: the account's active session paths (read-only); `None` when the
+    /// lookup failed (a 404 means there is no active-session endpoint).
+    pub async fn active_sessions(&self, platform: StreamKind) -> Option<Vec<String>> {
+        let path = format!("/v5/sessions/{}/active", stream_kind_name(platform));
+        match self
+            .authorized_request("GET", &path, Vec::new(), false)
+            .await
+        {
+            Ok(response) if response.is_success() => {
+                let mut paths = Vec::new();
+                collect_session_paths(&json_root(&response.body), &mut paths);
+                Some(paths)
+            }
+            _ => None,
+        }
     }
 }
 

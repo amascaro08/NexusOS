@@ -122,7 +122,16 @@ pub struct StreamingConfig {
     pub recovery_preference: String,
     /// Optional ceiling retained when a quality tier is reapplied on reconnect.
     pub bitrate_ceiling_kbps: u32,
+    /// NexusOS (experimental): on very short round trips (home networks), ask for a
+    /// lost video packet again after about two round trips instead of the 40 ms floor.
+    pub fast_local_recovery: bool,
+    /// NexusOS: replaces the quality tier's bitrate when non-zero (set for Remote
+    /// Play only). The ceiling still applies on top.
+    pub bitrate_override_kbps: u32,
 }
+
+/// H.264 High profile, level 4.1 — what Cloud Gaming offers through the web path.
+pub const H264_HIGH_PROFILE_LEVEL_ID: &str = "640029";
 
 impl Default for StreamingConfig {
     /// Equivalent to `StreamingConfig::defaults()` in the C++: the field defaults
@@ -170,6 +179,8 @@ impl StreamingConfig {
             adaptive_network: false,
             recovery_preference: "balanced".into(),
             bitrate_ceiling_kbps: 0,
+            fast_local_recovery: false,
+            bitrate_override_kbps: 0,
         }
     }
 
@@ -183,8 +194,12 @@ impl StreamingConfig {
         let profile = quality_tier_profile(mode);
         self.video_width_hint = profile.width;
         self.video_height_hint = profile.height;
-        self.max_bitrate_kbps = profile.max_bitrate_kbps;
-        self.max_video_bitrate_kbps = profile.max_bitrate_kbps;
+        self.max_bitrate_kbps = if self.bitrate_override_kbps > 0 {
+            self.bitrate_override_kbps
+        } else {
+            profile.max_bitrate_kbps
+        };
+        self.max_video_bitrate_kbps = self.max_bitrate_kbps;
         if self.bitrate_ceiling_kbps > 0 {
             self.max_bitrate_kbps = self.max_bitrate_kbps.min(self.bitrate_ceiling_kbps);
             self.max_video_bitrate_kbps = self.max_bitrate_kbps;
@@ -325,5 +340,17 @@ mod tests {
         let mut in_place = StreamingConfig::defaults();
         in_place.apply_quality_tier(StreamResolutionMode::P720);
         assert_eq!(in_place, p720);
+    }
+
+    #[test]
+    fn bitrate_override_replaces_the_tier_but_not_the_ceiling() {
+        let mut c = StreamingConfig::defaults();
+        c.bitrate_override_kbps = 40_000;
+        c.apply_quality_tier(StreamResolutionMode::P1080);
+        assert_eq!(c.max_bitrate_kbps, 40_000);
+        assert_eq!(c.max_video_bitrate_kbps, 40_000);
+        c.bitrate_ceiling_kbps = 15_000;
+        c.apply_quality_tier(StreamResolutionMode::P1080);
+        assert_eq!(c.max_bitrate_kbps, 15_000);
     }
 }

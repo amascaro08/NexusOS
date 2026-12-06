@@ -2,6 +2,57 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.9.3 — 2026-12-06
+
+Remote Play options from a review of what other Xbox streaming clients tune. Every
+new option is **off by default**, so Remote Play behaves exactly as in 0.9.2 until you
+turn one on. Settings → Streaming has a new *Remote Play* group, plus two entries under
+*Experimental*.
+
+- **Remote Play bitrate.** Ask your console for 25, 30, 40 or 50 Mbps instead of the
+  profile's 20 Mbps at 1080p, for a sharper picture in fast scenes on strong home Wi-Fi.
+  It applies to Remote Play only, and the *Bitrate ceiling* still caps it. The console
+  decides the final rate.
+- **Get ready when Play is selected.** When *Play on <console>* (Home) or *Connect*
+  (My Xbox) is highlighted, NexusOS connects to the Remote Play service early and checks,
+  read-only, that no old session is in the way. If that check was clear in the last 30
+  seconds, the start skips its cleanup step. It makes at most one request every 20
+  seconds and never runs during a stream.
+- **High-quality video profile (experimental).** Offers the console H.264 High profile,
+  which Cloud Gaming already uses, for more detail at the same bitrate. If the console
+  refuses, the automatic retry connects with the standard profile, so that start takes
+  a few seconds longer.
+- **Faster loss recovery on home networks (experimental).** When the measured round
+  trip is under 20 ms, a lost video packet is asked for again after 20–40 ms instead of
+  40 ms, so brief glitches clear sooner. Hold times and the per-packet request limit are
+  unchanged, and longer connections behave as before.
+- **1440p Remote Play** was already available. The 1080p-limit description now explains
+  it: turn off *Limit Remote Play requests to 1080p* and choose *Maximum quality* to
+  request 1440p on an external display.
+
+### Test on the ROG Ally
+
+1. With nothing turned on, Remote Play should behave exactly like 0.9.2.
+2. *Remote Play bitrate* → 30 Mbps, then 40 Mbps: in streaming diagnostics, compare the
+   received bitrate and picture in a fast game against *Profile default*. If it
+   stutters, step back down.
+3. *Get ready when Play is selected* on: highlight *Play on <console>*, wait a moment,
+   press A. Compare the launch-screen time and the *Latest setup attempt* line with it
+   off. Saved logs show `Remote Play pre-start check` and `skipping cleanup`.
+4. *High-quality video profile* on: start Remote Play. Either it connects first time
+   (compare detail in dark or busy scenes), or the log shows `Retrying with the standard
+   H.264 profile` and it still connects. Report which.
+5. *Faster loss recovery* on, at home: play for ten minutes and compare glitches and
+   the *Retransmission requests (NACK)* count in diagnostics with it off.
+
+### Risks and rollback
+
+A higher bitrate can stutter on weaker Wi-Fi; set it back to *Profile default*. If the
+console rejects High profile, every start pays one retry; turn that option off. Faster
+loss recovery sends repeat requests a little sooner on home networks only. Roll back
+with Settings → Updates → alternate build → v0.9.2, the retained previous AppImage, or
+`~/.local/bin/nexusos-recovery previous`.
+
 ## 0.9.2 — 2026-12-06
 
 Faster connection setup. Picture, audio, power and controls are unchanged.

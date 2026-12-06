@@ -26,6 +26,12 @@ faster Remote Play start. Library providers (Heroic/emulators) and audio stay la
 - [ ] Faster Remote Play start: use the retained setup-stage timings from an owner Save
   logs export (home Wi-Fi and hotspot) to remove the slowest waits, keeping today's path
   as a fallback; compare matched before/after timings on the Ally.
+  v0.9.2 polls each setup step sooner (no limit shortened) and bounds stale-session
+  cleanup; v0.9.3 adds an opt-in pre-start check on Play focus. Matched Ally timings
+  remain open.
+- [x] v0.9.3 opt-in Remote Play options (all off by default): bitrate request (25–50
+  Mbps), H.264 High profile with standard-profile fallback on retry, faster repeat
+  NACKs under 20 ms round trips. Ally comparison pending.
 - Release gates as before: exact-head CI, package checks, Ally checklist and rollback.
 
 ## Current owner priority — target v0.8.0 (published 2026-12-06)

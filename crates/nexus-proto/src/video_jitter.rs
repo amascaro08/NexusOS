@@ -49,6 +49,10 @@ const MAX_FRAMES: usize = 32;
 /// round trip on a typical route; a retransmit already under way then merely
 /// arrives twice.
 const RENACK_INTERVAL_MS: u64 = 40;
+/// Fast local recovery applies only below this round trip (ms).
+const FAST_LOCAL_MAX_RTT_MS: f64 = 20.0;
+/// Shortest repeat interval with fast local recovery (ms).
+const FAST_LOCAL_MIN_RENACK_MS: u64 = 20;
 /// NACKs sent for one packet at most, the first included.
 const MAX_NACKS_PER_PACKET: u8 = 5;
 /// Bound on the packets tracked as missing (a long outage is not chased).
@@ -129,6 +133,8 @@ struct RecoveryEstimator {
     rtt_ms: Option<f64>,
     network_floor_ms: u64,
     enabled: bool,
+    /// See [`VideoJitterBuffer::set_fast_local_recovery`].
+    fast_local: bool,
     samples: u32,
     mean_ms: f64,
     deviation_ms: f64,
@@ -437,6 +443,7 @@ impl VideoJitterBuffer {
             self.recovery = RecoveryEstimator {
                 enabled,
                 preference: self.recovery.preference,
+                fast_local: self.recovery.fast_local,
                 ..Default::default()
             };
         }
@@ -458,7 +465,28 @@ impl VideoJitterBuffer {
             };
             window.hold_ms = window.hold_ms.clamp(min, max);
         }
+        if let Some(renack) = self.fast_local_renack_ms() {
+            window.renack_ms = window.renack_ms.min(renack);
+        }
         window
+    }
+
+    /// NexusOS: on a measured round trip under [`FAST_LOCAL_MAX_RTT_MS`] (a home
+    /// network), a missing packet is asked for again after about two round trips plus
+    /// 10 ms, between 20 and 40 ms, instead of the 40 ms floor. The per-packet request
+    /// cap and the hold time are unchanged, so it only makes repeat requests sooner.
+    pub fn set_fast_local_recovery(&mut self, enabled: bool) {
+        self.recovery.fast_local = enabled;
+    }
+
+    fn fast_local_renack_ms(&self) -> Option<u64> {
+        let rtt = self.recovery.rtt_ms.filter(|_| self.recovery.fast_local)?;
+        (rtt < FAST_LOCAL_MAX_RTT_MS).then(|| {
+            (rtt * 2.0 + 10.0)
+                .ceil()
+                .clamp(FAST_LOCAL_MIN_RENACK_MS as f64, RENACK_INTERVAL_MS as f64)
+                as u64
+        })
     }
     pub fn set_recovery_preference(&mut self, preference: RecoveryPreference) {
         self.recovery.preference = preference;
@@ -1679,5 +1707,33 @@ mod tests {
         assert_eq!(emitted[1].1, 13);
         // Same bytes as `receive` would have produced.
         assert_eq!(emitted[1].0, vec![0, 0, 0, 1, 0x41, 0xaa, 0xbb]);
+    }
+
+    #[test]
+    fn fast_local_recovery_repeats_sooner_only_on_short_round_trips() {
+        let mut b = VideoJitterBuffer::new();
+        b.set_network_conditions(Some(5.0), Some(1.0));
+        assert_eq!(
+            b.recovery_window().renack_ms,
+            RENACK_INTERVAL_MS,
+            "off by default"
+        );
+        b.set_fast_local_recovery(true);
+        assert_eq!(b.recovery_window().renack_ms, 20);
+        assert_eq!(b.recovery_window().hold_ms, HOLD_MS, "hold time unchanged");
+        b.set_network_conditions(Some(12.0), Some(1.0));
+        assert_eq!(b.recovery_window().renack_ms, 34);
+        b.set_network_conditions(Some(25.0), Some(1.0));
+        assert_eq!(
+            b.recovery_window().renack_ms,
+            RENACK_INTERVAL_MS,
+            "not on longer routes"
+        );
+        b.set_network_conditions(None, None);
+        assert_eq!(b.recovery_window().renack_ms, RENACK_INTERVAL_MS);
+        // Survives switching the adaptive estimator on.
+        b.set_adaptive_recovery(true);
+        b.set_network_conditions(Some(5.0), Some(1.0));
+        assert_eq!(b.recovery_window().renack_ms, 20);
     }
 }
