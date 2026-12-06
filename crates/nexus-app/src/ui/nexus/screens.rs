@@ -2656,10 +2656,7 @@ pub fn settings(
             }
         }
         if selected == SettingsSection::Controller {
-            info(
-                ui,
-                "If Remote Play ignores handheld input, try turning off any controller connected directly to the Xbox.",
-            );
+            group_label(ui, "In games");
             if toggle_row(ui, "Swap A and B in games", s.swap_ab).clicked() {
                 s.swap_ab = !s.swap_ab;
                 changed = true;
@@ -2670,6 +2667,11 @@ pub fn settings(
                     "On: A acts as B and B as A inside games (the NexusOS menus are unchanged).",
                 );
             }
+            info(
+                ui,
+                "If Remote Play ignores handheld input, try turning off any controller connected directly to the Xbox. For menu buttons, see Accessibility.",
+            );
+            group_label(ui, "Guide button");
             let intercept = s.guide_button != "console";
             if option_row(
             ui,
@@ -2702,6 +2704,7 @@ pub fn settings(
                 }
                 changed = true;
             }
+            group_label(ui, "Back paddles");
             for (label, value) in [
                 ("M1 paddle (left, rear)", &mut s.paddle_left),
                 ("M2 paddle (right, rear)", &mut s.paddle_right),
@@ -2725,6 +2728,7 @@ pub fn settings(
                 ui,
                 "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
             );
+            group_label(ui, "Desktop Mode");
             if toggle_row(ui, "Desktop Mode: open through Steam", s.desktop_via_steam).clicked() {
                 s.desktop_via_steam = !s.desktop_via_steam;
                 changed = true;
