@@ -626,6 +626,72 @@ impl App {
             });
     }
 
+    /// The guide's Friends page: online friends and the streamed cloud game's
+    /// achievements. Data is requested only while that page is open (rate-limited).
+    fn prepare_guide_social(
+        &mut self,
+        ctx: &egui::Context,
+        stream: &crate::state::StreamSnapshot,
+        settings: &AppSettings,
+    ) {
+        use crate::social::SocialCommand;
+        let enabled = settings.social_enabled && !self.guest;
+        let xbox_title = (stream.active && !stream.is_home && !stream.is_pc)
+            .then(|| {
+                self.controllers.library.with(|l| {
+                    l.item_by_id(&stream.title_id)
+                        .map(|c| (c.xbox_title_id.clone(), c.name.clone()))
+                        .filter(|(id, _)| !id.is_empty())
+                })
+            })
+            .flatten();
+        if enabled && self.nexus.guide.on_friends_page() {
+            let now = ctx.input(|i| i.time);
+            let xuid = self
+                .nexus
+                .consoles
+                .with(|c| c.profile.as_ref().map(|p| p.xuid.clone()))
+                .unwrap_or_default();
+            if self.nexus.dashboard.ask_social("guide-friends", now, 30.0) {
+                self.nexus
+                    .social
+                    .send(SocialCommand::Friends { force: false });
+                if !xuid.is_empty() {
+                    self.nexus.social.send(SocialCommand::Titles {
+                        xuid: xuid.clone(),
+                        force: false,
+                    });
+                    if let Some((id, _)) = &xbox_title {
+                        self.nexus.social.send(SocialCommand::Achievements {
+                            xuid,
+                            title_id: id.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        let guide_social = self.nexus.social.with(|s| {
+            let game = xbox_title
+                .as_ref()
+                .and_then(|(id, name)| s.progress_for(id).map(|p| (name.clone(), p.clone())));
+            crate::ui::nexus::guide::GuideSocial {
+                enabled,
+                online: s
+                    .online_friends()
+                    .take(12)
+                    .map(|f| (f.gamertag.clone(), f.presence_text.clone()))
+                    .collect(),
+                achievements: xbox_title
+                    .as_ref()
+                    .and_then(|(id, _)| s.achievements.get(id))
+                    .map(|l| l.items.iter().take(40).cloned().collect())
+                    .unwrap_or_default(),
+                game,
+            }
+        });
+        self.nexus.guide.social = guide_social;
+    }
+
     /// Opt-in "friend came online" notifications (Settings › Notifications › Friends
     /// online). Only while that category and Social are on: the friend list is refreshed
     /// every three minutes on the dashboard — never while streaming — and friends who
@@ -2098,6 +2164,7 @@ impl App {
             egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("nexus-guide")),
         ));
         ctx.memory_mut(|m| m.set_modal_layer(overlay.layer_id()));
+        self.prepare_guide_social(&ctx, &stream, &settings);
         let action = self.nexus.guide.show(
             &mut overlay,
             stream.active.then_some(&stream),

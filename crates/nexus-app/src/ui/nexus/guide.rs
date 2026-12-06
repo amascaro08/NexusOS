@@ -46,10 +46,26 @@ enum GuidePage {
     Game,
     QuickSettings,
     Network,
+    Friends,
+}
+
+/// What the guide's Friends page shows, prepared by the shell each frame (a few
+/// cloned items; the social controller owns the data).
+#[derive(Debug, Clone, Default)]
+pub struct GuideSocial {
+    pub enabled: bool,
+    /// Online friends: gamertag and presence.
+    pub online: Vec<(String, String)>,
+    /// The streamed cloud game, when linked to an Xbox title: its name and progress.
+    pub game: Option<(String, nexus_xbox::social::TitleProgress)>,
+    /// That game's achievements (unlocked newest first).
+    pub achievements: Vec<nexus_xbox::social::Achievement>,
 }
 
 #[derive(Debug, Default)]
 pub struct Guide {
+    /// Set by the shell before [`Guide::show`].
+    pub social: GuideSocial,
     opened_frame: Option<u64>,
     volume: Option<f32>,
     brightness: Option<f32>,
@@ -75,6 +91,11 @@ impl Guide {
     }
 
     /// The next open focuses the quick settings (volume, brightness, performance).
+    /// Whether the Friends page is showing (the shell then asks for its data).
+    pub fn on_friends_page(&self) -> bool {
+        self.page == GuidePage::Friends
+    }
+
     pub fn focus_quick_settings(&mut self) {
         self.quick = true;
         self.opened_frame = None;
@@ -203,7 +224,7 @@ impl Guide {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let w = content.width() - 8.0;
                 // Segmented page switcher.
-                let pages = [(GuidePage::Game, "Game"), (GuidePage::QuickSettings, "Quick settings"), (GuidePage::Network, "Network")];
+                let pages = [(GuidePage::Game, "Game"), (GuidePage::QuickSettings, "Quick settings"), (GuidePage::Network, "Network"), (GuidePage::Friends, "Friends")];
                 let seg_h = 40.0;
                 let (bar, _) = ui.allocate_exact_size(vec2(w, seg_h + 8.0), egui::Sense::hover());
                 ui.painter().rect(
@@ -234,7 +255,7 @@ impl Guide {
                         r.center(),
                         Align2::CENTER_CENTER,
                         label,
-                        style::semibold(14.5),
+                        style::semibold(13.0),
                         if current || hot { TEXT } else { TEXT_DIM },
                     );
                     style::focus_outline(ui, &resp, r, 9);
@@ -442,6 +463,54 @@ impl Guide {
                     );
                 }
 
+                }
+                if self.page == GuidePage::Friends {
+                    let social = self.social.clone();
+                    if !social.enabled {
+                        ui.label(egui::RichText::new("Friends and achievements are off. Turn them on in Settings › Account.").color(TEXT_DIM).size(14.0));
+                    } else {
+                        if let Some((name, p)) = &social.game {
+                            ui.label(egui::RichText::new(name).font(style::semibold(16.0)).color(TEXT));
+                            ui.label(egui::RichText::new(format!(
+                                "{} of {} achievements · {} / {} G",
+                                p.current_achievements,
+                                p.total_achievements,
+                                super::social_view::thousands(p.current_gamerscore),
+                                super::social_view::thousands(p.total_gamerscore)
+                            )).color(TEXT_DIM).size(13.0));
+                            let (bar, _) = ui.allocate_exact_size(vec2(w, 6.0), egui::Sense::hover());
+                            super::social_view::progress_bar(ui, bar, p.progress_percent as f32 / 100.0);
+                            let recent: Vec<_> = social.achievements.iter().filter(|a| a.unlocked).take(2).collect();
+                            let next: Vec<_> = social.achievements.iter().filter(|a| !a.unlocked && !a.secret).take(3).collect();
+                            for (heading, list) in [("Recently unlocked", recent), ("Up next", next)] {
+                                if list.is_empty() { continue; }
+                                ui.label(egui::RichText::new(heading.to_uppercase()).font(style::semibold(11.5)).color(style::GREEN_BRIGHT));
+                                for a in list {
+                                    ui.label(egui::RichText::new(format!("{} · {} G", a.name, a.gamerscore)).color(TEXT).size(14.0));
+                                    if !a.description.is_empty() {
+                                        ui.label(egui::RichText::new(&a.description).color(TEXT_DIM).size(12.5));
+                                    }
+                                }
+                            }
+                            ui.add_space(6.0);
+                        }
+                        ui.label(egui::RichText::new(format!("ONLINE NOW · {}", social.online.len())).font(style::semibold(11.5)).color(style::GREEN_BRIGHT));
+                        if social.online.is_empty() {
+                            ui.label(egui::RichText::new("None of your friends are online.").color(TEXT_DIM).size(13.5));
+                        }
+                        for (tag, presence) in social.online.iter().take(8) {
+                            ui.horizontal(|ui| {
+                                let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
+                                style::avatar_placeholder(ui, r.center(), 14.0, tag);
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(tag).font(style::semibold(14.0)).color(TEXT));
+                                    ui.label(egui::RichText::new(if presence.is_empty() { "Online" } else { presence.as_str() }).color(style::GREEN_BRIGHT).size(12.0));
+                                });
+                            });
+                        }
+                        ui.add_space(4.0);
+                        row(ui, Icon::Users, "Open Social", GuideAction::Social, &mut action);
+                    }
                 }
                 if self.page == GuidePage::Network {
                     use crate::network_check::State;
@@ -699,5 +768,83 @@ mod tests {
             GuidePage::QuickSettings,
             "Armoury Crate opens quick controls directly"
         );
+    }
+
+    #[test]
+    fn friends_page_shows_game_progress_and_online_friends() {
+        use nexus_xbox::social::{Achievement, TitleProgress};
+        let mut guide = Guide::default();
+        guide.on_open();
+        guide.social = GuideSocial {
+            enabled: true,
+            online: vec![("AvaRacer".into(), "Playing Forza Horizon 5".into())],
+            game: Some((
+                "Forza Horizon 5".into(),
+                TitleProgress {
+                    current_achievements: 12,
+                    total_achievements: 160,
+                    progress_percent: 8,
+                    ..Default::default()
+                },
+            )),
+            achievements: vec![
+                Achievement {
+                    name: "Welcome to Mexico".into(),
+                    unlocked: true,
+                    gamerscore: 10,
+                    ..Default::default()
+                },
+                Achievement {
+                    name: "Road Trip".into(),
+                    gamerscore: 30,
+                    ..Default::default()
+                },
+                Achievement {
+                    name: "Hidden one".into(),
+                    secret: true,
+                    ..Default::default()
+                },
+            ],
+        };
+        let stream = StreamSnapshot {
+            active: true,
+            title_name: "Forza Horizon 5".into(),
+            ..Default::default()
+        };
+        let settings = AppSettings::default();
+        let mut actions = Vec::new();
+        {
+            let mut h = Harness::builder()
+                .with_size(vec2(1280.0, 720.0))
+                .with_context_setup(crate::theme::apply)
+                .allow_missing_glyphs()
+                .build_ui(|ui| {
+                    if let Some(action) =
+                        guide.show(ui, Some(&stream), None, &settings, "Player", "12:34")
+                    {
+                        actions.push(action);
+                    }
+                    crate::ui::focus_nav::end_frame(ui.ctx());
+                });
+            h.run_steps(3);
+            h.get_by_label("Friends").click();
+            h.run_steps(3);
+            h.get_by_label("Welcome to Mexico · 10 G");
+            h.get_by_label("Road Trip · 30 G");
+            assert!(h.query_by_label("Hidden one · 0 G").is_none(), "secret stays hidden");
+            h.get_by_label("AvaRacer");
+            assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+            if let Ok(dir) = std::env::var("NEXUSOS_SHOT_DIR") {
+                std::fs::create_dir_all(&dir).unwrap();
+                h.render()
+                    .unwrap()
+                    .save(std::path::Path::new(&dir).join("guide-friends.png"))
+                    .unwrap();
+            }
+            h.get_by_label("Open Social").click();
+            h.run_steps(2);
+        }
+        assert!(guide.on_friends_page());
+        assert!(actions.contains(&GuideAction::Social));
     }
 }
