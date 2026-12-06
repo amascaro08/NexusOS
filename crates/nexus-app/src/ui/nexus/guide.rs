@@ -91,14 +91,26 @@ impl Guide {
         let mut action = None;
         let area = ui.max_rect();
         ui.painter()
-            .rect_filled(area, 0.0, Color32::from_black_alpha(120));
+            .rect_filled(area, 0.0, Color32::from_black_alpha(150));
         let panel = Rect::from_min_size(area.min, vec2(460.0, area.height()));
+        let shadow = egui::epaint::Shadow {
+            offset: [8, 0],
+            blur: 40,
+            spread: 0,
+            color: Color32::from_black_alpha(160),
+        };
+        ui.painter().add(shadow.as_shape(panel, CornerRadius::ZERO));
         ui.painter()
-            .rect_filled(panel, 0.0, Color32::from_rgb(0x14, 0x17, 0x16));
-        ui.painter().rect_filled(
-            Rect::from_min_size(panel.min, vec2(panel.width(), 4.0)),
-            0.0,
-            style::GREEN,
+            .rect_filled(panel, 0.0, Color32::from_rgb(0x12, 0x15, 0x14));
+        crate::ui::widgets::vertical_gradient(
+            ui,
+            Rect::from_min_size(panel.min, vec2(panel.width(), 180.0)),
+            style::GREEN.gamma_multiply(0.22),
+            Color32::TRANSPARENT,
+        );
+        ui.painter().line_segment(
+            [panel.right_top(), panel.right_bottom()],
+            egui::Stroke::new(1.0, style::BORDER_HOT),
         );
 
         // Header.
@@ -112,7 +124,7 @@ impl Guide {
             } else {
                 gamertag
             },
-            style::semibold(18.0),
+            style::bold(19.0),
             TEXT,
         );
         let mut status = clock.to_owned();
@@ -188,16 +200,48 @@ impl Guide {
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let w = content.width() - 8.0;
-                ui.horizontal(|ui| {
-                    for (page, label) in [(GuidePage::Game, "Game"), (GuidePage::QuickSettings, "Quick settings"), (GuidePage::Network, "Network")] {
-                        let r = style::button(ui, label, None, self.page == page, 38.0);
-                        if r.clicked() && self.page != page {
-                            self.page = page;
-                            self.opened_frame = None;
-                            self.quick = page == GuidePage::QuickSettings;
-                        }
+                // Segmented page switcher.
+                let pages = [(GuidePage::Game, "Game"), (GuidePage::QuickSettings, "Quick settings"), (GuidePage::Network, "Network")];
+                let seg_h = 40.0;
+                let (bar, _) = ui.allocate_exact_size(vec2(w, seg_h + 8.0), egui::Sense::hover());
+                ui.painter().rect(
+                    bar,
+                    CornerRadius::same(12),
+                    style::SURFACE,
+                    egui::Stroke::new(1.0, style::BORDER_HOT),
+                    egui::StrokeKind::Inside,
+                );
+                let seg_w = (bar.width() - 8.0) / pages.len() as f32;
+                for (i, (page, label)) in pages.into_iter().enumerate() {
+                    let r = Rect::from_min_size(
+                        bar.min + vec2(4.0 + i as f32 * seg_w, 4.0),
+                        vec2(seg_w, seg_h),
+                    );
+                    let resp = ui.interact(r, style::id(&format!("guide-page-{label}")), egui::Sense::click());
+                    let name = label.to_owned();
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
+                    crate::ui::focus_nav::register(ui, &resp);
+                    let current = self.page == page;
+                    let hot = resp.has_focus() || resp.hovered();
+                    if current {
+                        ui.painter().rect_filled(r, CornerRadius::same(9), style::GREEN);
+                    } else if hot {
+                        ui.painter().rect_filled(r, CornerRadius::same(9), style::SURFACE_HOT);
                     }
-                });
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        style::semibold(14.5),
+                        if current || hot { TEXT } else { TEXT_DIM },
+                    );
+                    style::focus_outline(ui, &resp, r, 9);
+                    if resp.clicked() && self.page != page {
+                        self.page = page;
+                        self.opened_frame = None;
+                        self.quick = page == GuidePage::QuickSettings;
+                    }
+                }
                 if self.marker_notice {
                     ui.label(egui::RichText::new("Stutter marked. Your report is ready after you end the stream.").color(style::GREEN_BRIGHT).size(14.0));
                 }
@@ -232,13 +276,7 @@ impl Guide {
                         &mut action,
                     );
                 } else {
-                    row(
-                        ui,
-                        Icon::Close,
-                        "Close guide",
-                        GuideAction::Resume,
-                        &mut action,
-                    );
+                    // B closes the guide; no separate "Close" entry.
                     row(ui, Icon::Home, "Home", GuideAction::Home, &mut action);
                 }
                 if let Some(platform) = platform {
@@ -274,10 +312,10 @@ impl Guide {
                     );
                 }
                 if stream.is_some_and(|s| s.connected() && s.video_frame_serial > 0) {
-                    row(ui, Icon::Monitor, "Take screenshot", GuideAction::Screenshot, &mut action);
+                    row(ui, Icon::Camera, "Take screenshot", GuideAction::Screenshot, &mut action);
                 }
-                row(ui, Icon::Library, "Capture gallery", GuideAction::Captures, &mut action);
-                row(ui, Icon::Info, "Notifications", GuideAction::Notifications, &mut action);
+                row(ui, Icon::Camera, "Capture gallery", GuideAction::Captures, &mut action);
+                row(ui, Icon::Bell, "Notifications", GuideAction::Notifications, &mut action);
                 if streaming && !stream.is_some_and(|s| s.is_pc) {
                     row(
                         ui,
@@ -467,10 +505,15 @@ fn row_button(ui: &mut Ui, width: f32, icon: Icon, label: &str) -> egui::Respons
     let (rect, response) = style::target(ui, vec2(width, 48.0), label);
     let sel = response.has_focus() || response.hovered();
     let t = crate::theme::animate(ui.ctx(), response.id.with("s"), sel, 0.1);
-    let fill = crate::ui::kit::mix(style::TILE, Color32::from_rgb(0xe8, 0xec, 0xea), t);
+    let fill = crate::ui::kit::mix(style::SURFACE, Color32::from_rgb(0xe8, 0xec, 0xea), t);
     let fg = if t > 0.5 { style::BG } else { TEXT };
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(style::RADIUS), fill);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(style::RADIUS),
+        fill,
+        egui::Stroke::new(1.0, style::BORDER),
+        egui::StrokeKind::Inside,
+    );
     crate::ui::icons::paint(
         ui.painter(),
         Rect::from_center_size(

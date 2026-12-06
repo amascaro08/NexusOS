@@ -26,8 +26,20 @@ pub const FOCUS: Color32 = Color32::WHITE;
 pub const WARN: Color32 = Color32::from_rgb(0xf2, 0xc0, 0x6b);
 pub const DANGER: Color32 = Color32::from_rgb(0xff, 0x7a, 0x6e);
 
-pub const RADIUS: u8 = 6;
+/// Glass card surface (premultiplied white over the dark canvas) and its hairline border.
+pub const SURFACE: Color32 = Color32::from_rgba_premultiplied(0x15, 0x18, 0x17, 0xd8);
+pub const SURFACE_HOT: Color32 = Color32::from_rgba_premultiplied(0x2b, 0x31, 0x2e, 0xf0);
+pub const BORDER: Color32 = Color32::from_rgba_premultiplied(0x16, 0x16, 0x16, 0x16);
+pub const BORDER_HOT: Color32 = Color32::from_rgba_premultiplied(0x30, 0x30, 0x30, 0x30);
+
+pub const RADIUS: u8 = 10;
 pub const PAD: f32 = 40.0;
+
+/// Type scale (logical px): page title, section, body, caption.
+pub const TITLE: f32 = 30.0;
+pub const SECTION: f32 = 21.0;
+pub const BODY: f32 = 16.0;
+pub const CAPTION: f32 = 13.5;
 
 pub fn font(px: f32) -> FontId {
     theme::font(px)
@@ -52,10 +64,47 @@ pub fn tint_from(rgb: Option<nexus_platform::color::Rgb>) -> Color32 {
     }
 }
 
-/// The white focus outline used on every focused element, slightly outside `rect`.
+/// A glass card: translucent surface with a hairline border, lighter when `hot`.
+pub fn card(ui: &Ui, rect: Rect, hot: bool) {
+    card_radius(ui, rect, hot, RADIUS);
+}
+
+pub fn card_radius(ui: &Ui, rect: Rect, hot: bool, radius: u8) {
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(radius),
+        if hot { SURFACE_HOT } else { SURFACE },
+        Stroke::new(1.0, if hot { BORDER_HOT } else { BORDER }),
+        StrokeKind::Inside,
+    );
+}
+
+/// A rounded "icon chip": the icon on a tinted square, used to give categories and
+/// shortcuts a recognisable mark.
+pub fn icon_chip(ui: &Ui, rect: Rect, icon: Icon, tint: Color32) {
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::same((rect.height() * 0.28) as u8),
+        tint.gamma_multiply(0.22),
+    );
+    icons::paint(ui.painter(), rect.shrink(rect.height() * 0.22), icon, tint);
+}
+
+/// The white focus outline used on every focused element, slightly outside `rect`,
+/// with a soft accent glow behind it.
 pub fn focus_outline(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
     if response.has_focus() {
         let t = crate::theme::animate(ui.ctx(), response.id.with("pulse"), true, 0.15);
+        // Outer glow only (never painted over the element's own content/artwork).
+        for i in 1..=5u8 {
+            let k = f32::from(i);
+            ui.painter().rect_stroke(
+                rect.expand(3.0 + 2.0 * k),
+                CornerRadius::same(radius.saturating_add(3 + 2 * i)),
+                Stroke::new(2.0, GREEN_BRIGHT.gamma_multiply(0.10 * t * (1.0 - k / 6.0))),
+                StrokeKind::Outside,
+            );
+        }
         ui.painter().rect_stroke(
             rect.expand(2.0 + t),
             CornerRadius::same(radius.saturating_add(3)),
@@ -102,16 +151,24 @@ pub fn button(ui: &mut Ui, text: &str, icon: Option<Icon>, primary: bool, height
     let (base, hot, fg) = if primary {
         (GREEN, GREEN_BRIGHT, Color32::WHITE)
     } else {
-        (
-            Color32::from_rgba_premultiplied(0x2a, 0x2f, 0x2d, 0xe0),
-            Color32::from_rgb(0xe8, 0xec, 0xea),
-            TEXT,
-        )
+        (SURFACE_HOT, Color32::from_rgb(0xe8, 0xec, 0xea), TEXT)
     };
     let fill = mix(base, hot, t);
     let fg = if !primary && t > 0.5 { BG } else { fg };
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(RADIUS), fill);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS),
+        fill,
+        Stroke::new(
+            1.0,
+            if primary {
+                Color32::TRANSPARENT
+            } else {
+                BORDER_HOT
+            },
+        ),
+        StrokeKind::Inside,
+    );
     focus_outline(ui, &response, rect, RADIUS);
     let mut x = rect.center().x - (text_w + icon_w) / 2.0;
     if let Some(icon) = icon {
@@ -150,20 +207,34 @@ pub fn glyph(ui: &Ui, center: Pos2, label: &str, size: f32) -> Rect {
     };
     let wide = label.chars().count() > 1;
     let rect = Rect::from_center_size(center, vec2(if wide { size * 1.6 } else { size }, size));
-    let radius = if wide { 4 } else { (size / 2.0) as u8 };
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(radius),
-        Stroke::new(1.6, color),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        bold(size * 0.5),
-        color,
-    );
+    let radius = if wide { 5 } else { (size / 2.0) as u8 };
+    if wide || color == TEXT_DIM {
+        // Shoulder/system buttons: a neutral key cap.
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(radius),
+            SURFACE_HOT,
+            Stroke::new(1.0, BORDER_HOT),
+            StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            bold(size * 0.46),
+            TEXT,
+        );
+    } else {
+        // Face buttons: filled in their colour, dark letter.
+        ui.painter().circle_filled(rect.center(), size / 2.0, color);
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            bold(size * 0.55),
+            BG,
+        );
+    }
     rect
 }
 
@@ -191,12 +262,12 @@ pub fn hints(ui: &Ui, right_bottom: Pos2, items: &[(&str, &str)]) {
 
 /// Section heading above a rail.
 pub fn heading(ui: &mut Ui, text: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
     ui.painter().text(
-        pos2(rect.left(), rect.center().y),
+        pos2(rect.left(), rect.center().y + 2.0),
         Align2::LEFT_CENTER,
         text,
-        semibold(19.0),
+        bold(SECTION),
         TEXT,
     );
 }

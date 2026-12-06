@@ -44,6 +44,18 @@ pub enum Icon {
     External,
     Heart,
     HeartFilled,
+    Wifi,
+    Bluetooth,
+    Battery,
+    Drive,
+    Download,
+    Bell,
+    Camera,
+    Accessibility,
+    Sliders,
+    Tv,
+    Trophy,
+    Resume,
 }
 
 /// Paints `icon` centred in `rect` (the shorter side is the icon size).
@@ -338,6 +350,136 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.add(Shape::mesh(mesh));
             }
             poly(pts, true);
+        }
+        Icon::Wifi => {
+            arc(painter, p(12.0, 19.0), 13.0 * s, 3.93, 5.50, stroke);
+            arc(painter, p(12.0, 19.0), 8.6 * s, 3.93, 5.50, stroke);
+            arc(painter, p(12.0, 19.0), 4.4 * s, 3.93, 5.50, stroke);
+            painter.circle_filled(p(12.0, 19.0), 1.4 * s, color);
+        }
+        Icon::Bluetooth => poly(
+            vec![
+                p(7.0, 7.5),
+                p(17.0, 16.0),
+                p(12.0, 20.5),
+                p(12.0, 3.5),
+                p(17.0, 8.0),
+                p(7.0, 16.5),
+            ],
+            false,
+        ),
+        Icon::Battery => {
+            rrect(r(3.0, 7.5, 19.0, 16.5), 2.0);
+            line(p(21.0, 10.5), p(21.0, 13.5));
+            painter.rect_filled(r(5.5, 10.0, 12.0, 14.0), 1.0, color);
+        }
+        Icon::Drive => {
+            rrect(r(3.5, 6.0, 20.5, 18.0), 2.5);
+            line(p(3.5, 13.0), p(20.5, 13.0));
+            painter.circle_filled(p(17.0, 15.5), 1.0 * s, color);
+            painter.circle_filled(p(14.0, 15.5), 1.0 * s, color);
+        }
+        Icon::Download => {
+            line(p(12.0, 4.0), p(12.0, 15.0));
+            poly(vec![p(7.5, 10.5), p(12.0, 15.0), p(16.5, 10.5)], false);
+            poly(
+                vec![p(4.5, 15.5), p(4.5, 19.5), p(19.5, 19.5), p(19.5, 15.5)],
+                false,
+            );
+        }
+        Icon::Bell => {
+            poly(
+                vec![
+                    p(5.0, 17.0),
+                    p(7.0, 14.5),
+                    p(7.0, 10.0),
+                    p(8.5, 6.5),
+                    p(12.0, 5.0),
+                    p(15.5, 6.5),
+                    p(17.0, 10.0),
+                    p(17.0, 14.5),
+                    p(19.0, 17.0),
+                ],
+                true,
+            );
+            arc(
+                painter,
+                p(12.0, 18.0),
+                2.2 * s,
+                0.0,
+                std::f32::consts::PI,
+                stroke,
+            );
+        }
+        Icon::Camera => {
+            poly(
+                vec![
+                    p(3.5, 8.0),
+                    p(7.5, 8.0),
+                    p(9.0, 5.5),
+                    p(15.0, 5.5),
+                    p(16.5, 8.0),
+                    p(20.5, 8.0),
+                    p(20.5, 19.0),
+                    p(3.5, 19.0),
+                ],
+                true,
+            );
+            painter.circle_stroke(p(12.0, 13.3), 3.4 * s, stroke);
+        }
+        Icon::Accessibility => {
+            painter.circle_stroke(p(12.0, 12.0), 9.0 * s, stroke);
+            painter.circle_filled(p(12.0, 7.4), 1.4 * s, color);
+            line(p(7.5, 10.0), p(16.5, 10.0));
+            line(p(12.0, 10.0), p(12.0, 14.0));
+            poly(vec![p(9.5, 18.0), p(12.0, 14.0), p(14.5, 18.0)], false);
+        }
+        Icon::Sliders => {
+            line(p(4.0, 7.0), p(20.0, 7.0));
+            line(p(4.0, 12.0), p(20.0, 12.0));
+            line(p(4.0, 17.0), p(20.0, 17.0));
+            painter.circle_filled(p(15.0, 7.0), 2.0 * s, color);
+            painter.circle_filled(p(8.5, 12.0), 2.0 * s, color);
+            painter.circle_filled(p(13.0, 17.0), 2.0 * s, color);
+        }
+        Icon::Tv => {
+            rrect(r(3.0, 6.5, 21.0, 18.0), 2.0);
+            poly(vec![p(8.5, 3.0), p(12.0, 6.5), p(15.5, 3.0)], false);
+            line(p(8.0, 20.5), p(16.0, 20.5));
+        }
+        Icon::Trophy => {
+            poly(
+                vec![
+                    p(7.0, 4.5),
+                    p(17.0, 4.5),
+                    p(17.0, 9.5),
+                    p(15.5, 13.0),
+                    p(12.0, 14.5),
+                    p(8.5, 13.0),
+                    p(7.0, 9.5),
+                ],
+                true,
+            );
+            poly(
+                vec![p(7.0, 6.5), p(4.0, 6.5), p(4.0, 8.5), p(7.2, 11.0)],
+                false,
+            );
+            poly(
+                vec![p(17.0, 6.5), p(20.0, 6.5), p(20.0, 8.5), p(16.8, 11.0)],
+                false,
+            );
+            line(p(12.0, 14.5), p(12.0, 17.5));
+            line(p(8.0, 19.5), p(16.0, 19.5));
+            line(p(9.5, 17.5), p(14.5, 17.5));
+        }
+        Icon::Resume => {
+            arc(painter, p(12.0, 12.0), 8.0 * s, -2.6, 2.9, stroke);
+            poly(vec![p(3.0, 5.5), p(4.6, 7.4), p(7.2, 6.6)], false);
+            painter.add(PathShape::convex_polygon(
+                vec![p(10.0, 8.5), p(15.5, 12.0), p(10.0, 15.5)],
+                color,
+                Stroke::NONE,
+            ));
         }
         Icon::External => {
             poly(

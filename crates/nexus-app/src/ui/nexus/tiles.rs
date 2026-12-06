@@ -38,6 +38,15 @@ pub fn game_tile(
     let t = crate::theme::animate(ui.ctx(), response.id.with("grow"), selected, 0.12);
     let art = Rect::from_min_size(rect.min, Vec2::splat(size)).expand(t * 5.0);
     if ui.is_rect_visible(rect.expand(8.0)) {
+        // Soft drop shadow, deeper when selected: tiles sit above the background.
+        let shadow = egui::epaint::Shadow {
+            offset: [0, (4.0 + 6.0 * t) as i8],
+            blur: (14.0 + 14.0 * t) as u8,
+            spread: 0,
+            color: Color32::from_black_alpha((110.0 + 70.0 * t) as u8),
+        };
+        ui.painter()
+            .add(shadow.as_shape(art, CornerRadius::same(style::RADIUS)));
         ui.painter()
             .rect_filled(art, CornerRadius::same(style::RADIUS), style::TILE);
         let urls = kit::box_art_urls(card);
@@ -141,7 +150,8 @@ pub fn rail<R>(ui: &mut Ui, id: &str, height: f32, add: impl FnOnce(&mut Ui) -> 
         .max_height(height)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // Top-aligned: a large first tile and smaller ones share a top edge.
+            ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
                 // Room for the focus growth and outline on the first tile.
                 ui.add_space(8.0);
@@ -159,11 +169,7 @@ pub fn rail<R>(ui: &mut Ui, id: &str, height: f32, add: impl FnOnce(&mut Ui) -> 
 /// An empty-state card with a message.
 pub fn empty_card(ui: &mut Ui, size: Vec2, text: &str) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(style::RADIUS),
-        Color32::from_rgba_premultiplied(0x1e, 0x22, 0x21, 0xb0),
-    );
+    style::card(ui, rect, false);
     crate::ui::widgets::paint_wrapped(
         ui,
         rect.min + vec2(18.0, 18.0),

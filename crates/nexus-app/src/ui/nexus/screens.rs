@@ -5,7 +5,7 @@ use egui::{Align2, Color32, CornerRadius, Rect, Ui, Vec2, pos2, vec2};
 use nexus_proto::models::LibraryCard;
 
 use super::style::{self, TEXT, TEXT_DIM};
-use super::tiles::{empty_card, game_tile, rail, shortcut_tile};
+use super::tiles::{empty_card, game_tile, rail};
 use super::{DashAction, DashCtx, Dashboard, Tab};
 use crate::library::{SHELF_MRU, SHELF_RECENTLY_ADDED};
 use crate::profiles::StreamProfile;
@@ -152,59 +152,10 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
     }
     let lib = cx.library;
     page(ui, "home", |ui| {
-        ui.add_space(8.0);
+        ui.add_space(4.0);
+        home_hero(ui, dash, cx, actions);
         continue_playing(ui, cx, actions);
-        if cx.stream_minimised {
-            let r = super::style::button(
-                ui,
-                &format!(
-                    "Return to {}",
-                    if cx.stream.title_name.is_empty() {
-                        "game"
-                    } else {
-                        &cx.stream.title_name
-                    }
-                ),
-                Some(Icon::Play),
-                true,
-                52.0,
-            );
-            if r.clicked() {
-                actions.push(DashAction::ResumeStream);
-            }
-            ui.add_space(6.0);
-        }
         pending_connection(ui, dash, cx, actions);
-        // One press to the console: the one used last (or the only one).
-        if !cx.stream_minimised
-            && let Some(quick) = quick_console(cx.user, cx.consoles)
-        {
-            let waking = cx.consoles.waking.as_deref() == Some(quick.server_id.as_str())
-                || dash.pending_connect.as_deref() == Some(quick.server_id.as_str());
-            let (label, icon) = if waking {
-                (format!("Waking {}…", quick.name), Icon::Clock)
-            } else if quick.wake {
-                (format!("Wake & play on {}", quick.name), Icon::Sparkle)
-            } else {
-                (format!("Play on {}", quick.name), Icon::Gamepad)
-            };
-            let r = ui
-                .add_enabled_ui(!waking, |ui| {
-                    super::style::button(ui, &label, Some(icon), true, 56.0)
-                })
-                .inner;
-            if r.clicked() {
-                actions.push(if quick.wake {
-                    DashAction::WakeAndConnect(quick.server_id.clone())
-                } else {
-                    DashAction::ConnectConsole {
-                        server_id: quick.server_id.clone(),
-                        name: quick.name.clone(),
-                    }
-                });
-            }
-            ui.add_space(6.0);
-        }
         style::heading(ui, "Jump back in");
         let recent = jump_back_in(cx.user, lib.shelf_items(SHELF_MRU), &lib.all_items, 8);
         if recent.is_empty() {
@@ -226,71 +177,9 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
         } else {
             game_rail(ui, dash, cx, "home-jump", &recent, true, true, actions);
         }
-        if recent.is_empty() && !lib.is_loading {
-            ui.horizontal(|ui| {
-                if style::button(ui, "Browse cloud games", Some(Icon::Cloud), true, 44.0).clicked()
-                {
-                    dash.set_tab(ui.ctx(), Tab::Cloud);
-                }
-                if style::button(ui, "Play on my Xbox", Some(Icon::Gamepad), false, 44.0).clicked()
-                {
-                    dash.set_tab(ui.ctx(), Tab::MyXbox);
-                }
-            });
-            if !lib.last_error.is_empty() {
-                catalogue_recovery(ui, dash, cx, actions);
-            }
+        if recent.is_empty() && !lib.is_loading && !lib.last_error.is_empty() {
+            catalogue_recovery(ui, dash, cx, actions);
         }
-
-        ui.add_space(6.0);
-        rail(ui, "home-shortcuts", 132.0, |ui| {
-            let size = vec2(230.0, 120.0);
-            let consoles = cx
-                .consoles
-                .consoles
-                .iter()
-                .filter(|c| c.remote_play)
-                .count();
-            let shortcuts = [
-                (
-                    Icon::Gamepad,
-                    "My Xbox",
-                    match consoles {
-                        0 => "Remote Play".to_owned(),
-                        1 => "1 console".to_owned(),
-                        n => format!("{n} consoles"),
-                    },
-                    Tab::MyXbox,
-                ),
-                (
-                    Icon::Cloud,
-                    "Cloud Gaming",
-                    if lib.all_items.is_empty() {
-                        "Browse games".to_owned()
-                    } else {
-                        format!("{} games", lib.all_items.len())
-                    },
-                    Tab::Cloud,
-                ),
-                (
-                    Icon::Library,
-                    "My Library",
-                    format!("{} favourites", cx.user.favorites.len()),
-                    Tab::Library,
-                ),
-                (
-                    Icon::Settings,
-                    "Settings",
-                    "Streaming, controller and app".to_owned(),
-                    Tab::Settings,
-                ),
-            ];
-            for (icon, title, sub, tab) in shortcuts {
-                if shortcut_tile(ui, size, icon, title, &sub, style::GREEN).clicked() {
-                    dash.set_tab(ui.ctx(), tab);
-                }
-            }
-        });
 
         let favs: Vec<&LibraryCard> = lib
             .all_items
@@ -320,6 +209,115 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
             ("≡", "Settings"),
         ],
     );
+}
+
+/// "Good evening" plus the one or two things most likely wanted next: return to the
+/// running game, or play on the console used last; and browsing cloud games.
+fn home_hero(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    use chrono::Timelike as _;
+    let hour = chrono::Local::now().hour();
+    let greeting = match hour {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        _ => "Good evening",
+    };
+    let name = cx
+        .consoles
+        .profile
+        .as_ref()
+        .map(|p| p.gamertag.as_str())
+        .filter(|g| !g.is_empty());
+    let title = match name {
+        Some(n) => format!("{greeting}, {n}"),
+        None => greeting.to_owned(),
+    };
+    let quick = if cx.stream_minimised {
+        None
+    } else {
+        quick_console(cx.user, cx.consoles)
+    };
+    let subtitle = if cx.stream_minimised {
+        format!(
+            "{} is still running in the background.",
+            if cx.stream.title_name.is_empty() {
+                "Your game"
+            } else {
+                &cx.stream.title_name
+            }
+        )
+    } else if let Some(q) = &quick {
+        if q.wake {
+            format!("{} is asleep. It wakes up when you press Play.", q.name)
+        } else {
+            format!("{} is ready for Remote Play.", q.name)
+        }
+    } else {
+        "Pick up a game from the cloud, or connect to your Xbox.".to_owned()
+    };
+    ui.label(
+        egui::RichText::new(title)
+            .font(style::bold(style::TITLE + 4.0))
+            .color(TEXT),
+    );
+    ui.label(
+        egui::RichText::new(subtitle)
+            .font(style::font(style::BODY))
+            .color(TEXT_DIM),
+    );
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        if cx.stream_minimised {
+            let r = style::button(
+                ui,
+                &format!(
+                    "Return to {}",
+                    if cx.stream.title_name.is_empty() {
+                        "game"
+                    } else {
+                        &cx.stream.title_name
+                    }
+                ),
+                Some(Icon::Play),
+                true,
+                56.0,
+            );
+            if r.clicked() {
+                actions.push(DashAction::ResumeStream);
+            }
+        } else if let Some(quick) = &quick {
+            let waking = cx.consoles.waking.as_deref() == Some(quick.server_id.as_str())
+                || dash.pending_connect.as_deref() == Some(quick.server_id.as_str());
+            let (label, icon) = if waking {
+                (format!("Waking {}…", quick.name), Icon::Clock)
+            } else if quick.wake {
+                (format!("Wake & play on {}", quick.name), Icon::Sparkle)
+            } else {
+                (format!("Play on {}", quick.name), Icon::Gamepad)
+            };
+            let r = ui
+                .add_enabled_ui(!waking, |ui| {
+                    style::button(ui, &label, Some(icon), true, 56.0)
+                })
+                .inner;
+            if r.clicked() {
+                actions.push(if quick.wake {
+                    DashAction::WakeAndConnect(quick.server_id.clone())
+                } else {
+                    DashAction::ConnectConsole {
+                        server_id: quick.server_id.clone(),
+                        name: quick.name.clone(),
+                    }
+                });
+            }
+        } else if style::button(ui, "Play on my Xbox", Some(Icon::Gamepad), true, 56.0).clicked() {
+            dash.set_tab(ui.ctx(), Tab::MyXbox);
+        }
+        if style::button(ui, "Browse cloud games", Some(Icon::Cloud), false, 56.0).clicked() {
+            dash.set_tab(ui.ctx(), Tab::Cloud);
+        }
+    });
+    ui.add_space(14.0);
 }
 
 fn pending_connection(
@@ -1087,15 +1085,16 @@ pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
     }
     let snap = cx.consoles;
     page(ui, "myxbox", |ui| {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if style::button(ui, "Refresh", Some(Icon::Refresh), false, 44.0).clicked() {
-                actions.push(DashAction::RefreshConsoles);
-            }
+        ui.add_space(4.0);
+        page_title(
+            ui,
+            "Your consoles",
             if snap.loading {
-                ui.label(egui::RichText::new("Looking for consoles…").color(TEXT_DIM));
-            }
-        });
+                "Looking for consoles…"
+            } else {
+                "Stream your Xbox to this device. Asleep consoles wake when you connect."
+            },
+        );
         pending_connection(ui, dash, cx, actions);
         if !snap.error.is_empty() {
             status_line(ui, &snap.error, style::WARN);
@@ -1119,7 +1118,6 @@ pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
         if !snap.status.is_empty() {
             status_line(ui, &snap.status, TEXT_DIM);
         }
-        style::heading(ui, "Your consoles");
         if snap.consoles.is_empty() && snap.loaded_once {
             empty_card(
                 ui,
@@ -1130,6 +1128,11 @@ pub fn my_xbox(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
         rail(ui, "consoles", 250.0, |ui| {
             for console in &snap.consoles {
                 console_card(ui, dash, cx, console, actions);
+            }
+        });
+        ui.add_enabled_ui(!snap.loading, |ui| {
+            if style::button(ui, "Refresh consoles", Some(Icon::Refresh), false, 44.0).clicked() {
+                actions.push(DashAction::RefreshConsoles);
             }
         });
         if !cx.user.consoles.is_empty() {
@@ -1184,10 +1187,21 @@ fn console_card(
 ) {
     let size = vec2(360.0, 220.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(style::RADIUS),
-        Color32::from_rgba_premultiplied(0x1a, 0x1e, 0x1d, 0xec),
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 6],
+        blur: 20,
+        spread: 0,
+        color: Color32::from_black_alpha(120),
+    };
+    ui.painter()
+        .add(shadow.as_shape(rect, CornerRadius::same(style::RADIUS)));
+    style::card(ui, rect, false);
+    // A large faint console mark gives each card some presence.
+    crate::ui::icons::paint(
+        ui.painter(),
+        Rect::from_center_size(rect.right_top() + vec2(-62.0, 64.0), Vec2::splat(72.0)),
+        Icon::Tv,
+        Color32::from_white_alpha(18),
     );
     let p = rect.min + vec2(20.0, 20.0);
     ui.painter().text(
@@ -1211,12 +1225,21 @@ fn console_card(
         "Off" => style::DANGER,
         _ => TEXT_DIM,
     };
-    style::dot(ui, p + vec2(5.0, 68.0), color);
+    // Status pill.
+    let label_w = ui
+        .painter()
+        .layout_no_wrap(c.status_label().to_owned(), style::semibold(13.5), TEXT)
+        .size()
+        .x;
+    let pill = Rect::from_min_size(p + vec2(0.0, 56.0), vec2(label_w + 34.0, 26.0));
+    ui.painter()
+        .rect_filled(pill, CornerRadius::same(13), color.gamma_multiply(0.18));
+    style::dot(ui, pill.left_center() + vec2(13.0, 0.0), color);
     ui.painter().text(
-        p + vec2(16.0, 68.0),
+        pill.left_center() + vec2(24.0, 0.0),
         Align2::LEFT_CENTER,
         c.status_label(),
-        style::font(15.0),
+        style::semibold(13.5),
         TEXT,
     );
     let mut note = String::new();
@@ -1852,6 +1875,40 @@ impl SettingsSection {
         Self::Accessibility,
         Self::Continuity,
     ];
+    /// The Settings home page, grouped so related categories sit together.
+    pub const GROUPS: [(&'static str, &'static [Self]); 5] = [
+        (
+            "Play",
+            &[
+                Self::Streaming,
+                Self::Continuity,
+                Self::Profiles,
+                Self::Intelligence,
+            ],
+        ),
+        (
+            "Device",
+            &[
+                Self::Controller,
+                Self::Display,
+                Self::System,
+                Self::Accessibility,
+            ],
+        ),
+        ("Connections", &[Self::Network, Self::Bluetooth]),
+        ("Media & alerts", &[Self::Captures, Self::Notifications]),
+        (
+            "System",
+            &[
+                Self::GamingMode,
+                Self::Updates,
+                Self::Storage,
+                Self::Account,
+                Self::Diagnostics,
+            ],
+        ),
+    ];
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Network => "Network",
@@ -1896,23 +1953,23 @@ impl SettingsSection {
     }
     fn icon(self) -> Icon {
         match self {
-            Self::Network => Icon::Globe,
-            Self::Bluetooth => Icon::Gamepad,
-            Self::Streaming => Icon::Monitor,
+            Self::Network => Icon::Wifi,
+            Self::Bluetooth => Icon::Bluetooth,
+            Self::Streaming => Icon::Cloud,
             Self::Intelligence => Icon::Sparkle,
-            Self::Profiles => Icon::Gamepad,
+            Self::Profiles => Icon::Sliders,
             Self::Display => Icon::Monitor,
             Self::Controller => Icon::Gamepad,
-            Self::System => Icon::Sparkle,
-            Self::Storage => Icon::Home,
-            Self::GamingMode => Icon::Home,
-            Self::Updates => Icon::Refresh,
-            Self::Account => Icon::SignOut,
-            Self::Diagnostics => Icon::Gauge,
-            Self::Captures => Icon::Monitor,
-            Self::Notifications => Icon::Info,
-            Self::Accessibility => Icon::Touch,
-            Self::Continuity => Icon::Play,
+            Self::System => Icon::Battery,
+            Self::Storage => Icon::Drive,
+            Self::GamingMode => Icon::Tv,
+            Self::Updates => Icon::Download,
+            Self::Account => Icon::Person,
+            Self::Diagnostics => Icon::Info,
+            Self::Captures => Icon::Camera,
+            Self::Notifications => Icon::Bell,
+            Self::Accessibility => Icon::Accessibility,
+            Self::Continuity => Icon::Resume,
         }
     }
 }
@@ -1930,30 +1987,31 @@ pub fn settings(
     if selected.is_none() {
         page(ui, "settings-categories", |ui| {
             ui.set_max_width(900.0);
-            style::heading(ui, "Make NexusOS yours");
-            info(ui, "Choose a category. Changes save automatically.");
-            ui.add_space(10.0);
+            page_title(ui, "Settings", "Changes save automatically.");
             let columns = if ui.available_width() >= 700.0 { 2 } else { 1 };
             let width =
                 (ui.available_width().min(860.0) - 12.0 * (columns - 1) as f32) / columns as f32;
-            for row in SettingsSection::ALL.chunks(columns) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    for &section in row {
-                        ui.allocate_ui(vec2(width, 82.0), |ui| {
-                            let description = if section == SettingsSection::Updates {
-                                update_text(cx.update, cx.app_version)
-                            } else {
-                                section.description().to_owned()
-                            };
-                            if settings_card(ui, section.title(), &description, section.icon())
-                                .clicked()
-                            {
-                                dash.open_settings_section(ui.ctx(), section);
-                            }
-                        });
-                    }
-                });
+            for (group, sections) in SettingsSection::GROUPS {
+                group_label(ui, group);
+                for row in sections.chunks(columns) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        for &section in row {
+                            ui.allocate_ui(vec2(width, 82.0), |ui| {
+                                let description = if section == SettingsSection::Updates {
+                                    update_text(cx.update, cx.app_version)
+                                } else {
+                                    section.description().to_owned()
+                                };
+                                if settings_card(ui, section.title(), &description, section.icon())
+                                    .clicked()
+                                {
+                                    dash.open_settings_section(ui.ctx(), section);
+                                }
+                            });
+                        }
+                    });
+                }
             }
         });
         hints(
@@ -1979,7 +2037,7 @@ pub fn settings(
             } else {
                 "All settings"
             };
-        let back = style::button(ui, back_label, Some(Icon::Settings), false, 40.0);
+        let back = style::button(ui, back_label, Some(Icon::ChevronLeft), false, 40.0);
         if dash.profile_enter_focus {
             crate::ui::focus_nav::focus_target(ui.ctx(), back.id);
             dash.profile_enter_focus = false;
@@ -1995,11 +2053,18 @@ pub fn settings(
             }
             dash.on_nav(ui.ctx(), super::DashNav::Back);
         }
+        ui.add_space(6.0);
+        style::icon_chip(
+            ui,
+            Rect::from_min_size(ui.cursor().min + vec2(0.0, 2.0), Vec2::splat(36.0)),
+            selected.icon(),
+            style::GREEN_BRIGHT,
+        );
+        ui.add_space(46.0);
         ui.label(
             egui::RichText::new(selected.title())
-                .size(23.0)
-                .color(TEXT)
-                .strong(),
+                .font(style::bold(26.0))
+                .color(TEXT),
         );
     });
     let page_id = if selected == SettingsSection::Storage && dash.cleanup_review {
@@ -3104,6 +3169,36 @@ fn update_text(status: &crate::updater::UpdateStatus, current: &str) -> String {
     }
 }
 
+/// A page title with an optional one-line subtitle.
+fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new(title)
+            .font(style::bold(style::TITLE))
+            .color(TEXT),
+    );
+    if !subtitle.is_empty() {
+        ui.label(
+            egui::RichText::new(subtitle)
+                .font(style::font(style::CAPTION + 1.0))
+                .color(TEXT_DIM),
+        );
+    }
+    ui.add_space(6.0);
+}
+
+/// A small uppercase group label inside a page.
+fn group_label(ui: &mut Ui, text: &str) {
+    ui.add_space(12.0);
+    ui.label(
+        egui::RichText::new(text.to_uppercase())
+            .font(style::semibold(12.5))
+            .color(style::GREEN_BRIGHT)
+            .extra_letter_spacing(1.2),
+    );
+    ui.add_space(2.0);
+}
+
 fn info(ui: &mut Ui, text: &str) {
     let width = ui.available_width().min(860.0);
     ui.allocate_ui(vec2(width, 0.0), |ui| {
@@ -3114,14 +3209,14 @@ fn info(ui: &mut Ui, text: &str) {
 
 fn settings_card(ui: &mut Ui, title: &str, description: &str, icon: Icon) -> egui::Response {
     let (rect, response, _) = row_frame(ui, title, 82.0);
-    crate::ui::icons::paint(
-        ui.painter(),
-        Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), Vec2::splat(24.0)),
+    style::icon_chip(
+        ui,
+        Rect::from_center_size(pos2(rect.left() + 36.0, rect.center().y), Vec2::splat(44.0)),
         icon,
         style::GREEN_BRIGHT,
     );
     ui.painter().text(
-        pos2(rect.left() + 56.0, rect.top() + 20.0),
+        pos2(rect.left() + 72.0, rect.top() + 22.0),
         Align2::LEFT_CENTER,
         title,
         style::semibold(18.0),
@@ -3129,11 +3224,11 @@ fn settings_card(ui: &mut Ui, title: &str, description: &str, icon: Icon) -> egu
     );
     crate::ui::widgets::paint_wrapped(
         ui,
-        pos2(rect.left() + 56.0, rect.top() + 37.0),
+        pos2(rect.left() + 72.0, rect.top() + 39.0),
         description,
-        style::font(14.0),
+        style::font(style::CAPTION),
         TEXT_DIM,
-        rect.width() - 78.0,
+        rect.width() - 96.0,
         2,
     );
     response
@@ -3143,15 +3238,7 @@ fn row_frame(ui: &mut Ui, label: &str, height: f32) -> (Rect, egui::Response, bo
     let w = ui.available_width().min(860.0);
     let (rect, response) = style::target(ui, vec2(w, height), label);
     let hot = response.has_focus() || response.hovered();
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(style::RADIUS),
-        if hot {
-            style::TILE_HIGH
-        } else {
-            Color32::from_rgba_premultiplied(0x1a, 0x1e, 0x1d, 0xd8)
-        },
-    );
+    style::card(ui, rect, hot);
     style::focus_outline(ui, &response, rect, style::RADIUS);
     (rect, response, hot)
 }
@@ -3642,6 +3729,20 @@ mod tests {
         // Several and none used before: no guess.
         consoles.consoles.push(entry("D", "On"));
         assert_eq!(quick_console(&user, &consoles), None);
+    }
+
+    #[test]
+    fn settings_groups_list_every_category_once() {
+        let mut grouped: Vec<SettingsSection> = SettingsSection::GROUPS
+            .iter()
+            .flat_map(|(_, s)| s.iter().copied())
+            .collect();
+        assert_eq!(grouped.len(), SettingsSection::ALL.len());
+        for s in SettingsSection::ALL {
+            let n = grouped.iter().filter(|g| **g == s).count();
+            assert_eq!(n, 1, "{s:?}");
+        }
+        grouped.dedup();
     }
 
     #[test]
