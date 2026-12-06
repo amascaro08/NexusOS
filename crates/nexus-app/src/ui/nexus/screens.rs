@@ -2231,23 +2231,15 @@ pub fn settings(
                 s.dashboard_artwork = !s.dashboard_artwork;
                 changed = true;
             }
-            if toggle_row(ui, "High contrast", s.high_contrast).clicked() {
+            if toggle_row_desc(ui, "High contrast", "Solid panels with bright borders, a thicker focus ring, brighter secondary text and a plain background.", s.high_contrast).clicked() {
                 s.high_contrast = !s.high_contrast;
                 changed = true;
             }
-            info(
-                ui,
-                "Solid panels with bright borders, a thicker focus ring, brighter secondary text and a plain background.",
-            );
             group_label(ui, "Menu controls");
-            if toggle_row(ui, "Swap A and B in menus", s.menu_swap_ab).clicked() {
+            if toggle_row_desc(ui, "Swap A and B in menus", "B selects and A goes back, in NexusOS menus only. Button hints follow; games are not affected (see Controller for in-game options).", s.menu_swap_ab).clicked() {
                 s.menu_swap_ab = !s.menu_swap_ab;
                 changed = true;
             }
-            info(
-                ui,
-                "B selects and A goes back, in NexusOS menus only. Button hints follow; games are not affected (see Controller for in-game options).",
-            );
             let repeat = crate::ui::pad_nav::RepeatSpeed::from_id(&s.nav_repeat);
             if cycle_row(
                 ui,
@@ -2259,51 +2251,35 @@ pub fn settings(
                 s.nav_repeat = repeat.next().id().to_owned();
                 changed = true;
             }
-            if toggle_row(ui, "Navigation sounds", s.ui_sounds).clicked() {
+            if toggle_row_desc(ui, "Navigation sounds", "Reduced motion removes interface transitions, without changing streamed video. Static backgrounds avoid dashboard hero-image work; game tiles remain visible. Endurance on battery also uses a static dashboard. Physical battery gains need measurement.", s.ui_sounds).clicked() {
                 s.ui_sounds = !s.ui_sounds;
                 changed = true;
             }
-            info(
-                ui,
-                "Reduced motion removes interface transitions, without changing streamed video. Static backgrounds avoid dashboard hero-image work; game tiles remain visible. Endurance on battery also uses a static dashboard. Physical battery gains need measurement.",
-            );
         }
         if selected == SettingsSection::Continuity {
-            if toggle_row(ui, "Remember connected session", s.smart_resume).clicked() {
+            if toggle_row_desc(ui, "Remember connected session", "Optional local memory for the last successfully connected Xbox, cloud or PC session. Continue Playing always asks before connecting after app restart. Disabling removes the remembered session. This restores connectivity and settings, not remote game memory.", s.smart_resume).clicked() {
                 s.smart_resume = !s.smart_resume;
                 changed = true;
             }
-            info(
-                ui,
-                "Optional local memory for the last successfully connected Xbox, cloud or PC session. Continue Playing always asks before connecting after app restart. Disabling removes the remembered session. This restores connectivity and settings, not remote game memory.",
-            );
             info(ui, cx.resume.message);
             if s.smart_resume && row_button(ui, "Forget remembered session", Icon::Close).clicked()
             {
                 actions.push(DashAction::ForgetResume);
             }
-            if toggle_row(ui, "Reconnect after sleep", s.sleep_reconnect).clicked() {
+            if toggle_row_desc(ui, "Reconnect after sleep", "Wake reconnection waits for network and matching authentication, stops after one minute, and is cancelled by a new launch. A Continue Playing request after application restart always requires review.", s.sleep_reconnect).clicked() {
                 s.sleep_reconnect = !s.sleep_reconnect;
                 changed = true;
             }
-            info(
-                ui,
-                "Wake reconnection waits for network and matching authentication, stops after one minute, and is cancelled by a new launch. A Continue Playing request after application restart always requires review.",
-            );
         }
         if selected == SettingsSection::Captures {
             super::capture_panel::show(ui, &mut dash.capture_ui, cx.captures, actions);
         }
         if selected == SettingsSection::Notifications {
             let mut settings = cx.settings.clone();
-            if toggle_row(ui, "Do Not Disturb", settings.notification_dnd).clicked() {
+            if toggle_row_desc(ui, "Do Not Disturb", "History stays in this app session. Routine connection toasts are suppressed during gameplay. Do Not Disturb hides all notification toasts, including battery warnings; history is retained.", settings.notification_dnd).clicked() {
                 settings.notification_dnd = !settings.notification_dnd;
                 actions.push(DashAction::ApplySettings(settings.clone()));
             }
-            info(
-                ui,
-                "History stays in this app session. Routine connection toasts are suppressed during gameplay. Do Not Disturb hides all notification toasts, including battery warnings; history is retained.",
-            );
             for category in crate::notifications::Category::ALL {
                 if toggle_row(
                     ui,
@@ -2366,20 +2342,10 @@ pub fn settings(
                 ui,
                 "Local advice after at least 30 fresh stream observations and 30 seconds. No uploads, network probes or automatic changes. This does not benchmark the display or learn network profiles.",
             );
-            if toggle_row(
-                ui,
-                "Enable Nexus Intelligence advice",
-                s.intelligence_enabled,
-            )
-            .clicked()
-            {
+            if toggle_row_desc(ui, "Enable Nexus Intelligence advice", "Disabling advice clears observations and session undo. Accepted settings and any saved Previous setup are kept.", s.intelligence_enabled).clicked() {
                 s.intelligence_enabled = !s.intelligence_enabled;
                 changed = true;
             }
-            info(
-                ui,
-                "Disabling advice clears observations and session undo. Accepted settings and any saved Previous setup are kept.",
-            );
             if s.intelligence_enabled {
                 for preference in crate::intelligence::Preference::ALL {
                     if option_row(ui, preference.label(), "Preference for future recommendations; individual settings stay under your control.", s.intelligence_preference == preference).clicked() && s.intelligence_preference != preference {
@@ -2530,37 +2496,19 @@ pub fn settings(
                     changed = true;
                 }
             }
-            if toggle_row(
-                ui,
-                "Limit Remote Play requests to 1080p",
-                s.remote_play_1080p,
-            )
-            .clicked()
-            {
+            if toggle_row_desc(ui, "Limit Remote Play requests to 1080p", "Caps Remote Play requests at 1080p. Lower selected profiles stay lower, and the console/service may send a lower resolution. Cloud Gaming keeps its selected profile. Local FSR upscaling changes output size, not source detail.", s.remote_play_1080p).clicked() {
                 s.remote_play_1080p = !s.remote_play_1080p;
                 changed = true;
             }
-            info(
-                ui,
-                "Caps Remote Play requests at 1080p. Lower selected profiles stay lower, and the console/service may send a lower resolution. Cloud Gaming keeps its selected profile. Local FSR upscaling changes output size, not source detail.",
-            );
             group_label(ui, "Playback");
-            if toggle_row(ui, "Reconnect automatically", s.auto_reconnect).clicked() {
+            if toggle_row_desc(ui, "Reconnect automatically", "If the picture freezes, NexusOS first asks for a fresh picture; if it stays frozen for 10 seconds, or the connection drops, it reconnects on its own (up to 3 times in 5 minutes).", s.auto_reconnect).clicked() {
                 s.auto_reconnect = !s.auto_reconnect;
                 changed = true;
             }
-            info(
-                ui,
-                "If the picture freezes, NexusOS first asks for a fresh picture; if it stays frozen for 10 seconds, or the connection drops, it reconnects on its own (up to 3 times in 5 minutes).",
-            );
-            if toggle_row(ui, "Smooth playback", s.smooth_playback).clicked() {
+            if toggle_row_desc(ui, "Smooth playback", "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.", s.smooth_playback).clicked() {
                 s.smooth_playback = !s.smooth_playback;
                 changed = true;
             }
-            info(
-                ui,
-                "Holds one frame back so frames are shown evenly spaced even when Wi-Fi delivers them in bursts. Adds about one frame (17 ms at 60 fps) of delay; leave off for the lowest latency.",
-            );
             if toggle_row(
                 ui,
                 "End the stream on sleep, reconnect on wake",
@@ -2572,18 +2520,21 @@ pub fn settings(
                 changed = true;
             }
             group_label(ui, "Network");
-            if toggle_row(ui, "Wi-Fi tuning while streaming", s.wifi_tuning).clicked() {
-                s.wifi_tuning = !s.wifi_tuning;
-                changed = true;
-            }
-            info(
+            if toggle_row_desc(
                 ui,
+                "Wi-Fi tuning while streaming",
                 if !cfg!(target_os = "linux") || nexus_platform::wifi::helper_installed() {
                     "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Power saving makes the adapter doze between packets, which shows up as stutters."
                 } else {
                     "Turns Wi-Fi power saving off while a stream runs and back on afterwards. Needs a one-time setup: run `nexusos --enable-wifi-tuning` in a terminal (asks for your password once)."
                 },
-            );
+                s.wifi_tuning,
+            )
+            .clicked()
+            {
+                s.wifi_tuning = !s.wifi_tuning;
+                changed = true;
+            }
             let ceilings: [(u32, &str); 6] = [
                 (0, "Profile default"),
                 (5_000, "5 Mbps"),
@@ -2596,32 +2547,32 @@ pub fn settings(
                 .iter()
                 .position(|(k, _)| *k == s.bitrate_ceiling_kbps)
                 .unwrap_or(0);
-            if cycle_row(ui, "Bitrate ceiling", ceilings[current].1).clicked() {
+            if cycle_row_desc(
+                ui,
+                "Bitrate ceiling",
+                "A lower ceiling can steady a weak connection. Applies on the next connection; the selected profile and the Xbox service still decide the final rate.",
+                ceilings[current].1,
+            )
+            .clicked()
+            {
                 s.bitrate_ceiling_kbps = ceilings[(current + 1) % ceilings.len()].0;
                 changed = true;
             }
-            info(
-                ui,
-                "A lower ceiling can steady a weak connection. Applies on the next connection; the selected profile and the Xbox service still decide the final rate.",
-            );
             group_label(ui, "Decoding");
             if toggle_row(ui, "Hardware video decoding (VA-API)", s.hardware_decode).clicked() {
                 s.hardware_decode = !s.hardware_decode;
                 s.stream_profile = "custom".into();
                 changed = true;
             }
-            if toggle_row(ui, "Zero-copy video (experimental)", s.zero_copy_video).clicked() {
+            if toggle_row_desc(ui, "Zero-copy video (experimental)", "Attempts to show hardware-decoded frames without copying them through system memory. Intended to reduce transfers; latency and battery gains need device testing. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.", s.zero_copy_video).clicked() {
                 s.zero_copy_video = !s.zero_copy_video;
                 changed = true;
             }
-            info(
-                ui,
-                "Attempts to show hardware-decoded frames without copying them through system memory. Intended to reduce transfers; latency and battery gains need device testing. Takes effect after restarting NexusOS; it falls back to the normal path if your GPU driver refuses.",
-            );
             group_label(ui, "Experimental");
-            if toggle_row(
+            if toggle_row_desc(
                 ui,
                 "RTP timestamp pacing (experimental)",
+                "Timestamp pacing overrides Smooth playback while enabled. Frames without verified timestamps use bounded arrival timing. Changes clear old queued output; actual display timing depends on the compositor.",
                 s.timestamp_pacing,
             )
             .clicked()
@@ -2660,24 +2611,10 @@ pub fn settings(
                     }
                 }
             }
-            info(
-                ui,
-                "Timestamp pacing overrides Smooth playback while enabled. Frames without verified timestamps use bounded arrival timing. Changes clear old queued output; actual display timing depends on the compositor.",
-            );
-            if toggle_row(
-                ui,
-                "Adaptive network recovery (experimental)",
-                s.adaptive_network,
-            )
-            .clicked()
-            {
+            if toggle_row_desc(ui, "Adaptive network recovery (experimental)", "Uses repeated packet loss, recovery requests and assembly delays to adjust the bitrate ceiling. Learns bounded incomplete-frame recovery windows from packets arriving after NACK. Includes stability windows and cooldowns. Off by default; applies on the next connection.", s.adaptive_network).clicked() {
                 s.adaptive_network = !s.adaptive_network;
                 changed = true;
             }
-            info(
-                ui,
-                "Uses repeated packet loss, recovery requests and assembly delays to adjust the bitrate ceiling. Learns bounded incomplete-frame recovery windows from packets arriving after NACK. Includes stability windows and cooldowns. Off by default; applies on the next connection.",
-            );
             group_label(ui, "Diagnostics");
             if toggle_row(ui, "Show streaming diagnostics", s.hud_enabled).clicked() {
                 s.hud_enabled = !s.hud_enabled;
@@ -2767,14 +2704,10 @@ pub fn settings(
                 "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
             );
             group_label(ui, "Desktop Mode");
-            if toggle_row(ui, "Desktop Mode: open through Steam", s.desktop_via_steam).clicked() {
+            if toggle_row_desc(ui, "Desktop Mode: open through Steam", "In Desktop Mode Steam applies its desktop controller layout to apps it didn't start, so buttons act wrongly. With this on, NexusOS asks Steam to start it (needs the NexusOS Steam shortcut).", s.desktop_via_steam).clicked() {
                 s.desktop_via_steam = !s.desktop_via_steam;
                 changed = true;
             }
-            info(
-                ui,
-                "In Desktop Mode Steam applies its desktop controller layout to apps it didn't start, so buttons act wrongly. With this on, NexusOS asks Steam to start it (needs the NexusOS Steam shortcut).",
-            );
         }
         if selected == SettingsSection::Display {
             info(ui, "Local image processing · stream quality is unchanged");
@@ -3107,14 +3040,10 @@ pub fn settings(
                 ui,
                 "Startup update checks only notify you. Older builds are installed only when you choose Download and install; your settings and sign-in are kept.",
             );
-            if toggle_row(ui, "Check for updates at start-up", s.update_check).clicked() {
+            if toggle_row_desc(ui, "Check for updates at start-up", "Updates come from the project's GitHub releases and are only installed when you choose; each download is checked against the release's SHA-256 checksum.", s.update_check).clicked() {
                 s.update_check = !s.update_check;
                 changed = true;
             }
-            info(
-                ui,
-                "Updates come from the project's GitHub releases and are only installed when you choose; each download is checked against the release's SHA-256 checksum.",
-            );
             ui.separator();
             ui.heading("Bazzite system deployments");
             info(
@@ -3178,17 +3107,13 @@ pub fn settings(
                     .map(|p| format!("Signed in as {}", p.gamertag))
                     .unwrap_or_else(|| "Signed in with Microsoft".into());
                 info(ui, &who);
-                if toggle_row(ui, "Show friends and achievements", s.social_enabled).clicked() {
+                if toggle_row_desc(ui, "Show friends and achievements", "Reads your friend list, their online status and your achievements from Xbox Live while you look at them. Nothing is posted or stored.", s.social_enabled).clicked() {
                     s.social_enabled = !s.social_enabled;
                     changed = true;
                     if !s.social_enabled {
                         actions.push(DashAction::Social(crate::social::SocialCommand::Forget));
                     }
                 }
-                info(
-                    ui,
-                    "Reads your friend list, their online status and your achievements from Xbox Live while you look at them. Nothing is posted or stored.",
-                );
                 if row_button(ui, "Sign out", Icon::SignOut).clicked() {
                     actions.push(DashAction::SignOut);
                 }
@@ -3240,20 +3165,10 @@ pub fn settings(
             if let Some(path) = cx.log_path {
                 info(ui, &format!("Log: {}", path.display()));
             }
-            if toggle_row(
-                ui,
-                "Automatically submit stutter reports",
-                s.auto_submit_stutters,
-            )
-            .clicked()
-            {
+            if toggle_row_desc(ui, "Automatically submit stutter reports", "Opt-in public GitHub issues with structured timing/counter and battery/network-quality measurements, version and OS. No account/network identifiers or gameplay media. Uploads wait until gameplay ends; limited to one per hour and three per day. GitHub setup is required.", s.auto_submit_stutters).clicked() {
                 s.auto_submit_stutters = !s.auto_submit_stutters;
                 changed = true;
             }
-            info(
-                ui,
-                "Opt-in public GitHub issues with structured timing/counter and battery/network-quality measurements, version and OS. No account/network identifiers or gameplay media. Uploads wait until gameplay ends; limited to one per hour and three per day. GitHub setup is required.",
-            );
             if row_button(ui, "Set up GitHub reporting", Icon::External).clicked() {
                 actions.push(DashAction::ConfigureReporting);
             }
@@ -3465,6 +3380,80 @@ fn toggle_row(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
     ui.painter()
         .circle_filled(pos2(knob_x, sw.center().y), 9.0, TEXT);
     response
+}
+
+/// A toggle with its explanation inside the row, under the label.
+fn toggle_row_desc(ui: &mut Ui, label: &str, desc: &str, on: bool) -> egui::Response {
+    let w = ui.available_width().min(860.0);
+    let text_w = w - 18.0 - 90.0;
+    let galley = ui
+        .painter()
+        .layout(desc.to_owned(), style::font(13.0), style::dim(), text_w);
+    let height = (34.0 + galley.size().y + 14.0).max(56.0);
+    let (rect, response, _) = row_frame(ui, label, height);
+    ui.painter().text(
+        pos2(rect.left() + 18.0, rect.top() + 22.0),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        TEXT,
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 18.0, rect.top() + 36.0),
+        galley,
+        style::dim(),
+    );
+    paint_switch(ui, pos2(rect.right() - 40.0, rect.top() + 22.0), on);
+    response
+}
+
+/// A value that cycles on A, with its explanation inside the row.
+fn cycle_row_desc(ui: &mut Ui, label: &str, desc: &str, value: &str) -> egui::Response {
+    let w = ui.available_width().min(860.0);
+    let galley = ui.painter().layout(
+        desc.to_owned(),
+        style::font(13.0),
+        style::dim(),
+        w - 18.0 - 170.0,
+    );
+    let height = (34.0 + galley.size().y + 14.0).max(56.0);
+    let (rect, response, _) = row_frame(ui, label, height);
+    ui.painter().text(
+        pos2(rect.left() + 18.0, rect.top() + 22.0),
+        Align2::LEFT_CENTER,
+        label,
+        style::font(16.0),
+        TEXT,
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 18.0, rect.top() + 36.0),
+        galley,
+        style::dim(),
+    );
+    ui.painter().text(
+        pos2(rect.right() - 18.0, rect.top() + 22.0),
+        Align2::RIGHT_CENTER,
+        format!("{value}  ›"),
+        style::font(15.0),
+        style::GREEN_BRIGHT,
+    );
+    response
+}
+
+fn paint_switch(ui: &Ui, center: egui::Pos2, on: bool) {
+    let sw = Rect::from_center_size(center, vec2(44.0, 24.0));
+    ui.painter().rect_filled(
+        sw,
+        CornerRadius::same(12),
+        if on { style::GREEN } else { style::TILE_HIGH },
+    );
+    let knob_x = if on {
+        sw.right() - 12.0
+    } else {
+        sw.left() + 12.0
+    };
+    ui.painter()
+        .circle_filled(pos2(knob_x, sw.center().y), 9.0, TEXT);
 }
 
 fn cycle_row(ui: &mut Ui, label: &str, value: &str) -> egui::Response {
