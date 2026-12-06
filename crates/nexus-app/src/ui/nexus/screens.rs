@@ -694,15 +694,7 @@ pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
         );
     }
     page(ui, "library", |ui| {
-        ui.add_space(8.0);
-        if crate::pc_hosts::available()
-            && row_button(ui, "PC streaming (experimental)", Icon::Library).clicked()
-        {
-            dash.pc_panel = true;
-            if cx.settings.pc_streaming_enabled {
-                actions.push(DashAction::Pc(crate::pc_hosts::Command::Load));
-            }
-        }
+        ui.add_space(4.0);
         for provider in crate::providers::registered(
             cx.settings.local_steam_enabled,
             cx.maintenance.steam_launcher,
@@ -718,6 +710,75 @@ pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
                     provider.summary(&catalogs, cx.user)
                 ),
             );
+        }
+        ui.horizontal(|ui| {
+            for (kind, label) in [
+                (LibraryFilterKind::All, "Full library"),
+                (LibraryFilterKind::Favourites, "Favourites"),
+                (LibraryFilterKind::Recent, "Recently launched"),
+            ] {
+                if chip(ui, label, dash.library_filter == kind).clicked() {
+                    dash.library_filter = kind;
+                }
+            }
+        });
+        let cards: Vec<&LibraryCard> = match dash.library_filter {
+            LibraryFilterKind::All => available,
+            LibraryFilterKind::Favourites => available
+                .into_iter()
+                .filter(|card| cx.user.is_favorite(&card.title_id))
+                .collect(),
+            LibraryFilterKind::Recent => cx
+                .user
+                .history
+                .iter()
+                .filter_map(|record| {
+                    available
+                        .iter()
+                        .find(|card| card.title_id == record.title_id)
+                        .copied()
+                })
+                .collect(),
+        };
+        if cards.is_empty() {
+            empty_card(
+                ui,
+                vec2(520.0, 100.0),
+                match dash.library_filter {
+                    LibraryFilterKind::Favourites => {
+                        "Press X on an available game to add it to favourites."
+                    }
+                    LibraryFilterKind::Recent => {
+                        "No launch records for the currently available sources."
+                    }
+                    LibraryFilterKind::All if !cx.authenticated => {
+                        "Offline: enable and refresh installed Steam apps, or sign in to use Xbox streaming."
+                    }
+                    LibraryFilterKind::All if lib.is_loading => "Loading the cloud catalogue…",
+                    LibraryFilterKind::All => "No games are available in the loaded catalogues.",
+                },
+            );
+            if dash.library_filter != LibraryFilterKind::All
+                && row_button(ui, "Show full library", Icon::Library).clicked()
+            {
+                dash.library_filter = LibraryFilterKind::All;
+            }
+            if cx.authenticated && dash.library_filter == LibraryFilterKind::All && !lib.is_loading
+            {
+                catalogue_recovery(ui, dash, cx, actions);
+            }
+        } else {
+            grid_of(ui, dash, cx, &cards, actions);
+        }
+        // Sources other than Xbox Cloud Gaming: below the games, not in front of them.
+        group_label(ui, "More sources");
+        if crate::pc_hosts::available()
+            && row_button(ui, "PC streaming (experimental)", Icon::Monitor).clicked()
+        {
+            dash.pc_panel = true;
+            if cx.settings.pc_streaming_enabled {
+                actions.push(DashAction::Pc(crate::pc_hosts::Command::Load));
+            }
         }
         if !cx.settings.local_steam_enabled {
             if row_button(
@@ -808,65 +869,6 @@ pub fn library(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mu
                     ),
                 );
             }
-        }
-        ui.horizontal(|ui| {
-            for (kind, label) in [
-                (LibraryFilterKind::All, "Full library"),
-                (LibraryFilterKind::Favourites, "Favourites"),
-                (LibraryFilterKind::Recent, "Recently launched"),
-            ] {
-                if chip(ui, label, dash.library_filter == kind).clicked() {
-                    dash.library_filter = kind;
-                }
-            }
-        });
-        let cards: Vec<&LibraryCard> = match dash.library_filter {
-            LibraryFilterKind::All => available,
-            LibraryFilterKind::Favourites => available
-                .into_iter()
-                .filter(|card| cx.user.is_favorite(&card.title_id))
-                .collect(),
-            LibraryFilterKind::Recent => cx
-                .user
-                .history
-                .iter()
-                .filter_map(|record| {
-                    available
-                        .iter()
-                        .find(|card| card.title_id == record.title_id)
-                        .copied()
-                })
-                .collect(),
-        };
-        if cards.is_empty() {
-            empty_card(
-                ui,
-                vec2(520.0, 100.0),
-                match dash.library_filter {
-                    LibraryFilterKind::Favourites => {
-                        "Press X on an available game to add it to favourites."
-                    }
-                    LibraryFilterKind::Recent => {
-                        "No launch records for the currently available sources."
-                    }
-                    LibraryFilterKind::All if !cx.authenticated => {
-                        "Offline: enable and refresh installed Steam apps, or sign in to use Xbox streaming."
-                    }
-                    LibraryFilterKind::All if lib.is_loading => "Loading the cloud catalogue…",
-                    LibraryFilterKind::All => "No games are available in the loaded catalogues.",
-                },
-            );
-            if dash.library_filter != LibraryFilterKind::All
-                && row_button(ui, "Show full library", Icon::Library).clicked()
-            {
-                dash.library_filter = LibraryFilterKind::All;
-            }
-            if cx.authenticated && dash.library_filter == LibraryFilterKind::All && !lib.is_loading
-            {
-                catalogue_recovery(ui, dash, cx, actions);
-            }
-        } else {
-            grid_of(ui, dash, cx, &cards, actions);
         }
     });
     hints(ui, &[("A", "Details"), ("X", "Favourite"), ("Y", "Search")]);
