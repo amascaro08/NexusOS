@@ -4,6 +4,7 @@
 import AVFoundation
 import CoreMedia
 import UIKit
+import VideoToolbox
 
 /// Turns the engine's Annex-B access units into sample buffers for an
 /// `AVSampleBufferDisplayLayer`: hardware decode, shown as soon as decoded (no clock),
@@ -20,6 +21,8 @@ final class H264Renderer {
     private var sps = Data()
     private var pps = Data()
     private var lastKeyframeRequest = Date.distantPast
+    private var pendingCapture: ((CGImage?) -> Void)?
+    private var captureDeadline = Date.distantPast
 
     init() {
         layer.videoGravity = .resizeAspect
@@ -28,6 +31,18 @@ final class H264Renderer {
 
     func enqueue(_ accessUnit: Data) {
         queue.async { [weak self] in self?.process(accessUnit) }
+    }
+
+    /// Grabs a still of the stream: asks for a keyframe and decodes it on the side
+    /// (the display layer's own frames can't be read back). `done` runs on the main queue.
+    func capture(_ done: @escaping (CGImage?) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            pendingCapture = { image in DispatchQueue.main.async { done(image) } }
+            captureDeadline = Date().addingTimeInterval(4)
+            lastKeyframeRequest = .distantPast
+            requestKeyframe()
+        }
     }
 
     func reset() {
@@ -97,6 +112,15 @@ final class H264Renderer {
             return
         }
         guard let sample = Self.makeSample(picture, format: format) else { return }
+        if let done = pendingCapture {
+            if isKeyframe {
+                pendingCapture = nil
+                done(Self.decodeStill(sample, format: format))
+            } else if Date() > captureDeadline {
+                pendingCapture = nil
+                done(nil)
+            }
+        }
 
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed {
@@ -115,6 +139,23 @@ final class H264Renderer {
         guard now.timeIntervalSince(lastKeyframeRequest) > 0.5 else { return }
         lastKeyframeRequest = now
         onNeedsKeyframe?()
+    }
+
+    private static func decodeStill(_ sample: CMSampleBuffer, format: CMVideoFormatDescription) -> CGImage? {
+        var session: VTDecompressionSession?
+        let attributes = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary
+        guard VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: format,
+                                           decoderSpecification: nil, imageBufferAttributes: attributes,
+                                           outputCallback: nil, decompressionSessionOut: &session) == noErr,
+              let session else { return nil }
+        defer { VTDecompressionSessionInvalidate(session) }
+        var image: CGImage?
+        _ = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
+            guard status == noErr, let buffer else { return }
+            VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(session)
+        return image
     }
 
     private static func makeFormat(sps: Data, pps: Data) -> CMVideoFormatDescription? {

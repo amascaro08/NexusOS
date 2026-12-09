@@ -5,6 +5,7 @@ import SwiftUI
 
 @main
 struct NexusOSApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
 
     init() {
@@ -17,6 +18,7 @@ struct NexusOSApp: App {
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.controllers)
+                .environmentObject(model.touchLayouts)
                 .tint(Theme.accentBright)
                 .preferredColorScheme(.dark)
         }
@@ -33,4 +35,70 @@ enum Theme {
     static let card = Color.white.opacity(0.06)
     static let cardBorder = Color.white.opacity(0.10)
     static let warn = Color(red: 0xf2 / 255, green: 0xc0 / 255, blue: 0x6b / 255)
+}
+
+/// Sends an external display (USB-C, AirPlay) its own scene, so the game fills the TV
+/// while the phone becomes the controller.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        if session.role == .windowExternalDisplayNonInteractive {
+            config.delegateClass = ExternalDisplayDelegate.self
+        }
+        return config
+    }
+}
+
+final class ExternalDisplayDelegate: NSObject, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        MainActor.assumeIsolated {
+            guard let model = AppModel.shared else { return }
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: ExternalScreen().environmentObject(model))
+            window.isHidden = false
+            self.window = window
+            model.externalDisplay = true
+        }
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        MainActor.assumeIsolated {
+            AppModel.shared?.externalDisplay = false
+            window = nil
+        }
+    }
+}
+
+/// What the TV shows: the game while streaming, otherwise a calm NexusOS screen.
+struct ExternalScreen: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if model.streaming != nil {
+                VideoView(renderer: model.renderer)
+                if !model.connected {
+                    VStack(spacing: 12) {
+                        ProgressView().controlSize(.large).tint(.white)
+                        Text(model.streaming?.title ?? "").font(.title.bold())
+                        Text(model.status).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                VStack(spacing: 14) {
+                    Image(systemName: "xbox.logo").font(.system(size: 90)).foregroundStyle(Theme.accentBright)
+                    Text("NexusOS").font(.largeTitle.bold())
+                    Text("Pick a game on your phone").foregroundStyle(.secondary)
+                }
+            }
+            ToastView()
+        }
+        .ignoresSafeArea()
+        .preferredColorScheme(.dark)
+    }
 }

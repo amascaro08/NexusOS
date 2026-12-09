@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "0.2.0"
+    MARKETING_VERSION: "0.3.0"
     CURRENT_PROJECT_VERSION: "1"
     # Override on the command line or in Xcode (Signing & Capabilities).
     DEVELOPMENT_TEAM: ""
@@ -76,4 +76,5 @@ targets:
         GCSupportedGameControllers:
           - ProfileName: ExtendedGamepad
         NSLocalNetworkUsageDescription: NexusOS connects to your Xbox on your home network for Remote Play.
+        NSPhotoLibraryAddUsageDescription: NexusOS saves the screenshots you take during a game to your photo library.
         ITSAppUsesNonExemptEncryption: false

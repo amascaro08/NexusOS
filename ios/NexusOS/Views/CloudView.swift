@@ -6,6 +6,7 @@ import SwiftUI
 /// Cloud Gaming: the whole catalogue as a filterable poster grid.
 struct CloudView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var layouts: TouchLayoutStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Binding var showSettings: Bool
     @State private var filter = Filter.all
@@ -19,7 +20,7 @@ struct CloudView: View {
         case .all: model.games
         case .recent: model.recentGames
         case .favourites: model.favouriteGames
-        case .touch: model.games.filter(\.touchReady)
+        case .touch: model.games.filter { layouts.hasCommunityLayout($0) }
         case .category(let c): model.games.filter { $0.categories.contains(c) }
         }
     }

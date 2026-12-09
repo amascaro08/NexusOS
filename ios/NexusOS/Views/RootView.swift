@@ -20,11 +20,93 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background.ignoresSafeArea())
         .animation(.smooth, value: model.auth)
-        .fullScreenCover(item: $model.streaming) { target in
-            StreamScreen(target: target)
-                .environmentObject(model)
-                .environmentObject(model.controllers)
+        .overlay(alignment: .bottomTrailing) {
+            if model.minimized, let target = model.streaming {
+                MiniPlayer(target: target)
+            }
         }
+        .overlay { if model.streaming == nil || model.minimized { ToastView() } }
+        .fullScreenCover(isPresented: Binding(
+            get: { model.streaming != nil && !model.minimized },
+            set: { shown in if !shown, !model.minimized { model.stop() } })) {
+            if let target = model.streaming {
+                StreamScreen(target: target)
+                    .environmentObject(model)
+                    .environmentObject(model.controllers)
+                    .environmentObject(model.touchLayouts)
+            }
+        }
+    }
+}
+
+/// The stream shrunk to a corner while you browse (the queue, your library, friends).
+/// Tap to go back to the game; drag it to any corner.
+struct MiniPlayer: View {
+    @EnvironmentObject private var model: AppModel
+    let target: StreamTarget
+    @State private var corner = Alignment.bottomTrailing
+    @State private var drag = CGSize.zero
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = min(260, geo.size.width * 0.42)
+            card(width: width)
+                .offset(drag)
+                .gesture(DragGesture()
+                    .onChanged { drag = $0.translation }
+                    .onEnded { value in
+                        let end = CGPoint(x: value.predictedEndLocation.x, y: value.predictedEndLocation.y)
+                        let right = end.x > geo.size.width / 2
+                        let bottom = end.y > geo.size.height / 2
+                        withAnimation(.spring(duration: 0.35)) {
+                            corner = bottom ? (right ? .bottomTrailing : .bottomLeading)
+                                : (right ? .topTrailing : .topLeading)
+                            drag = .zero
+                        }
+                    })
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 70)
+        }
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+
+    private func card(width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ZStack {
+                if model.connected && !model.externalDisplay {
+                    VideoView(renderer: model.renderer)
+                } else {
+                    Color.black.overlay {
+                        VStack(spacing: 4) {
+                            ProgressView().tint(.white)
+                            Text(model.queueSeconds > 0 ? "In the queue · \(max(1, (model.queueSeconds + 30) / 60)) min"
+                                 : model.status.isEmpty ? "Connecting…" : model.status)
+                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .frame(width: width, height: width * 9 / 16)
+            .onTapGesture { withAnimation(.smooth) { model.minimized = false } }
+            HStack {
+                Text(target.title).font(.caption.weight(.semibold)).lineLimit(1)
+                Spacer()
+                Button { withAnimation(.smooth) { model.minimized = false } } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                }
+                .accessibilityLabel("Back to the game")
+                Button { model.stop() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("End stream")
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(width: width)
+            .background(.ultraThinMaterial)
+        }
+        .clipShape(.rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.cardBorder))
+        .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
     }
 }
 
@@ -69,6 +151,8 @@ struct MainTabs: View {
                     }
             }
             .environmentObject(model)
+            .environmentObject(model.controllers)
+            .environmentObject(model.touchLayouts)
             .presentationDragIndicator(.visible)
         }
     }

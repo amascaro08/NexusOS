@@ -179,3 +179,11 @@ fn store_logo_is_the_widest_logo_image() {
     );
     assert_eq!(crate::xbox::pick_logo(&serde_json::json!({})), "");
 }
+
+#[test]
+fn network_check_uses_median_and_neighbour_jitter() {
+    let (rtt, jitter) = crate::rtt_and_jitter(&[30.0, 50.0, 40.0, 42.0]);
+    assert_eq!(rtt, 42.0);
+    assert!((jitter - (20.0 + 10.0 + 2.0) / 3.0).abs() < 1e-9);
+    assert_eq!(crate::rtt_and_jitter(&[]), (0.0, 0.0));
+}

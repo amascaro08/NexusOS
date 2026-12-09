@@ -6,6 +6,7 @@ import SwiftUI
 struct GameDetailView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
+    @EnvironmentObject private var layouts: TouchLayoutStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     let game: Game
     @State private var expanded = false
@@ -22,9 +23,11 @@ struct GameDetailView: View {
                     header(width: geo.size.width, compact: compact)
                     VStack(alignment: .leading, spacing: 22) {
                         actions
+                        connectionLine
                         if !controllers.hasController {
                             inputNote
                         }
+                        friendsPlaying
                         if let progress {
                             NavigationLink(value: progress) { progressCard(progress) }
                                 .buttonStyle(.plain)
@@ -43,7 +46,11 @@ struct GameDetailView: View {
         .background(Theme.background)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .onAppear { model.fetchLogo(game) }
+        .onAppear {
+            model.fetchLogo(game)
+            model.checkNetwork()
+            layouts.load(for: game)
+        }
         .toolbar {
             Button { model.toggleFavourite(game) } label: {
                 Image(systemName: model.isFavourite(game) ? "heart.fill" : "heart")
@@ -91,13 +98,63 @@ struct GameDetailView: View {
         }
     }
 
+    /// The pre-launch check: how the connection to the cloud looks right now.
+    private var connectionLine: some View {
+        let n = model.network
+        let color: Color = switch n.quality {
+        case .good: Theme.accentBright
+        case .fair: .secondary
+        case .poor, .offline: Theme.warn
+        }
+        let icon = n.interface == "Cellular" ? "antenna.radiowaves.left.and.right"
+            : n.interface == "offline" ? "wifi.slash" : "wifi"
+        return HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(n.summary)
+            if !n.interface.isEmpty, n.interface != "offline" {
+                Text("· \(n.interface)\(n.constrained ? " (Low Data Mode)" : "")").foregroundStyle(.secondary)
+            }
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(color)
+    }
+
+    /// Which touch layout will appear without a controller.
     private var inputNote: some View {
-        Label(game.touchReady
-              ? "Plays with touch: this game has its own touch controls."
-              : "Best with a controller. NexusOS shows its on-screen controller if none is connected.",
-              systemImage: game.touchReady ? "hand.tap.fill" : "gamecontroller")
+        let layout = layouts.active(for: "game.\(game.id)")
+        let text: String = switch layout.source {
+        case .community: "Touch layout made for this game\(layout.author.isEmpty ? "" : " by \(layout.author)") will appear."
+        case .custom: "Your own touch layout for this game will appear."
+        case .builtin: game.touchReady
+            ? "Xbox's own touch layout only works in Microsoft's apps; NexusOS shows its \(layout.name.lowercased()) layout. You can edit it during play."
+            : "Best with a controller. NexusOS shows its \(layout.name.lowercased()) touch layout if none is connected."
+        }
+        return Label(text, systemImage: layout.source == .builtin ? "gamecontroller" : "hand.tap.fill")
             .font(.footnote)
             .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var friendsPlaying: some View {
+        let playing = model.friends.filter { $0.online && !game.xboxTitleId.isEmpty && $0.playingTitleId == game.xboxTitleId }
+        if !playing.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Friends playing now").font(.headline)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 14) {
+                        ForEach(playing) { f in
+                            NavigationLink(value: f) {
+                                VStack(spacing: 6) {
+                                    Avatar(url: f.picture, size: 48)
+                                    Text(f.name).font(.caption).lineLimit(1).frame(width: 72)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
     }
 
     private func progressCard(_ p: TitleProgress) -> some View {

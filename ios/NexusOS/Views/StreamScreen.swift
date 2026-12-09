@@ -1,6 +1,7 @@
 // NexusOS for iPhone and iPad
 // Copyright (C) NexusOS contributors. Licensed under GPL-3.0-only.
 
+import MediaPlayer
 import SwiftUI
 
 struct VideoView: UIViewRepresentable {
@@ -14,7 +15,9 @@ struct VideoView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: VideoHostView, context: Context) {
-        if view.renderer !== renderer { view.renderer = renderer }
+        // The layer moves between the player, the mini player and an external display;
+        // whichever view is on screen takes it back.
+        if view.renderer !== renderer || renderer.layer.superlayer !== view.layer { view.renderer = renderer }
     }
 }
 
@@ -24,6 +27,7 @@ struct VideoView: UIViewRepresentable {
 struct StreamScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
+    @EnvironmentObject private var layouts: TouchLayoutStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     let target: StreamTarget
 
@@ -32,8 +36,16 @@ struct StreamScreen: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var confirmEnd = false
     @State private var touchHidden = false
+    @State private var showMenu = false
+    /// The layout being edited (nil when playing).
+    @State private var draft: TouchLayout?
+    @State private var selectedControl: String?
+
+    private var layoutKey: String { TouchLayoutStore.key(for: target) }
+    private var layout: TouchLayout { draft ?? layouts.active(for: layoutKey) }
 
     private var showTouch: Bool {
+        if draft != nil { return true }
         guard !touchHidden else { return false }
         switch model.prefs.touchControls {
         case .off: return false
@@ -41,7 +53,6 @@ struct StreamScreen: View {
         case .automatic: return !controllers.hasController
         }
     }
-
 
     var body: some View {
         GeometryReader { geo in
@@ -55,11 +66,12 @@ struct StreamScreen: View {
                     }
                 } else {
                     player
-                    if showTouch && model.connected {
+                    if showTouch && (model.connected || draft != nil) {
                         touchPad(dedicated: false)
                     }
                 }
-                chromeLayer
+                if draft != nil { editorBar } else { chromeLayer }
+                ToastView()
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .background(FoldProbe(info: $fold))
@@ -72,14 +84,31 @@ struct StreamScreen: View {
             showChrome()
             controllers.touch.active = showTouch
             preferLandscape(true)
+            if case .game(let g) = target { layouts.load(for: g) }
         }
-        .onDisappear { preferLandscape(false) }
+        .onDisappear {
+            controllers.touch.active = false
+            controllers.touch.reset()
+            preferLandscape(false)
+        }
         .onChange(of: showTouch) { _, on in
-            controllers.touch.active = on
+            controllers.touch.active = on && draft == nil
             if !on { controllers.touch.reset() }
+        }
+        .onChange(of: draft == nil) { _, playing in
+            controllers.touch.active = playing && showTouch
         }
         .confirmationDialog("End the stream?", isPresented: $confirmEnd) {
             Button("End stream", role: .destructive) { model.stop() }
+        }
+        .sheet(isPresented: $showMenu) {
+            QuickMenu(target: target, touchHidden: $touchHidden, fold: fold,
+                      onEditLayout: { startEditing() }, onEnd: { confirmEnd = true })
+                .environmentObject(model)
+                .environmentObject(controllers)
+                .environmentObject(layouts)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(.regularMaterial)
         }
         .background {
             Button("End stream") { model.stop() }
@@ -92,7 +121,17 @@ struct StreamScreen: View {
 
     private var player: some View {
         ZStack {
-            VideoView(renderer: model.renderer)
+            if model.externalDisplay {
+                VStack(spacing: 10) {
+                    Image(systemName: "tv").font(.system(size: 44)).foregroundStyle(Theme.accentBright)
+                    Text("Playing on your display").font(.headline)
+                    Text(target.title).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(white: 0.05))
+            } else {
+                VideoView(renderer: model.renderer)
+            }
             if !model.connected { connecting }
             if model.prefs.showStats && model.connected { statsOverlay.allowsHitTesting(false) }
         }
@@ -112,6 +151,8 @@ struct StreamScreen: View {
                     statsLine.font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 12) {
+                    Button { showMenu = true } label: { Label("Menu", systemImage: "slider.horizontal.3") }
+                        .buttonStyle(.bordered)
                     Button { touchHidden = false; model.prefs.touchControls = .always } label: {
                         Label("Touch controls", systemImage: "hand.tap")
                     }
@@ -129,11 +170,15 @@ struct StreamScreen: View {
 
     private func touchPad(dedicated: Bool) -> some View {
         TouchController(state: controllers.touch,
+                        layout: layout,
                         opacity: dedicated ? 1 : model.prefs.touchOpacity,
                         scale: model.prefs.touchScale,
                         haptics: model.prefs.hapticFeedback,
-                        dedicated: dedicated)
-            .padding(dedicated ? 0 : 0)
+                        dedicated: dedicated,
+                        editing: draft != nil,
+                        selected: selectedControl,
+                        onSelect: { selectedControl = $0 },
+                        onEdit: { draft = $0 })
     }
 
     private var finished: Bool {
@@ -164,19 +209,29 @@ struct StreamScreen: View {
             }
             VStack(spacing: 20) {
                 if finished {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    Image(systemName: "wifi.exclamationmark")
                         .font(.largeTitle).foregroundStyle(Theme.warn)
                     Text(model.streamError.isEmpty ? "The stream ended." : model.streamError)
                         .multilineTextAlignment(.center)
-                    Button("Close") { model.stop() }
+                    HStack(spacing: 12) {
+                        Button("Close") { model.stop() }
+                            .buttonStyle(.bordered)
+                        Button { model.reconnect(target) } label: {
+                            Label("Reconnect", systemImage: "arrow.clockwise")
+                        }
                         .buttonStyle(.borderedProminent)
+                    }
                 } else {
                     FillingLogo(progress: progress, logo: gameLogo, art: titledArt)
                     VStack(spacing: 6) {
                         Text(target.isCloud ? target.title : "Connecting to \(target.title)")
                             .font(.title3.bold())
                             .multilineTextAlignment(.center)
-                        if !model.status.isEmpty {
+                        if model.lifecycle == "waitingForResources", model.queueSeconds > 0 {
+                            Label(queueText, systemImage: "hourglass")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.accentBright)
+                        } else if !model.status.isEmpty {
                             Text(model.status).font(.subheadline).foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                                 .contentTransition(.opacity)
@@ -184,17 +239,31 @@ struct StreamScreen: View {
                         }
                     }
                     if !controllers.hasController && model.prefs.touchControls != .off {
-                        Label("No controller: on-screen controls will appear", systemImage: "hand.tap")
+                        Label("No controller: \(layout.name.lowercased()) touch controls will appear",
+                              systemImage: "hand.tap")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    Button("Cancel") { model.stop() }
+                    HStack(spacing: 12) {
+                        Button("Cancel") { model.stop() }
+                            .buttonStyle(.bordered)
+                        Button { model.minimized = true } label: {
+                            Label("Browse while waiting", systemImage: "pip.enter")
+                        }
                         .buttonStyle(.bordered)
+                    }
                 }
             }
             .padding(28)
-            .frame(maxWidth: 440)
+            .frame(maxWidth: 460)
             .padding()
         }
+    }
+
+    private var queueText: String {
+        let s = model.queueSeconds
+        if s < 60 { return "In the queue · under a minute" }
+        let m = (s + 30) / 60
+        return "In the queue · about \(m) minute\(m == 1 ? "" : "s")"
     }
 
     /// The game's own logo (Microsoft Store), once fetched.
@@ -213,42 +282,146 @@ struct StreamScreen: View {
     private var chromeLayer: some View {
         VStack {
             if chromeVisible || !model.connected {
-                Menu {
-                    Button { model.prefs.showStats.toggle() } label: {
-                        Label(model.prefs.showStats ? "Hide statistics" : "Show statistics", systemImage: "chart.bar")
-                    }
-                    if model.prefs.touchControls != .off {
-                        Button { touchHidden.toggle() } label: {
-                            Label(touchHidden ? "Show touch controls" : "Hide touch controls", systemImage: "hand.tap")
+                HStack(spacing: 8) {
+                    Button { showMenu = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "slider.horizontal.3")
+                            Text(target.title).lineLimit(1)
                         }
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: .capsule)
                     }
-                    if fold.posture == .partiallyOpen {
-                        Button { model.prefs.foldSplit.toggle() } label: {
-                            Label(model.prefs.foldSplit ? "Use the whole screen" : "Split at the fold", systemImage: "rectangle.split.1x2")
-                        }
+                    Button { model.minimized = true } label: {
+                        Image(systemName: "pip.enter")
+                            .font(.footnote.weight(.semibold))
+                            .padding(9)
+                            .background(.ultraThinMaterial, in: .circle)
                     }
-                    if fold.posture != .none {
-                        Text(fold.summary)
-                    }
-                    Divider()
-                    Button(role: .destructive) { confirmEnd = true } label: {
-                        Label("End stream", systemImage: "xmark.circle")
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.down")
-                        Text(target.title).lineLimit(1)
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: .capsule)
+                    .accessibilityLabel("Shrink the player")
                 }
+                .buttonStyle(.plain)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .padding(.top, 10)
             }
             Spacer()
         }
         .animation(.smooth, value: chromeVisible)
+    }
+
+    // MARK: Layout editor
+
+    private func startEditing() {
+        showMenu = false
+        selectedControl = nil
+        draft = layouts.active(for: layoutKey)
+    }
+
+    private var selectedIndex: Int? {
+        guard let id = selectedControl else { return nil }
+        return draft?.controls.firstIndex { $0.id == id }
+    }
+
+    private var editorBar: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button("Cancel") { draft = nil; selectedControl = nil }
+                    .buttonStyle(.bordered)
+                Menu {
+                    Section("Add a button") {
+                        ForEach(TouchAction.addable, id: \.0) { action in
+                            Button(action.1) { addControl(.button, actions: [action.0]) }
+                        }
+                    }
+                    Button("Stick") { addControl(.stick, actions: []) }
+                    Button("D-pad") { addControl(.dpad, actions: []) }
+                    Button("Look pad (swipe to aim)") { addControl(.touchpad, actions: []) }
+                } label: {
+                    Label("Add", systemImage: "plus")
+                }
+                .buttonStyle(.bordered)
+                Menu {
+                    ForEach(TouchLayout.builtins) { preset in
+                        Button("Start from \(preset.name)") { draft = preset; selectedControl = nil }
+                    }
+                    if layouts.custom(for: layoutKey) != nil {
+                        Button("Delete my layout", role: .destructive) {
+                            layouts.deleteCustom(for: layoutKey)
+                            draft = nil
+                        }
+                    }
+                } label: {
+                    Label("Reset", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.bordered)
+                Button("Save") {
+                    if let draft { layouts.saveCustom(draft, for: layoutKey) }
+                    draft = nil
+                    selectedControl = nil
+                    model.show(Toast(icon: "hand.tap.fill", title: "Layout saved for \(target.title)"))
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(8)
+            .background(.ultraThinMaterial, in: .capsule)
+
+            if let i = selectedIndex, let control = draft?.controls[i] {
+                HStack(spacing: 14) {
+                    Text(controlName(control)).font(.footnote.weight(.semibold)).lineLimit(1)
+                    Slider(value: Binding(get: { draft?.controls[i].size ?? 60 },
+                                          set: { draft?.controls[i].size = $0 }),
+                           in: 32...260)
+                        .frame(width: 160)
+                    if control.kind == .button {
+                        Toggle("Latch", isOn: Binding(get: { draft?.controls[i].toggle ?? false },
+                                                      set: { draft?.controls[i].toggle = $0 }))
+                            .toggleStyle(.button)
+                    }
+                    Button(control.hidden ? "Show" : "Hide") { draft?.controls[i].hidden.toggle() }
+                    Button(role: .destructive) {
+                        draft?.controls.remove(at: i)
+                        selectedControl = nil
+                    } label: { Image(systemName: "trash") }
+                }
+                .font(.footnote)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: .capsule)
+            } else {
+                Text("Drag controls to move them. Tap one to resize or hide it.")
+                    .font(.caption)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: .capsule)
+            }
+            Spacer()
+        }
+        .padding(.top, 10)
+        .buttonStyle(.bordered)
+    }
+
+    private func controlName(_ c: TouchControl) -> String {
+        switch c.kind {
+        case .stick: c.output == "rightJoystick" ? "Right stick" : "Left stick"
+        case .dpad: "D-pad"
+        case .touchpad: "Look pad"
+        case .button:
+            TouchAction.addable.first { $0.0 == c.actions.first }?.1
+                ?? (c.layers.isEmpty ? "Button" : "Layer switch")
+        }
+    }
+
+    private func addControl(_ kind: TouchControl.Kind, actions: [String]) {
+        let size: Double = switch kind {
+        case .stick: 124
+        case .dpad: 110
+        case .touchpad: 200
+        case .button: 60
+        }
+        let control = TouchControl(kind: kind, anchor: .bottomCenter, x: 0, y: -170, size: size,
+                                   aspect: kind == .touchpad ? 0.8 : 1, actions: actions,
+                                   output: kind == .stick || kind == .touchpad ? "rightJoystick" : "")
+        draft?.controls.append(control)
+        selectedControl = control.id
     }
 
     private var statsLine: Text {
@@ -287,6 +460,291 @@ struct StreamScreen: View {
         guard UIDevice.current.userInterfaceIdiom == .phone, sizeClass != .regular,
               let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscape : .allButUpsideDown)) { _ in }
+    }
+}
+
+// MARK: - Quick menu
+
+/// Everything you might want mid-game, without ending the stream.
+struct QuickMenu: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var controllers: ControllerInput
+    @EnvironmentObject private var layouts: TouchLayoutStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let target: StreamTarget
+    @Binding var touchHidden: Bool
+    let fold: FoldInfo
+    var onEditLayout: () -> Void
+    var onEnd: () -> Void
+    @State private var startedQuality: StreamPrefs.Quality?
+
+    private var key: String { TouchLayoutStore.key(for: target) }
+    private var game: Game? {
+        switch target {
+        case .game(let g): g
+        case .console: nil
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 10) {
+                        actionButton("Screenshot", "camera.fill") {
+                            dismiss()
+                            Task { try? await Task.sleep(for: .milliseconds(350)); model.screenshot() }
+                        }
+                        actionButton("Mini player", "pip.enter") {
+                            dismiss()
+                            model.minimized = true
+                        }
+                        actionButton("End", "xmark.circle.fill", destructive: true) {
+                            dismiss()
+                            onEnd()
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                    if model.connected {
+                        LabeledContent("Connection") {
+                            Text(String(format: "%.0f fps · %.1f Mbps · %.0f ms",
+                                        model.stats.fps, Double(model.stats.bitrateKbps) / 1000, model.stats.rttMs))
+                                .monospacedDigit()
+                        }
+                    }
+                    Toggle("Show statistics on screen", isOn: $model.prefs.showStats)
+                }
+
+                Section {
+                    Picker("Picture", selection: Binding(
+                        get: { model.prefs.quality },
+                        set: { model.prefs.apply($0, wide: UIDevice.current.userInterfaceIdiom == .pad || sizeClass == .regular) })) {
+                        ForEach(StreamPrefs.Quality.allCases) { q in
+                            VStack(alignment: .leading) {
+                                Text(q.label)
+                                Text(q.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .tag(q)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    if let startedQuality, startedQuality != model.prefs.quality {
+                        Button {
+                            dismiss()
+                            model.reconnect(target)
+                        } label: {
+                            Label("Restart the stream to apply", systemImage: "arrow.clockwise")
+                        }
+                    }
+                } header: {
+                    Text("Picture")
+                }
+
+                Section("Volume") {
+                    SystemVolumeSlider().frame(height: 34)
+                }
+
+                touchSection
+
+                Section {
+                    Picker("Gyro", selection: $model.prefs.gyroMode) {
+                        ForEach(GyroMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    if model.prefs.gyroMode != .off {
+                        LabeledContent("Gyro speed") {
+                            Slider(value: $model.prefs.gyroSensitivity, in: 0.3...3).frame(maxWidth: 200)
+                        }
+                        if model.prefs.gyroMode != .steer {
+                            Toggle("Invert vertical gyro", isOn: $model.prefs.invertGyroY)
+                        }
+                    }
+                } header: {
+                    Text("Motion")
+                } footer: {
+                    Text("Tilt the phone to aim (or steer). Works with a controller too.")
+                }
+
+                if let game {
+                    friendsSection(game)
+                    achievementsSection(game)
+                }
+
+                if fold.posture != .none {
+                    Section("iPhone Duo") {
+                        Toggle("Split the screen at the fold", isOn: $model.prefs.foldSplit)
+                        Text(fold.summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle(target.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .scrollContentBackground(.hidden)
+        }
+        .onAppear {
+            if startedQuality == nil { startedQuality = model.prefs.quality }
+            if let game, !game.xboxTitleId.isEmpty { model.loadAchievements(for: game.xboxTitleId) }
+        }
+    }
+
+    private func actionButton(_ title: String, _ icon: String, destructive: Bool = false,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.title3)
+                Text(title).font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .foregroundStyle(destructive ? Color.red : Color.primary)
+            .background(Theme.card, in: .rect(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var touchSection: some View {
+        let active = layouts.active(for: key)
+        Section {
+            Toggle("Touch controls", isOn: Binding(get: { !touchHidden && model.prefs.touchControls != .off },
+                                                   set: { on in
+                                                       touchHidden = !on
+                                                       if on, model.prefs.touchControls == .off { model.prefs.touchControls = .always }
+                                                   }))
+            ForEach(layouts.available(for: key)) { layout in
+                Button {
+                    layouts.choose(layout, for: key)
+                    touchHidden = false
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(layout.name).foregroundStyle(.primary)
+                            Text(sourceText(layout)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if layout.id == active.id {
+                            Image(systemName: "checkmark").foregroundStyle(Theme.accentBright)
+                        }
+                    }
+                }
+            }
+            Button { onEditLayout() } label: {
+                Label("Edit layout for this game", systemImage: "square.and.pencil")
+            }
+            LabeledContent("Opacity") {
+                Slider(value: $model.prefs.touchOpacity, in: 0.2...1).frame(maxWidth: 200)
+            }
+            LabeledContent("Look speed") {
+                Slider(value: $model.prefs.lookSensitivity, in: 0.3...3).frame(maxWidth: 200)
+            }
+        } header: {
+            Text("Touch controls")
+        } footer: {
+            if game?.touchReady == true && !layouts.available(for: key).contains(where: { $0.source == .community }) {
+                Text("Xbox lists this game as touch-ready, but its official layout only works in Microsoft's apps. Pick a preset or make your own.")
+            }
+        }
+    }
+
+    private func sourceText(_ layout: TouchLayout) -> String {
+        switch layout.source {
+        case .builtin: "NexusOS preset"
+        case .custom: "Your layout"
+        case .community: layout.author.isEmpty ? "Made for this game (Better xCloud community)"
+            : "Made for this game by \(layout.author) (Better xCloud community)"
+        }
+    }
+
+    @ViewBuilder private func friendsSection(_ game: Game) -> some View {
+        let playing = model.friends.filter { $0.online && !game.xboxTitleId.isEmpty && $0.playingTitleId == game.xboxTitleId }
+        if !playing.isEmpty {
+            Section("Friends playing this") {
+                ForEach(playing) { f in
+                    HStack(spacing: 10) {
+                        Avatar(url: f.picture, size: 30)
+                        VStack(alignment: .leading) {
+                            Text(f.name)
+                            Text(f.presence).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func achievementsSection(_ game: Game) -> some View {
+        let items = model.achievements[game.xboxTitleId] ?? []
+        if !items.isEmpty {
+            let unlocked = items.filter(\.unlocked).count
+            Section("Achievements · \(unlocked) of \(items.count)") {
+                ForEach(items.sorted { ($0.unlocked ? 1 : 0, $0.name) < ($1.unlocked ? 1 : 0, $1.name) }.prefix(25)) { a in
+                    HStack(spacing: 10) {
+                        Image(systemName: a.unlocked ? "trophy.fill" : "trophy")
+                            .foregroundStyle(a.unlocked ? Theme.accentBright : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(a.secret && !a.unlocked ? "Secret achievement" : a.name)
+                            if !(a.secret && !a.unlocked) {
+                                Text(a.details).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        Spacer()
+                        Text("\(a.gamerscore) G").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The system volume slider (apps can't set the volume any other way).
+struct SystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.tintColor = UIColor(Theme.accentBright)
+        return view
+    }
+    func updateUIView(_ view: MPVolumeView, context: Context) {}
+}
+
+/// Toasts (achievements, screenshots, battery) over whatever is on screen.
+struct ToastView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack {
+            if let toast = model.toast {
+                HStack(spacing: 12) {
+                    if !toast.image.isEmpty {
+                        Art(url: toast.image, width: 80)
+                            .frame(width: 40, height: 40)
+                            .clipShape(.rect(cornerRadius: 8))
+                    } else {
+                        Image(systemName: toast.icon)
+                            .font(.title3)
+                            .foregroundStyle(Theme.accentBright)
+                            .frame(width: 40, height: 40)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(toast.title).font(.subheadline.weight(.semibold))
+                        if !toast.detail.isEmpty {
+                            Text(toast.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(.ultraThickMaterial, in: .capsule)
+                .overlay(Capsule().stroke(Theme.accentBright.opacity(0.4)))
+                .padding(.top, 14)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .onTapGesture { model.toast = nil }
+            }
+            Spacer()
+        }
+        .animation(.spring(duration: 0.4), value: model.toast)
     }
 }
 

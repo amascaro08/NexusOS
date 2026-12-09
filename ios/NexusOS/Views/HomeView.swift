@@ -6,16 +6,45 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
+    @EnvironmentObject private var layouts: TouchLayoutStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Binding var showSettings: Bool
 
     private var compact: Bool { sizeClass != .regular }
+
+    private func reconnectCard(_ target: StreamTarget) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.title2)
+                .foregroundStyle(Theme.warn)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Connection lost").font(.headline)
+                Text(target.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button { model.reconnect(target) } label: {
+                Label("Reconnect", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.borderedProminent)
+            Button { model.dropped = nil } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Dismiss")
+        }
+        .padding(16)
+        .background(Theme.card, in: .rect(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.cardBorder))
+        .padding(.horizontal)
+    }
 
     var body: some View {
         GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     hero(width: geo.size.width)
+                    if let dropped = model.dropped, model.streaming == nil,
+                       Date().timeIntervalSince(dropped.at) < 15 * 60 {
+                        reconnectCard(dropped.target)
+                    }
                     consoleStrip
                     if !model.recentGames.isEmpty {
                         GameShelf(title: "Jump back in", games: Array(model.recentGames.prefix(20)),
@@ -27,10 +56,10 @@ struct HomeView: View {
                                   width: posterWidth(for: geo.size.width, compact: compact))
                     }
                     if !controllers.hasController {
-                        let touch = model.games.filter(\.touchReady)
+                        let touch = model.games.filter { layouts.hasCommunityLayout($0) }
                         if !touch.isEmpty {
                             GameShelf(title: "Play with touch",
-                                      subtitle: "These games have their own touch controls.",
+                                      subtitle: "Touch layouts made for these games.",
                                       games: Array(touch.prefix(24)),
                                       width: posterWidth(for: geo.size.width, compact: compact))
                         }
@@ -134,6 +163,7 @@ struct HomeView: View {
 /// One featured game: full-bleed art, title, Play and Details.
 struct HeroCard: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var layouts: TouchLayoutStore
     let game: Game
     let compact: Bool
     var greeting: String?
@@ -169,7 +199,7 @@ struct HeroCard: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
-                    if game.touchReady {
+                    if layouts.hasCommunityLayout(game) {
                         Image(systemName: "hand.tap.fill")
                             .foregroundStyle(.secondary)
                             .accessibilityLabel("Touch controls")

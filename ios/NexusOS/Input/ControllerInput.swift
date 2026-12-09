@@ -1,13 +1,11 @@
 // NexusOS for iPhone and iPad
 // Copyright (C) NexusOS contributors. Licensed under GPL-3.0-only.
 
+import CoreMotion
 import GameController
 import simd
 import UIKit
 
-/// Game controllers (Xbox, DualSense, MFi and clip-on phone controllers such as
-/// Backbone or Kishi). Sampled once per display refresh while streaming — up to 120 Hz
-/// on ProMotion iPhones and iPads — and sent to the engine.
 /// The on-screen controller's live state. Written by touch handlers, read by the
 /// sampling loop; not observable, so presses don't redraw SwiftUI.
 final class TouchPadState {
@@ -16,6 +14,11 @@ final class TouchPadState {
     var right = SIMD2<Float>(0, 0)
     var leftTrigger: Float = 0
     var rightTrigger: Float = 0
+    /// Touchpad finger travel since the last sample (points, up = +y), per stick.
+    var lookLeft = SIMD2<Float>(0, 0)
+    var lookRight = SIMD2<Float>(0, 0)
+    /// Gyro the current layout (or one of its layers) asks for.
+    var layoutGyro: GyroSpec?
     /// Whether the on-screen controller is shown (and so should be sent).
     var active = false
 
@@ -25,17 +28,69 @@ final class TouchPadState {
         right = .zero
         leftTrigger = 0
         rightTrigger = 0
+        lookLeft = .zero
+        lookRight = .zero
     }
 }
 
+/// How the gyroscope is used (besides what a touch layout asks for).
+enum GyroMode: String, Codable, CaseIterable, Identifiable {
+    case off, aim, aimWhileAiming, steer
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .aim: "Aim (always)"
+        case .aimWhileAiming: "Aim while holding LT"
+        case .steer: "Tilt to steer"
+        }
+    }
+}
+
+/// Settings the sampling loop reads every frame.
+struct InputTuning: Equatable {
+    var gyroMode = GyroMode.off
+    var gyroSensitivity: Float = 1
+    var invertGyroY = false
+    var lookSensitivity: Float = 1
+    /// Physical button → button it sends.
+    var remap: [String: String] = [:]
+}
+
+/// A connected controller, for the UI.
+struct PadInfo: Identifiable, Equatable {
+    let id: ObjectIdentifier
+    let name: String
+    /// 0…1, or nil when the controller doesn't report it.
+    let battery: Float?
+    let charging: Bool
+    /// SF Symbols for the face buttons as printed on this controller.
+    let glyphs: [String]
+    let hasHaptics: Bool
+}
+
+/// Game controllers (Xbox, DualSense, MFi and clip-on phone controllers such as
+/// Backbone or Kishi), the on-screen controller, touchpad look and gyro aim.
+/// Sampled once per display refresh while streaming — up to 120 Hz on ProMotion.
 @MainActor
 final class ControllerInput: ObservableObject {
-    @Published private(set) var names: [String] = []
+    @Published private(set) var pads: [PadInfo] = []
     weak var engine: NexusEngine?
     let touch = TouchPadState()
+    var tuning = InputTuning()
 
     private var link: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
+    private var batteryTimer: Timer?
+    private let motion = CMMotionManager()
+    private var gyroIdleSince: CFTimeInterval = 0
+    private var lastSample: CFTimeInterval = 0
+    private var remapTable: [(PadButtons, PadButtons)] = []
+    private var remapSource: [String: String] = [:]
+
+    var names: [String] { pads.map(\.name) }
+    var hasController: Bool { !pads.isEmpty }
+    var gyroAvailable: Bool { motion.isDeviceMotionAvailable }
 
     init() {
         let center = NotificationCenter.default
@@ -45,19 +100,30 @@ final class ControllerInput: ObservableObject {
             })
         }
         refresh()
+        batteryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
     }
-
-    var hasController: Bool { !names.isEmpty }
 
     func refresh() {
         let pads = GCController.controllers().filter { $0.extendedGamepad != nil }
-        names = pads.map { $0.vendorName ?? "Controller" }
+        let info = pads.map { pad -> PadInfo in
+            let g = pad.extendedGamepad!
+            let battery = pad.battery
+            let level: Float? = battery.flatMap { $0.batteryState == .unknown && $0.batteryLevel == 0 ? nil : $0.batteryLevel }
+            return PadInfo(id: ObjectIdentifier(pad), name: pad.vendorName ?? "Controller",
+                           battery: level, charging: battery?.batteryState == .charging,
+                           glyphs: [g.buttonA, g.buttonB, g.buttonX, g.buttonY].map { $0.sfSymbolsName ?? "circle" },
+                           hasHaptics: pad.haptics != nil)
+        }
+        if info != self.pads { self.pads = info }
         if link != nil { claimSystemButtons() }
     }
 
     func start() {
         guard link == nil else { return }
         claimSystemButtons()
+        lastSample = CACurrentMediaTime()
         let link = CADisplayLink(target: DisplayTarget(self), selector: #selector(DisplayTarget.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -68,6 +134,7 @@ final class ControllerInput: ObservableObject {
         link?.invalidate()
         link = nil
         touch.reset()
+        motion.stopDeviceMotionUpdates()
         for pad in GCController.controllers() {
             pad.extendedGamepad?.buttonHome?.preferredSystemGestureState = .enabled
             pad.extendedGamepad?.buttonMenu.preferredSystemGestureState = .enabled
@@ -82,12 +149,57 @@ final class ControllerInput: ObservableObject {
         }
     }
 
+    // MARK: Remapping
+
+    static let remappable: [(String, String, PadButtons)] = [
+        ("gamepadA", "A", .a), ("gamepadB", "B", .b), ("gamepadX", "X", .x), ("gamepadY", "Y", .y),
+        ("leftBumper", "LB", .leftShoulder), ("rightBumper", "RB", .rightShoulder),
+        ("leftThumb", "Left stick click", .leftThumb), ("rightThumb", "Right stick click", .rightThumb),
+        ("view", "View", .view), ("menu", "Menu", .menu),
+        ("dPadUp", "D-pad up", .dpadUp), ("dPadDown", "D-pad down", .dpadDown),
+        ("dPadLeft", "D-pad left", .dpadLeft), ("dPadRight", "D-pad right", .dpadRight),
+    ]
+
+    private func remapped(_ b: PadButtons) -> PadButtons {
+        if remapSource != tuning.remap {
+            remapSource = tuning.remap
+            let bits = Dictionary(uniqueKeysWithValues: Self.remappable.map { ($0.0, $0.2) })
+            remapTable = tuning.remap.compactMap { from, to in
+                guard let f = bits[from], let t = bits[to], f != t else { return nil }
+                return (f, t)
+            }
+        }
+        guard !remapTable.isEmpty else { return b }
+        var out = b
+        for (from, _) in remapTable { out.remove(from) }
+        for (from, to) in remapTable where b.contains(from) { out.insert(to) }
+        return out
+    }
+
+    // MARK: Sampling
+
     fileprivate func sample() {
         guard let engine else { return }
+        let now = CACurrentMediaTime()
+        let dt = Float(min(max(now - lastSample, 1.0 / 240), 0.1))
+        lastSample = now
+
+        // Touchpad look: finger speed → stick deflection.
+        let gain = 0.0025 * tuning.lookSensitivity / dt / 10
+        let lookL = clampStick(touch.lookLeft * gain)
+        let lookR = clampStick(touch.lookRight * gain)
+        touch.lookLeft = .zero
+        touch.lookRight = .zero
+
         let pads = GCController.controllers().compactMap(\.extendedGamepad)
+        let padLT = pads.first?.leftTrigger.value ?? 0
+        let gyro = gyroOutput(aiming: max(padLT, touch.active ? touch.leftTrigger : 0) > 0.3)
+
         if pads.isEmpty, touch.active {
-            engine.gamepad(index: 0, buttons: touch.buttons.rawValue, left: touch.left,
-                           right: touch.right, leftTrigger: touch.leftTrigger,
+            var left = touch.left + lookL, right = touch.right + lookR
+            apply(gyro, &left, &right)
+            engine.gamepad(index: 0, buttons: touch.buttons.rawValue, left: clampStick(left),
+                           right: clampStick(right), leftTrigger: touch.leftTrigger,
                            rightTrigger: touch.rightTrigger)
             return
         }
@@ -108,21 +220,90 @@ final class ControllerInput: ObservableObject {
             if pad.buttonMenu.isPressed { b.insert(.menu) }
             if pad.buttonOptions?.isPressed == true { b.insert(.view) }
             if pad.buttonHome?.isPressed == true { b.insert(.nexus) }
+            b = remapped(b)
             var left = SIMD2(pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value)
             var right = SIMD2(pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value)
             var lt = pad.leftTrigger.value
             var rt = pad.rightTrigger.value
-            // Player one's pad also carries the on-screen controller when it is shown.
-            if index == 0, touch.active {
-                b.formUnion(touch.buttons)
-                if simd_length(touch.left) > simd_length(left) { left = touch.left }
-                if simd_length(touch.right) > simd_length(right) { right = touch.right }
-                lt = max(lt, touch.leftTrigger)
-                rt = max(rt, touch.rightTrigger)
+            if index == 0 {
+                // Player one also carries the on-screen controller, look and gyro.
+                if touch.active {
+                    b.formUnion(touch.buttons)
+                    if simd_length(touch.left) > simd_length(left) { left = touch.left }
+                    if simd_length(touch.right) > simd_length(right) { right = touch.right }
+                    lt = max(lt, touch.leftTrigger)
+                    rt = max(rt, touch.rightTrigger)
+                    left += lookL
+                    right += lookR
+                }
+                apply(gyro, &left, &right)
             }
-            engine.gamepad(index: index, buttons: b.rawValue, left: left, right: right,
+            engine.gamepad(index: index, buttons: b.rawValue, left: clampStick(left), right: clampStick(right),
                            leftTrigger: lt, rightTrigger: rt)
         }
+    }
+
+    private func clampStick(_ v: SIMD2<Float>) -> SIMD2<Float> {
+        simd_length(v) > 1 ? simd_normalize(v) : v
+    }
+
+    private struct GyroSample {
+        var output = "rightJoystick"
+        var value = SIMD2<Float>.zero
+    }
+
+    private func apply(_ gyro: GyroSample?, _ left: inout SIMD2<Float>, _ right: inout SIMD2<Float>) {
+        guard let gyro else { return }
+        if gyro.output == "leftJoystick" { left += gyro.value } else { right += gyro.value }
+    }
+
+    /// Reads the gyroscope when the layout or the gyro setting wants it.
+    private func gyroOutput(aiming: Bool) -> GyroSample? {
+        var spec: GyroSpec?
+        if touch.active, let g = touch.layoutGyro { spec = g }
+        switch tuning.gyroMode {
+        case .off: break
+        case .aim: spec = spec ?? GyroSpec()
+        case .aimWhileAiming: if aiming { spec = spec ?? GyroSpec() }
+        case .steer: spec = GyroSpec(output: "leftJoystick", sensitivity: 1, horizontalOnly: true)
+        }
+        let now = CACurrentMediaTime()
+        guard let spec, motion.isDeviceMotionAvailable else {
+            // Keep the sensor warm briefly so aim-while-holding starts instantly.
+            if motion.isDeviceMotionActive, now - gyroIdleSince > 3 { motion.stopDeviceMotionUpdates() }
+            return nil
+        }
+        gyroIdleSince = now
+        if !motion.isDeviceMotionActive {
+            motion.deviceMotionUpdateInterval = 1.0 / 120
+            motion.startDeviceMotionUpdates()
+        }
+        guard let m = motion.deviceMotion else { return nil }
+        let orientation = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.effectiveGeometry.interfaceOrientation ?? .landscapeRight
+        // Screen axes in device coordinates.
+        let (up, rightAxis): (SIMD3<Double>, SIMD3<Double>) = switch orientation {
+        case .landscapeRight: ([1, 0, 0], [0, -1, 0])
+        case .landscapeLeft: ([-1, 0, 0], [0, 1, 0])
+        case .portraitUpsideDown: ([0, -1, 0], [-1, 0, 0])
+        default: ([0, 1, 0], [1, 0, 0])
+        }
+        if spec.horizontalOnly {
+            // Steering: the phone's roll, like a wheel. ±35° is full lock.
+            let g = SIMD3(m.gravity.x, m.gravity.y, m.gravity.z)
+            let x = Float(simd_dot(g, rightAxis) / sin(35 * Double.pi / 180))
+            return GyroSample(output: spec.output, value: [min(max(x, -1), 1), 0])
+        }
+        let r = SIMD3(m.rotationRate.x, m.rotationRate.y, m.rotationRate.z)
+        // Turning right is a negative turn about the screen's up axis; tipping the top
+        // edge away (looking up) is a negative turn about its right axis.
+        var x = -simd_dot(r, up)
+        var y = -simd_dot(r, rightAxis)
+        let deadzone = 0.02
+        x = abs(x) < deadzone ? 0 : x
+        y = abs(y) < deadzone ? 0 : y
+        if tuning.invertGyroY { y = -y }
+        let k = Float(0.45) * Float(spec.sensitivity) * tuning.gyroSensitivity
+        return GyroSample(output: spec.output, value: [Float(x) * k, Float(y) * k])
     }
 }
 

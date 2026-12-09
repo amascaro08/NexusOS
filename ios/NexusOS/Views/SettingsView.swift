@@ -5,6 +5,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var controllers: ControllerInput
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var confirmSignOut = false
 
@@ -68,6 +69,57 @@ struct SettingsView: View {
             }
 
             Section {
+                if controllers.pads.isEmpty {
+                    Text("No controller connected. Pair one in the Bluetooth settings, or clip your phone into a Backbone or Kishi.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(controllers.pads) { pad in
+                    HStack(spacing: 12) {
+                        Image(systemName: "gamecontroller.fill").foregroundStyle(Theme.accentBright)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(pad.name)
+                            HStack(spacing: 4) {
+                                ForEach(pad.glyphs, id: \.self) { Image(systemName: $0) }
+                            }
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let level = pad.battery {
+                            Label("\(Int(level * 100))%", systemImage: batteryIcon(level, charging: pad.charging))
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(level < 0.15 && !pad.charging ? Theme.warn : .secondary)
+                        }
+                    }
+                }
+                NavigationLink("Remap buttons") { RemapView() }
+                Toggle("Controller vibration", isOn: $model.prefs.rumbleController)
+                Toggle("Phone vibration when playing by touch", isOn: $model.prefs.rumblePhone)
+            } header: {
+                Text("Controllers")
+            } footer: {
+                Text("Remapping applies to every physical controller. The game's rumble plays on controllers with motors.")
+            }
+
+            Section {
+                Picker("Gyro", selection: $model.prefs.gyroMode) {
+                    ForEach(GyroMode.allCases) { Text($0.label).tag($0) }
+                }
+                if model.prefs.gyroMode != .off {
+                    LabeledContent("Gyro speed") {
+                        Slider(value: $model.prefs.gyroSensitivity, in: 0.3...3).frame(maxWidth: 220)
+                    }
+                    Toggle("Invert vertical gyro", isOn: $model.prefs.invertGyroY)
+                }
+                LabeledContent("Touch look speed") {
+                    Slider(value: $model.prefs.lookSensitivity, in: 0.3...3).frame(maxWidth: 220)
+                }
+            } header: {
+                Text("Aiming")
+            } footer: {
+                Text("Gyro aims by tilting the phone, with touch or a controller. Some touch layouts turn it on for you while aiming.")
+            }
+
+            Section {
                 Toggle("Only games I can play", isOn: $model.prefs.ownedOnly)
             } header: {
                 Text("Cloud Gaming")
@@ -78,6 +130,7 @@ struct SettingsView: View {
             Section("Display") {
                 Toggle("Show stream statistics", isOn: $model.prefs.showStats)
                 Toggle("Haptic feedback", isOn: $model.prefs.hapticFeedback)
+                Toggle("Announce achievements while playing", isOn: $model.prefs.achievementToasts)
             }
 
             Section("Account") {
@@ -96,11 +149,54 @@ struct SettingsView: View {
             Section("About") {
                 LabeledContent("App", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 LabeledContent("Engine", value: model.engineVersion)
+                Text("Per-game touch layouts come from the Better xCloud community project (MIT licence).")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Settings")
         .confirmationDialog("Sign out of NexusOS?", isPresented: $confirmSignOut) {
             Button("Sign out", role: .destructive) { model.signOut() }
         }
+    }
+}
+
+private func batteryIcon(_ level: Float, charging: Bool) -> String {
+    if charging { return "battery.100.bolt" }
+    switch level {
+    case ..<0.15: return "battery.0"
+    case ..<0.4: return "battery.25"
+    case ..<0.65: return "battery.50"
+    case ..<0.9: return "battery.75"
+    default: return "battery.100"
+    }
+}
+
+/// Swap what physical buttons send (e.g. A and B for Nintendo-style controllers).
+struct RemapView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(ControllerInput.remappable, id: \.0) { button in
+                    Picker(button.1, selection: Binding(
+                        get: { model.prefs.remap[button.0] ?? button.0 },
+                        set: { model.prefs.remap[button.0] = $0 == button.0 ? nil : $0 })) {
+                        ForEach(ControllerInput.remappable, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                }
+            } footer: {
+                Text("Each button on the left sends the button you pick.")
+            }
+            Section {
+                Button("Swap A and B") {
+                    model.prefs.remap["gamepadA"] = "gamepadB"
+                    model.prefs.remap["gamepadB"] = "gamepadA"
+                }
+                Button("Reset to default", role: .destructive) { model.prefs.remap = [:] }
+                    .disabled(model.prefs.remap.isEmpty)
+            }
+        }
+        .navigationTitle("Remap buttons")
     }
 }

@@ -25,7 +25,9 @@ use nexus_proto::input::models::{GamepadButtons, GamepadInputFrame, Vec2};
 use nexus_proto::streaming_config::StreamingConfig;
 use nexus_proto::streaming_types::StreamingStatsSnapshot;
 use nexus_stream::decode_thread::SubmitOutcome;
-use nexus_stream::orchestrator::{RuntimeSignal, StreamController, StreamSettings};
+use nexus_stream::orchestrator::{
+    OrchestratorEvent, RuntimeSignal, StreamController, StreamSettings,
+};
 use nexus_stream::pipeline::{AuSink, NativeMediaPipeline, PipelineEvent};
 use nexus_webrtc::native::WebRtcTransport;
 use nexus_webrtc::{ConfigurableMediaSink, MediaSink, Transport};
@@ -375,6 +377,7 @@ impl Inner {
                 }
                 self.controller.set_settings(s.clone());
             }
+            "networkCheck" => self.network_check(),
             "prewarm" => {
                 if !self.controller.active() {
                     self.controller.orchestrator().prewarm_home();
@@ -515,7 +518,9 @@ impl Inner {
         let mut tick: u32 = 0;
         while !self.stop.load(Ordering::Acquire) {
             std::thread::sleep(PUMP_INTERVAL);
-            self.controller.poll_events();
+            for event in self.controller.poll_events() {
+                self.forward(&event);
+            }
             while let Ok(event) = self.pipeline_events.try_recv() {
                 match event {
                     PipelineEvent::KeyframeRecoveryNeeded => self
@@ -566,6 +571,59 @@ impl Inner {
         }
     }
 
+    /// Orchestrator events the app reacts to: rumble and the cloud queue.
+    fn forward(&self, event: &OrchestratorEvent) {
+        match event {
+            OrchestratorEvent::Vibration(r) => self.host.event(&json!({
+                "type": "rumble",
+                "index": r.gamepad_index,
+                "left": r.left_motor_percent,
+                "right": r.right_motor_percent,
+                "leftTrigger": r.left_trigger_motor_percent,
+                "rightTrigger": r.right_trigger_motor_percent,
+                "durationMs": r.duration_ms,
+                "delayMs": r.delay_ms,
+                "repeat": r.repeat_count,
+            })),
+            OrchestratorEvent::WaitingForResources(seconds) => self
+                .host
+                .event(&json!({ "type": "queue", "seconds": seconds })),
+            _ => {}
+        }
+    }
+
+    /// Times a few small requests to the streaming service, for the Play button's
+    /// connection check. HTTP round trips (connection reused), so a little above ping.
+    fn network_check(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let host = this.api.base_host();
+            if host.is_empty() {
+                return;
+            }
+            let url = format!("https://{}/", host.trim_start_matches("https://"));
+            let mut samples = Vec::new();
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                // Any answer (even an error status) is a completed round trip.
+                if this.http.get(&url, Vec::new()).await.is_ok() {
+                    samples.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+            // The first request also opens the connection; leave it out when we can.
+            if samples.len() > 2 {
+                samples.remove(0);
+            }
+            let (rtt, jitter) = rtt_and_jitter(&samples);
+            this.host.event(&json!({
+                "type": "network",
+                "ok": !samples.is_empty(),
+                "rttMs": rtt,
+                "jitterMs": jitter,
+            }));
+        });
+    }
+
     /// GameController semantics in (stick up = +1), xCloud wire semantics out.
     fn gamepad(&self, index: u8, buttons: u16, sticks: [f32; 4], triggers: [f32; 2]) {
         if !self.controller.input_active() {
@@ -577,6 +635,22 @@ impl Inner {
             .lock()
             .enqueue_gamepad_frame(frame);
     }
+}
+
+/// Median round trip and mean absolute difference between neighbours.
+pub fn rtt_and_jitter(samples: &[f64]) -> (f64, f64) {
+    if samples.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    let jitter = if samples.len() < 2 {
+        0.0
+    } else {
+        samples.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f64>() / (samples.len() - 1) as f64
+    };
+    (median, jitter)
 }
 
 /// Builds one input frame; flips the Y axes (GameController up = +1, protocol up = -1).

@@ -2,6 +2,8 @@
 // Copyright (C) NexusOS contributors. Licensed under GPL-3.0-only.
 
 import AVFoundation
+import Network
+import Photos
 import SwiftUI
 import UIKit
 
@@ -71,6 +73,43 @@ enum StreamTarget: Identifiable, Hashable {
     }
 }
 
+/// A short message over the stream or the dashboard (achievement unlocked, screenshot
+/// saved, low controller battery).
+struct Toast: Identifiable, Equatable {
+    let id = UUID()
+    var icon: String
+    var title: String
+    var detail = ""
+    var image = ""
+}
+
+/// The result of the pre-launch connection check.
+struct NetworkCheck: Equatable {
+    enum Quality { case good, fair, poor, offline }
+    var rttMs = 0.0
+    var jitterMs = 0.0
+    var interface = ""
+    var constrained = false
+    var checkedAt = Date.distantPast
+
+    var quality: Quality {
+        if interface == "offline" { return .offline }
+        if rttMs == 0 { return .fair }
+        if rttMs < 60 && jitterMs < 15 { return .good }
+        if rttMs < 120 && jitterMs < 35 { return .fair }
+        return .poor
+    }
+
+    var summary: String {
+        switch quality {
+        case .offline: return "You're offline"
+        case .good: return "Great connection · \(Int(rttMs)) ms"
+        case .fair: return rttMs == 0 ? "Checking connection…" : "OK connection · \(Int(rttMs)) ms"
+        case .poor: return "Weak connection · \(Int(rttMs)) ms — expect lag"
+        }
+    }
+}
+
 struct StreamStats: Equatable {
     var bitrateKbps = 0
     var fps = 0.0
@@ -105,6 +144,14 @@ struct StreamPrefs: Codable, Equatable {
     var touchScale = 1.0
     var foldSplit = true
     var ownedOnly = true
+    var gyroMode = GyroMode.off
+    var gyroSensitivity = 1.0
+    var invertGyroY = false
+    var lookSensitivity = 1.0
+    var rumbleController = true
+    var rumblePhone = true
+    var remap: [String: String] = [:]
+    var achievementToasts = true
 
     init() {}
     init(from decoder: Decoder) throws {
@@ -123,6 +170,48 @@ struct StreamPrefs: Codable, Equatable {
         touchScale = (try? c.decode(Double.self, forKey: .touchScale)) ?? d.touchScale
         foldSplit = (try? c.decode(Bool.self, forKey: .foldSplit)) ?? d.foldSplit
         ownedOnly = (try? c.decode(Bool.self, forKey: .ownedOnly)) ?? d.ownedOnly
+        gyroMode = (try? c.decode(GyroMode.self, forKey: .gyroMode)) ?? d.gyroMode
+        gyroSensitivity = (try? c.decode(Double.self, forKey: .gyroSensitivity)) ?? d.gyroSensitivity
+        invertGyroY = (try? c.decode(Bool.self, forKey: .invertGyroY)) ?? d.invertGyroY
+        lookSensitivity = (try? c.decode(Double.self, forKey: .lookSensitivity)) ?? d.lookSensitivity
+        rumbleController = (try? c.decode(Bool.self, forKey: .rumbleController)) ?? d.rumbleController
+        rumblePhone = (try? c.decode(Bool.self, forKey: .rumblePhone)) ?? d.rumblePhone
+        remap = (try? c.decode([String: String].self, forKey: .remap)) ?? d.remap
+        achievementToasts = (try? c.decode(Bool.self, forKey: .achievementToasts)) ?? d.achievementToasts
+    }
+
+    /// One-tap picture presets for the in-stream menu.
+    enum Quality: String, CaseIterable, Identifiable {
+        case saver, balanced, best
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .saver: "Battery saver"
+            case .balanced: "Balanced"
+            case .best: "Best picture"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .saver: "720p, 8 Mbps"
+            case .balanced: "1080p, automatic bitrate"
+            case .best: "Highest resolution, high-quality profile"
+            }
+        }
+    }
+
+    var quality: Quality {
+        if resolution == "p720" { return .saver }
+        if highProfile || resolution == "p1440" { return .best }
+        return .balanced
+    }
+
+    mutating func apply(_ q: Quality, wide: Bool) {
+        switch q {
+        case .saver: resolution = "p720"; bitrateKbps = 8_000; highProfile = false
+        case .balanced: resolution = "p1080"; bitrateKbps = 0; highProfile = false
+        case .best: resolution = wide ? "p1440" : "p1080"; bitrateKbps = 0; highProfile = true
+        }
     }
 }
 
@@ -165,13 +254,34 @@ final class AppModel: ObservableObject {
     @Published var streamError = ""
     @Published var stats = StreamStats()
     @Published var videoSize: CGSize = .zero
+    /// Estimated wait in the cloud queue (seconds), while waiting.
+    @Published var queueSeconds = 0
+    /// The player is shrunk to a corner while browsing.
+    @Published var minimized = false
+    /// An external display (or AirPlay) is showing the stream.
+    @Published var externalDisplay = false
+    @Published var toast: Toast?
+    @Published var network = NetworkCheck()
+    /// A stream that dropped unexpectedly, offered for reconnecting.
+    @Published var dropped: (target: StreamTarget, at: Date)?
     @Published var prefs: StreamPrefs {
         didSet { if prefs != oldValue { savePrefs(previous: oldValue) } }
     }
 
     let renderer = H264Renderer()
     let controllers = ControllerInput()
+    let touchLayouts = TouchLayoutStore()
+    private let rumble = Rumble()
     private var engine: NexusEngine?
+    private var userStopped = false
+    private var achievementWatch: (titleId: String, unlocked: Set<String>?)?
+    private var achievementTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private let pathMonitor = NWPathMonitor()
+    private var warnedBattery: Set<String> = []
+
+    /// The app's model, for scenes SwiftUI doesn't create (the external display).
+    static weak var shared: AppModel?
 
     var connected: Bool { lifecycle == "connected" }
     var engineVersion: String { NexusEngine.version }
@@ -196,6 +306,20 @@ final class AppModel: ObservableObject {
         controllers.engine = engine
         applyPrefs()
         engine.send(["cmd": "restore"])
+        Self.shared = self
+        touchLayouts.refreshIndex()
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let kind = path.status != .satisfied ? "offline"
+                : path.usesInterfaceType(.wifi) ? "Wi-Fi"
+                : path.usesInterfaceType(.cellular) ? "Cellular"
+                : path.usesInterfaceType(.wiredEthernet) ? "Ethernet" : "Network"
+            let constrained = path.isConstrained
+            Task { @MainActor in
+                self?.network.interface = kind
+                self?.network.constrained = constrained
+            }
+        }
+        pathMonitor.start(queue: .global(qos: .utility))
     }
 
     // MARK: - Derived lists
@@ -298,14 +422,39 @@ final class AppModel: ObservableObject {
         engine?.send(["cmd": "gameLogo", "productId": game.productId, "titleId": game.id])
     }
 
+    /// Measures the round trip to the streaming service (at most once a minute).
+    func checkNetwork() {
+        guard auth == .signedIn, Date().timeIntervalSince(network.checkedAt) > 60 else { return }
+        network.checkedAt = Date()
+        engine?.send(["cmd": "networkCheck"])
+    }
+
     func play(_ game: Game) {
         fetchLogo(game)
+        touchLayouts.load(for: game)
         begin(.game(game))
         engine?.send(["cmd": "startCloud", "titleId": game.id, "name": game.name, "hero": game.backdropArt])
     }
 
+    /// Starts the last stream again (after a drop, or to apply new picture settings).
+    func reconnect(_ target: StreamTarget) {
+        dropped = nil
+        if streaming != nil { stop() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            switch target {
+            case .console(let c): play(c)
+            case .game(let g): play(g)
+            }
+        }
+    }
+
     private func begin(_ target: StreamTarget) {
         guard streaming == nil else { return }
+        dropped = nil
+        userStopped = false
+        minimized = false
+        queueSeconds = 0
         tap(.medium)
         configureAudioSession()
         renderer.reset()
@@ -317,12 +466,20 @@ final class AppModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         controllers.start()
         applyPrefs()
+        if case .game(let g) = target, !g.xboxTitleId.isEmpty, prefs.achievementToasts {
+            achievementWatch = (g.xboxTitleId, nil)
+        }
     }
 
     func stop() {
         guard streaming != nil else { return }
+        userStopped = true
         engine?.send(["cmd": "stop"])
         controllers.stop()
+        rumble.stopAll()
+        achievementTask?.cancel()
+        achievementWatch = nil
+        minimized = false
         renderer.reset()
         UIApplication.shared.isIdleTimerDisabled = false
         streaming = nil
@@ -331,6 +488,11 @@ final class AppModel: ObservableObject {
     }
 
     func applyPrefs() {
+        controllers.tuning = InputTuning(gyroMode: prefs.gyroMode, gyroSensitivity: Float(prefs.gyroSensitivity),
+                                         invertGyroY: prefs.invertGyroY, lookSensitivity: Float(prefs.lookSensitivity),
+                                         remap: prefs.remap)
+        rumble.controllers = prefs.rumbleController
+        rumble.phoneFallback = prefs.rumblePhone
         engine?.send([
             "cmd": "settings",
             "resolution": prefs.resolution,
@@ -348,6 +510,81 @@ final class AppModel: ObservableObject {
         if prefs.ownedOnly != previous.ownedOnly {
             libraryLoading = false
             refreshLibrary()
+        }
+    }
+
+    // MARK: - Toasts, screenshots, achievements
+
+    func show(_ toast: Toast, seconds: Double = 3.5) {
+        self.toast = toast
+        toastTask?.cancel()
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled, self.toast?.id == toast.id { self.toast = nil }
+        }
+    }
+
+    /// Saves a still of the stream to Photos.
+    func screenshot() {
+        renderer.capture { [weak self] image in
+            guard let self else { return }
+            guard let image else {
+                show(Toast(icon: "camera.badge.ellipsis", title: "Couldn't take a screenshot"))
+                return
+            }
+            let ui = UIImage(cgImage: image)
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                guard status == .authorized || status == .limited else {
+                    Task { @MainActor in
+                        self.show(Toast(icon: "photo.badge.exclamationmark", title: "Allow Photos access to save screenshots"))
+                    }
+                    return
+                }
+                PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: ui)
+                } completionHandler: { ok, _ in
+                    Task { @MainActor in
+                        self.show(Toast(icon: ok ? "camera.fill" : "exclamationmark.triangle",
+                                        title: ok ? "Screenshot saved to Photos" : "Couldn't save the screenshot"))
+                    }
+                }
+            }
+            if prefs.hapticFeedback { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+        }
+    }
+
+    /// While a cloud game plays: check its achievements every minute and announce
+    /// new unlocks.
+    private func watchAchievements() {
+        guard let watch = achievementWatch else { return }
+        achievementTask?.cancel()
+        achievementTask = Task {
+            while !Task.isCancelled, achievementWatch?.titleId == watch.titleId {
+                loadAchievements(for: watch.titleId)
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private func checkUnlocks(titleId: String, items: [Achievement]) {
+        guard var watch = achievementWatch, watch.titleId == titleId else { return }
+        let now = Set(items.filter(\.unlocked).map(\.id))
+        if let before = watch.unlocked {
+            for a in items where a.unlocked && !before.contains(a.id) {
+                show(Toast(icon: "trophy.fill", title: "Achievement unlocked",
+                           detail: "\(a.name) · \(a.gamerscore) G", image: a.icon), seconds: 5)
+                if prefs.hapticFeedback { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            }
+        }
+        watch.unlocked = now
+        achievementWatch = watch
+    }
+
+    private func checkBatteries() {
+        for pad in controllers.pads {
+            guard let level = pad.battery, level < 0.15, !pad.charging, !warnedBattery.contains(pad.name) else { continue }
+            warnedBattery.insert(pad.name)
+            show(Toast(icon: "battery.25", title: "\(pad.name) battery low", detail: "\(Int(level * 100))% left"))
         }
     }
 
@@ -447,7 +684,9 @@ final class AppModel: ObservableObject {
         case "titleHistory":
             titleProgress = (event["items"] as? [[String: Any]] ?? []).map(TitleProgress.init)
         case "achievements":
-            achievements[event.str("titleId")] = (event["items"] as? [[String: Any]] ?? []).map(Achievement.init)
+            let items = (event["items"] as? [[String: Any]] ?? []).map(Achievement.init)
+            achievements[event.str("titleId")] = items
+            checkUnlocks(titleId: event.str("titleId"), items: items)
         case "power":
             let id = event.str("consoleId")
             if event.bool("ok") {
@@ -468,11 +707,28 @@ final class AppModel: ObservableObject {
             lifecycle = event.str("lifecycle").isEmpty ? lifecycle : event.str("lifecycle")
             status = event.str("status")
             streamError = event.str("error")
-            if lifecycle == "connected", previous != "connected", prefs.hapticFeedback {
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            if lifecycle == "connected", previous != "connected" {
+                if prefs.hapticFeedback { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                queueSeconds = 0
+                watchAchievements()
+                checkBatteries()
+            }
+            // A drop the player didn't ask for: offer to reconnect.
+            if ["failed", "disconnected"].contains(lifecycle), previous == "connected", !userStopped,
+               let target = streaming {
+                dropped = (target, Date())
             }
         case "streamEnded":
             renderer.reset()
+            rumble.stopAll()
+        case "rumble":
+            rumble.play(event)
+        case "queue":
+            queueSeconds = event.int("seconds")
+        case "network":
+            network.rttMs = event["rttMs"] as? Double ?? 0
+            network.jitterMs = event["jitterMs"] as? Double ?? 0
+            if !event.bool("ok") { network.rttMs = 0 }
         case "stats":
             stats = StreamStats(
                 bitrateKbps: event.int("bitrateKbps"),
