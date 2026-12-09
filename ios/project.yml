@@ -45,6 +45,7 @@ targets:
         OTHER_LDFLAGS: ["-lc++"]
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: NexusOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: NexusOS/Info.plist
       properties:
