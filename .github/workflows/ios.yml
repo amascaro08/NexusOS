@@ -27,10 +27,40 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      # iPhone Duo: apps built with an SDK older than iOS 27.1 run letterboxed at
+      # the cover display's size. Pick the newest Xcode on the runner and require 27.1+.
+      - name: Select Xcode (iOS 27.1 SDK or later)
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          xcode=$(ls -d /Applications/Xcode_*.app | sed -E 's/.*Xcode_([0-9.]+)(_[a-z]+)?\.app/\1 &/' \
+            | grep -v -i beta | sort -V | tail -1 | cut -d' ' -f2)
+          echo "Using $xcode"
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iphoneos SDK $sdk"
+          if [ "$(printf '%s\n' 27.1 "$sdk" | sort -V | head -1)" != "27.1" ]; then
+            echo "::error::iOS SDK $sdk is older than 27.1; the app would be letterboxed on iPhone Duo"
+            exit 1
+          fi
+
+      - name: Fold API reference (from the SDK)
+        continue-on-error: true
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          ui=$(find "$sdk/System/Library/Frameworks/SwiftUI.framework" -name 'arm64*-apple-ios.swiftinterface' | head -1)
+          uikit=$(find "$sdk/System/Library/Frameworks/UIKit.framework" -name 'arm64*-apple-ios.swiftinterface' | head -1)
+          for f in "$ui" "$uikit"; do
+            echo "=== $f"
+            grep -n -E 'Hinge|ReservedRegion|reservedRegions|toolbarVerticalEdge|verticalBarEdge|sceneAccessory|ArrangementView|UIArrangement' "$f" | head -150 || true
+          done
+          echo "=== UIKit headers"
+          grep -rn -E 'UIHinge|ReservedRegion|verticalBarEdge|UIArrangement' "$sdk/System/Library/Frameworks/UIKit.framework/Headers" | head -120 || true
 
       - name: Rust toolchain and iOS targets
         run: |
