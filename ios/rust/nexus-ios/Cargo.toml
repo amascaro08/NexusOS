@@ -24,3 +24,8 @@ crossbeam-channel = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 libc = "0.2"
+
+# keyring's Apple store refuses to build for iOS without this feature. The app keeps
+# tokens through its own Keychain callbacks, so this store is compiled but unused.
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["protected"] }
