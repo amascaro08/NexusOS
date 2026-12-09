@@ -70,38 +70,37 @@ runner), so it fills both displays with no letterboxing.
   (or, with a controller connected, stream info) sits on the bottom half.
 - Turn this off in Settings → Touch and fold, or from the stream menu.
 
-**Touch.** The on-screen controller has:
+**Touch.** Touch layouts are data, chosen per game:
 
-- two analogue sticks (tap to click L3 or R3);
-- a sliding D-pad;
-- A/B/X/Y, LB/RB, LT/RT, and View, Xbox and Menu.
+- **Presets:** Standard (the full Xbox controller), Racing (big pedals, tilt to steer)
+  and Shooter (swipe the right side to look, fire and aim within reach).
+- **Made for the game:** community Touch Adaptation Kit layouts from the
+  [Better xCloud](https://github.com/redphx/better-xcloud) project (MIT licence),
+  fetched once per game and cached. Layers, latching buttons, swipe-to-look pads,
+  stick actions (such as sprint when pulled past the rim) and layout gyro work.
+  Microsoft's own per-game layouts are served only to Microsoft's apps, so a game
+  Xbox marks as touch-ready but with no community layout gets a preset.
+- **Your own:** edit any layout during play (stream menu → Edit layout). Drag
+  controls, resize, hide, delete, or add buttons, sticks, a D-pad or a look pad. It is
+  saved for that game.
 
-Every control tracks its own finger, and presses give haptic feedback. It appears
-automatically when no controller is connected (or always, or never). Opacity and size
-are adjustable. With a controller connected, both feed player one.
+Every control tracks its own finger, and presses give haptic feedback. Layouts are
+pinned to screen corners and edges in design points, so they fit phones, tablets and
+the Duo's folded half (which gets a slightly larger pad).
 
-## Build and install
+**Motion.** Gyro aiming (always, or while holding LT) and tilt steering work with touch
+or a controller. Speed and vertical inversion are adjustable.
 
-You need a Mac with Xcode 27.1 or later (older SDKs letterbox the app on iPhone Duo), plus Rust. The repo's `rust-toolchain.toml`
-selects the right Rust version.
+**In the stream menu:** screenshot (saved to Photos), mini player, picture presets
+(Battery saver / Balanced / Best, applied by restarting the stream), system volume,
+touch layout, gyro, friends playing the game and its achievements.
 
-```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-brew install xcodegen
-ios/scripts/build-rust.sh          # -> ios/build/NexusCore.xcframework
-cd ios && xcodegen generate        # -> ios/NexusOS.xcodeproj
-open NexusOS.xcodeproj
-```
-
-In Xcode, open the **NexusOS** target, go to **Signing & Capabilities**, choose your
-team (a free Apple ID works), connect your iPhone or iPad, and press Run.
-
-- With a free Apple ID, the app has to be reinstalled every 7 days.
-- On iOS 16 and later, turn on **Settings → Privacy & Security → Developer Mode**.
-- Add `--device-only` to the build script to skip the simulator slices.
-
-**Without a Mac:** every run of the iOS workflow uploads `NexusOS-iOS-unsigned`, an
-unsigned `.ipa`. Sideloadly or AltStore can sign it with your Apple ID and install it.
+**Also:** queue position while waiting for a cloud machine; a draggable mini player
+to browse while you wait or play; Reconnect after a dropped stream; achievement
+toasts while playing; a connection check on game pages; the game's rumble on
+controllers with motors, or on the phone when playing by touch; button remapping;
+controller battery with low-battery warnings; external displays (USB-C or AirPlay)
+show the game full screen while the phone stays the controller.
 
 ## Engine interface
 
@@ -127,6 +126,8 @@ unsigned `.ipa`. Sideloadly or AltStore can sign it with your Apple ID and insta
 | `titleHistory` | `xuid` (optional) |
 | `achievements` | `titleId`, `xuid` (optional) |
 | `power` | `consoleId`, `on` |
+| `gameLogo` | `productId`, `titleId` |
+| `networkCheck` | — |
 
 | Event | Fields |
 |---|---|
@@ -145,6 +146,10 @@ unsigned `.ipa`. Sideloadly or AltStore can sign it with your Apple ID and insta
 | `stats` | `bitrateKbps`, `fps`, `rttMs`, `jitterMs`, `packetsLost`, `framesLost` |
 | `resolution` | `width`, `height` |
 | `streamEnded` | — |
+| `gameLogo` | `titleId`, `url` |
+| `network` | `ok`, `rttMs`, `jitterMs` (HTTP round trips to the streaming service) |
+| `queue` | `seconds` (estimated wait for a cloud machine) |
+| `rumble` | `index`, `left`, `right`, `leftTrigger`, `rightTrigger` (0–1), `durationMs`, `delayMs`, `repeat` |
 | `error` | `context`, `message` |
 
 Gamepad frames use `nexus_core_gamepad`. Its button bits are the `NEXUS_BUTTON_*`
@@ -153,9 +158,7 @@ engine flips it.
 
 ## Not done yet
 
-- Rumble
-- Picture in Picture
-- Live Activity
-- Moving and resizing individual touch buttons
-- The games' own touch layouts (cloud games that have one still get the on-screen controller)
-- Testing on real devices: only the first build has been installed so far
+- Microsoft's official per-game touch layouts (only available to Microsoft's apps)
+- Party chat and game invites (friends playing the same game are shown, read-only)
+- System Picture in Picture outside the app (the mini player works inside it)
+- Testing the 0.3 features on real devices
