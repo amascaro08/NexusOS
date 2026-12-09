@@ -1,0 +1,6 @@
+/build/
+/rust/target/
+/NexusOS.xcodeproj/
+*.ipa
+xcuserdata/
+DerivedData/

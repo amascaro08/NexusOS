@@ -1,0 +1,23 @@
+# NexusOS for iOS / iPadOS — the Rust core behind the Swift app.
+#
+# A separate workspace on purpose: the Linux distribution (root workspace, its
+# Cargo.lock, CI and release packaging) never builds or resolves anything here.
+# It reuses the shared engine crates from ../../crates by path.
+[workspace]
+resolver = "3"
+members = ["nexus-ios"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+rust-version = "1.99"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

@@ -189,7 +189,10 @@ struct Cached {
     layout: Layout,
 }
 
-trait CredentialBackend: Send + Sync {
+/// Where a [`KeyringTokenStore`] keeps its items: the OS keychain, a private file, or
+/// (on iOS) the app's Keychain through the Swift host. `read` returns `""` for a missing
+/// item and `remove` of a missing item succeeds.
+pub trait CredentialBackend: Send + Sync {
     fn read(&self, key: &str) -> Result<String>;
     fn write(&self, key: &str, value: &str) -> Result<()>;
     fn remove(&self, key: &str) -> Result<()>;
@@ -455,6 +458,17 @@ impl KeyringTokenStore {
 
     pub fn service(&self) -> &str {
         &self.service
+    }
+
+    /// NexusOS: the same bundle format over a caller-provided backend (the iOS app's
+    /// Keychain). Items are not split, so the backend must accept large values.
+    pub fn with_backend(name: &str, backend: Arc<dyn CredentialBackend>) -> Self {
+        Self {
+            service: name.to_owned(),
+            backend,
+            max_item_units: usize::MAX,
+            cache: Arc::new(Mutex::new(None)),
+        }
     }
 
     /// NexusOS: the same bundle format, stored in a private `0600` file.

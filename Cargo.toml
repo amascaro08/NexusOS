@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["vendor/egui-wgpu"]
+exclude = ["vendor/egui-wgpu", "ios"]
 members = [
     "crates/nexus-xbox",
     "crates/nexus-app",

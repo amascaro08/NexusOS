@@ -1,0 +1,760 @@
+// NexusOS — nexus-ios
+// Copyright (C) NexusOS contributors. Licensed under GPL-3.0-only.
+
+//! The Rust core behind the NexusOS iPhone/iPad app, exposed as a small C ABI
+//! (`include/NexusCore.h`).
+//!
+//! The Swift app owns the interface, the video layer (`AVSampleBufferDisplayLayer`
+//! decodes the H.264 access units handed over here), the Keychain and controller input.
+//! Everything else is the shared NexusOS engine: Microsoft sign-in (device code, no
+//! password is ever seen by the app), Remote Play console discovery, the xHome
+//! signalling, WebRTC, jitter buffers, Opus audio and the input protocol.
+//!
+//! Commands go in as JSON (`nexus_core_command`), results come back as JSON events on
+//! the `on_event` callback. Callbacks may run on any thread.
+
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use crossbeam_channel::Receiver;
+use nexus_media::AudioOutput;
+use nexus_proto::auth_types::StreamTokens;
+use nexus_proto::input::models::{GamepadButtons, GamepadInputFrame, Vec2};
+use nexus_proto::streaming_config::StreamingConfig;
+use nexus_proto::streaming_types::StreamingStatsSnapshot;
+use nexus_stream::decode_thread::SubmitOutcome;
+use nexus_stream::orchestrator::{RuntimeSignal, StreamController, StreamSettings};
+use nexus_stream::pipeline::{AuSink, NativeMediaPipeline, PipelineEvent};
+use nexus_webrtc::native::WebRtcTransport;
+use nexus_webrtc::{ConfigurableMediaSink, MediaSink, Transport};
+use nexus_xbox::auth::MicrosoftAuthService;
+use nexus_xbox::client::XCloudApiClient;
+use nexus_xbox::token_store::{CredentialBackend, KeyringTokenStore, TokenStore};
+use nexus_xbox::transport::{HttpTransport, ReqwestTransport};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+
+const LOG: &str = "NexusIOS";
+/// How often the host loop drains engine events and reports status.
+const PUMP_INTERVAL: Duration = Duration::from_millis(33);
+/// Stats events at most this often while streaming.
+const STATS_EVERY: u32 = 30;
+
+// ---------------------------------------------------------------------------- C ABI types
+
+/// Callbacks from the Swift host. `context` is passed back unchanged; the host keeps it
+/// alive until `nexus_core_free` returns. All callbacks may be called from any thread.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NexusCallbacks {
+    pub context: *mut c_void,
+    /// A UTF-8 JSON event. The string is only valid during the call.
+    pub on_event: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    /// One complete Annex-B H.264 access unit. Only valid during the call.
+    pub on_video: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>,
+    /// Keychain read: a `malloc`ed UTF-8 string (freed here with `free`), or NULL when
+    /// there is no item.
+    pub keychain_read: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char>,
+    /// Keychain write; returns false on failure.
+    pub keychain_write:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> bool>,
+    /// Keychain delete; a missing item is success.
+    pub keychain_remove: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> bool>,
+}
+
+#[derive(Clone, Copy)]
+struct Host(NexusCallbacks);
+// SAFETY: the host promises the callbacks and their context are thread-safe and live
+// until `nexus_core_free` (documented in NexusCore.h).
+unsafe impl Send for Host {}
+unsafe impl Sync for Host {}
+
+impl Host {
+    fn event(&self, value: &Value) {
+        let Some(cb) = self.0.on_event else { return };
+        if let Ok(text) = CString::new(value.to_string()) {
+            // SAFETY: valid NUL-terminated string for the duration of the call.
+            unsafe { cb(self.0.context, text.as_ptr()) };
+        }
+    }
+
+    fn video(&self, au: &[u8]) {
+        if let Some(cb) = self.0.on_video {
+            // SAFETY: pointer/length describe a live slice for the duration of the call.
+            unsafe { cb(self.0.context, au.as_ptr(), au.len()) };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- Keychain
+
+/// The token bundle lives in the app's Keychain through the Swift host.
+struct Keychain(Host);
+
+fn store_error(what: &str, key: &str) -> nexus_xbox::Error {
+    nexus_xbox::Error::TokenStore(format!("keychain {what} {key} failed"))
+}
+
+impl CredentialBackend for Keychain {
+    fn read(&self, key: &str) -> nexus_xbox::Result<String> {
+        let Some(cb) = self.0.0.keychain_read else {
+            return Ok(String::new());
+        };
+        let key_c = CString::new(key).map_err(|_| store_error("read", key))?;
+        // SAFETY: the host returns NULL or a malloc'ed NUL-terminated string we own.
+        unsafe {
+            let raw = cb(self.0.0.context, key_c.as_ptr());
+            if raw.is_null() {
+                return Ok(String::new());
+            }
+            let value = CStr::from_ptr(raw).to_string_lossy().into_owned();
+            libc::free(raw.cast());
+            Ok(value)
+        }
+    }
+
+    fn write(&self, key: &str, value: &str) -> nexus_xbox::Result<()> {
+        let Some(cb) = self.0.0.keychain_write else {
+            return Err(store_error("write", key));
+        };
+        let key_c = CString::new(key).map_err(|_| store_error("write", key))?;
+        let value_c = CString::new(value).map_err(|_| store_error("write", key))?;
+        // SAFETY: both strings are valid for the call.
+        if unsafe { cb(self.0.0.context, key_c.as_ptr(), value_c.as_ptr()) } {
+            Ok(())
+        } else {
+            Err(store_error("write", key))
+        }
+    }
+
+    fn remove(&self, key: &str) -> nexus_xbox::Result<()> {
+        let Some(cb) = self.0.0.keychain_remove else {
+            return Ok(());
+        };
+        let key_c = CString::new(key).map_err(|_| store_error("remove", key))?;
+        // SAFETY: valid string for the call.
+        if unsafe { cb(self.0.0.context, key_c.as_ptr()) } {
+            Ok(())
+        } else {
+            Err(store_error("remove", key))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- media
+
+/// Access units go straight to Swift (`AVSampleBufferDisplayLayer` decodes them with the
+/// hardware decoder and presents them in sync with the display).
+struct SwiftVideo(Host);
+
+impl AuSink for SwiftVideo {
+    fn submit(&mut self, au: &[u8], _now_ms: u64) -> SubmitOutcome {
+        self.0.video(au);
+        SubmitOutcome::Accepted
+    }
+}
+
+/// The engine's media pipeline as the WebRTC transport's sink.
+struct Pipeline(NativeMediaPipeline);
+
+impl MediaSink for Pipeline {
+    fn on_video_rtp(&mut self, packet: &[u8], now_ms: u64) {
+        self.0.push_video_rtp(packet, now_ms);
+    }
+    fn on_audio_rtp(&mut self, packet: &[u8], now_ms: u64) {
+        self.0.push_audio_rtp(packet, now_ms);
+    }
+    fn tick(&mut self, now_ms: u64) {
+        self.0.tick(now_ms);
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn stats(&self) -> StreamingStatsSnapshot {
+        self.0.stats()
+    }
+    fn network_rtt(&mut self, rtt_ms: Option<f64>, now_ms: u64) {
+        self.0.set_network_rtt(rtt_ms, now_ms);
+    }
+}
+
+impl ConfigurableMediaSink for Pipeline {
+    fn configure(&mut self, config: &StreamingConfig) {
+        self.0.configure(config);
+    }
+}
+
+// ---------------------------------------------------------------------------- core
+
+struct Inner {
+    host: Host,
+    runtime: tokio::runtime::Handle,
+    auth: Arc<MicrosoftAuthService>,
+    api: Arc<XCloudApiClient>,
+    home_api: Arc<XCloudApiClient>,
+    controller: StreamController,
+    audio: Arc<Mutex<AudioOutput>>,
+    pipeline_events: Receiver<PipelineEvent>,
+    sign_in: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    signed_in: AtomicBool,
+    settings: Mutex<StreamSettings>,
+    stop: AtomicBool,
+}
+
+/// Opaque handle owned by the Swift host.
+pub struct NexusCore {
+    runtime: tokio::runtime::Runtime,
+    inner: Arc<Inner>,
+    pump: Option<std::thread::JoinHandle<()>>,
+}
+
+/// The default stream settings for a phone or tablet screen.
+fn default_settings() -> StreamSettings {
+    StreamSettings {
+        resolution_profile: "p1080".into(),
+        ..StreamSettings::default()
+    }
+}
+
+/// The host/token pair the API client uses: xCloud, free-to-play, then xHome (as the
+/// Linux app's `services::api_credentials`).
+fn api_credentials(tokens: &StreamTokens) -> (String, String) {
+    for (host, token) in [
+        (&tokens.xcloud_host, &tokens.xcloud_token),
+        (&tokens.xcloud_f2p_host, &tokens.xcloud_f2p_token),
+        (&tokens.xhome_host, &tokens.xhome_token),
+    ] {
+        if !host.is_empty() && !token.is_empty() {
+            return (host.clone(), token.clone());
+        }
+    }
+    (tokens.xhome_host.clone(), tokens.xhome_token.clone())
+}
+
+impl Inner {
+    fn apply_tokens(&self, tokens: &StreamTokens) {
+        let (host, token) = api_credentials(tokens);
+        self.api.update_credentials(&host, &token);
+        self.home_api
+            .update_credentials(&tokens.xhome_host, &tokens.xhome_token);
+        let remote_play = !tokens.xhome_token.is_empty();
+        self.signed_in.store(true, Ordering::Release);
+        self.host.event(&json!({
+            "type": "signedIn",
+            "remotePlay": remote_play,
+            "cloud": !tokens.xcloud_token.is_empty(),
+        }));
+    }
+
+    fn signed_out(&self, reason: &str) {
+        self.signed_in.store(false, Ordering::Release);
+        self.host
+            .event(&json!({ "type": "signedOut", "reason": reason }));
+    }
+
+    fn error(&self, context: &str, message: impl std::fmt::Display) {
+        self.host.event(&json!({
+            "type": "error",
+            "context": context,
+            "message": message.to_string(),
+        }));
+    }
+
+    fn command(self: &Arc<Self>, command: Value) {
+        let name = command.get("cmd").and_then(Value::as_str).unwrap_or("");
+        let text = |key: &str| {
+            command
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        match name {
+            "restore" => self.restore(),
+            "signIn" => self.sign_in(),
+            "cancelSignIn" => {
+                if let Some(task) = self.sign_in.lock().take() {
+                    task.abort();
+                }
+                self.signed_out("cancelled");
+            }
+            "signOut" => {
+                self.controller.stop_streaming();
+                if let Err(e) = self.auth.clear_session() {
+                    tracing::warn!(target: LOG, "clear session: {e}");
+                }
+                self.api.update_credentials("", "");
+                self.home_api.update_credentials("", "");
+                self.signed_out("signedOut");
+            }
+            "consoles" => self.consoles(),
+            "startHome" => {
+                let server_id = text("serverId");
+                if server_id.is_empty() {
+                    return self.error("stream", "No console selected");
+                }
+                self.controller.set_settings(self.settings.lock().clone());
+                self.controller.start_home_stream(&server_id, &text("name"));
+            }
+            "stop" => self.controller.stop_streaming(),
+            "videoRecovery" => self
+                .controller
+                .orchestrator()
+                .signal(RuntimeSignal::VideoRecoveryNeeded),
+            "settings" => {
+                let mut s = self.settings.lock();
+                if let Some(v) = command.get("resolution").and_then(Value::as_str) {
+                    s.resolution_profile = v.to_owned();
+                }
+                if let Some(v) = command.get("bitrateKbps").and_then(Value::as_u64) {
+                    s.home_bitrate_kbps = u32::try_from(v).unwrap_or(0);
+                }
+                if let Some(v) = command.get("highProfile").and_then(Value::as_bool) {
+                    s.home_high_profile = v;
+                }
+                if let Some(v) = command.get("fastLocalRecovery").and_then(Value::as_bool) {
+                    s.fast_local_recovery = v;
+                }
+                if let Some(v) = command.get("hud").and_then(Value::as_bool) {
+                    s.hud_enabled = v;
+                }
+                if let Some(v) = command.get("locale").and_then(Value::as_str) {
+                    s.locale = v.to_owned();
+                }
+                self.controller.set_settings(s.clone());
+            }
+            "prewarm" => {
+                if !self.controller.active() {
+                    self.controller.orchestrator().prewarm_home();
+                }
+            }
+            other => self.error("command", format!("Unknown command {other:?}")),
+        }
+    }
+
+    fn restore(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            match this.auth.has_stored_session() {
+                Ok(true) => {}
+                Ok(false) => return this.signed_out("none"),
+                Err(e) => {
+                    tracing::warn!(target: LOG, "keychain: {e}");
+                    return this.signed_out("none");
+                }
+            }
+            this.host.event(&json!({ "type": "restoring" }));
+            match this.auth.refresh_stream_tokens().await {
+                Ok(tokens) => this.apply_tokens(&tokens),
+                Err(e) => {
+                    // Offline start: use the stored bundle; the engine renews on 401.
+                    match this.auth.restore_stream_tokens() {
+                        Ok(tokens) if !tokens.xhome_token.is_empty() => {
+                            tracing::warn!(target: LOG, "token refresh failed, using stored tokens: {e}");
+                            this.apply_tokens(&tokens);
+                        }
+                        _ => {
+                            this.error("signIn", &e);
+                            this.signed_out("expired");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    fn sign_in(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        let task = self.runtime.spawn(async move {
+            let info = match this.auth.request_device_code().await {
+                Ok(info) => info,
+                Err(e) => {
+                    this.error("signIn", &e);
+                    return this.signed_out("failed");
+                }
+            };
+            this.host.event(&json!({
+                "type": "deviceCode",
+                "userCode": info.user_code,
+                "verificationUri": info.verification_uri,
+                "verificationUriComplete": info.verification_uri_complete,
+                "expiresIn": info.expires_in,
+            }));
+            let msa = match this
+                .auth
+                .poll_for_msa_token(
+                    &info.device_code,
+                    u64::try_from(info.interval).unwrap_or(5),
+                    u64::try_from(info.expires_in).unwrap_or(900),
+                )
+                .await
+            {
+                Ok(token) => token,
+                Err(e) => {
+                    this.error("signIn", &e);
+                    return this.signed_out("failed");
+                }
+            };
+            this.host.event(&json!({ "type": "restoring" }));
+            match this.auth.exchange_for_stream_tokens(&msa).await {
+                Ok(tokens) => this.apply_tokens(&tokens),
+                Err(e) => {
+                    this.error("signIn", &e);
+                    this.signed_out("failed");
+                }
+            }
+        });
+        if let Some(previous) = self.sign_in.lock().replace(task) {
+            previous.abort();
+        }
+    }
+
+    fn consoles(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            if this.home_api.gs_token().is_empty() {
+                return this.host.event(&json!({ "type": "consoles", "items": [] }));
+            }
+            match this.home_api.get_consoles().await {
+                Ok(list) => {
+                    let items: Vec<Value> = list
+                        .results
+                        .iter()
+                        .map(|c| {
+                            json!({
+                                "serverId": c.server_id,
+                                "name": c.device_name,
+                                "powerState": c.power_state,
+                                "consoleType": c.console_type,
+                                "playPath": c.play_path,
+                                "wirelessWarning": c.wireless_warning,
+                                "outOfHomeWarning": c.out_of_home_warning,
+                            })
+                        })
+                        .collect();
+                    this.host
+                        .event(&json!({ "type": "consoles", "items": items }));
+                }
+                Err(e) => this.error("consoles", &e),
+            }
+        });
+    }
+
+    /// The host loop: engine events, pipeline signals, status and stats for Swift.
+    fn pump(self: Arc<Self>) {
+        let _guard = self.runtime.enter();
+        let mut last_status = Value::Null;
+        let mut tick: u32 = 0;
+        while !self.stop.load(Ordering::Acquire) {
+            std::thread::sleep(PUMP_INTERVAL);
+            self.controller.poll_events();
+            while let Ok(event) = self.pipeline_events.try_recv() {
+                match event {
+                    PipelineEvent::KeyframeRecoveryNeeded => self
+                        .controller
+                        .orchestrator()
+                        .signal(RuntimeSignal::VideoRecoveryNeeded),
+                    PipelineEvent::Resolution { width, height } => {
+                        self.controller
+                            .orchestrator()
+                            .signal(RuntimeSignal::DecodedResolution { width, height });
+                        self.host.event(&json!({
+                            "type": "resolution", "width": width, "height": height,
+                        }));
+                    }
+                    PipelineEvent::StatsChanged(_) => {}
+                }
+            }
+            if self.controller.take_stream_ended() {
+                self.audio.lock().stop();
+                self.host.event(&json!({ "type": "streamEnded" }));
+            }
+            let status = json!({
+                "type": "stream",
+                "lifecycle": self.controller.lifecycle(),
+                "status": self.controller.status_text(),
+                "error": self.controller.error(),
+                "active": self.controller.active(),
+                "inputActive": self.controller.input_active(),
+            });
+            if status != last_status {
+                self.host.event(&status);
+                last_status = status;
+            }
+            tick = tick.wrapping_add(1);
+            if self.controller.active() && tick.is_multiple_of(STATS_EVERY) {
+                let s = self.controller.stats();
+                self.host.event(&json!({
+                    "type": "stats",
+                    "bitrateKbps": s.bitrate_kbps,
+                    "fps": s.frames_per_second,
+                    "rttMs": s.round_trip_time_ms,
+                    "jitterMs": s.jitter_ms,
+                    "packetsLost": s.packets_lost,
+                    "framesLost": s.frames_lost,
+                }));
+            }
+        }
+    }
+
+    /// GameController semantics in (stick up = +1), xCloud wire semantics out.
+    fn gamepad(&self, index: u8, buttons: u16, sticks: [f32; 4], triggers: [f32; 2]) {
+        if !self.controller.input_active() {
+            return;
+        }
+        let frame = gamepad_frame(index, buttons, sticks, triggers);
+        self.controller
+            .input_queue()
+            .lock()
+            .enqueue_gamepad_frame(frame);
+    }
+}
+
+/// Builds one input frame; flips the Y axes (GameController up = +1, protocol up = -1).
+pub fn gamepad_frame(
+    index: u8,
+    buttons: u16,
+    sticks: [f32; 4],
+    triggers: [f32; 2],
+) -> GamepadInputFrame {
+    let c = |v: f32| {
+        if v.is_finite() {
+            v.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let t = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    GamepadInputFrame {
+        gamepad_index: index,
+        buttons: GamepadButtons(buttons & !1),
+        left_thumb: Vec2::new(c(sticks[0]), -c(sticks[1])),
+        right_thumb: Vec2::new(c(sticks[2]), -c(sticks[3])),
+        triggers: Vec2::new(t(triggers[0]), t(triggers[1])),
+    }
+}
+
+impl NexusCore {
+    fn build(host: Host, config: &Value) -> Result<Self, String> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(3)
+            .thread_name("nexus-ios")
+            .enable_all()
+            .build()
+            .map_err(|e| format!("runtime: {e}"))?;
+        let _guard = runtime.enter();
+
+        let http: Arc<dyn HttpTransport> =
+            Arc::new(ReqwestTransport::new().map_err(|e| format!("http: {e}"))?);
+        let store: Arc<dyn TokenStore> = Arc::new(KeyringTokenStore::with_backend(
+            "ios-keychain",
+            Arc::new(Keychain(host)),
+        ));
+        let auth = Arc::new(MicrosoftAuthService::new(Arc::clone(&http), store));
+        let api = Arc::new(XCloudApiClient::new(Arc::clone(&http)));
+        let home_api =
+            Arc::new(XCloudApiClient::new(Arc::clone(&http)).with_home_auth(Arc::clone(&auth)));
+
+        let webrtc = Arc::new(WebRtcTransport::new());
+        let transport: Arc<dyn Transport> = Arc::clone(&webrtc) as Arc<dyn Transport>;
+        let mut settings = default_settings();
+        if let Some(locale) = config.get("locale").and_then(Value::as_str) {
+            settings.locale = locale.to_owned();
+        }
+        let controller = StreamController::new(
+            Some(Arc::clone(&auth)),
+            Some(Arc::clone(&api)),
+            Arc::clone(&transport),
+            settings.clone(),
+        )
+        .map_err(|e| format!("stream controller: {e}"))?;
+        controller.set_home_api(Some(Arc::clone(&home_api)));
+
+        // Audio plays from Rust (CoreAudio through cpal); the Swift host sets the
+        // AVAudioSession category before the first stream.
+        let audio = Arc::new(Mutex::new(AudioOutput::new()));
+        let audio_sink = {
+            let audio = Arc::clone(&audio);
+            Box::new(move |pcm: &[i16], rate: u32, channels: u32| {
+                audio
+                    .lock()
+                    .push(pcm, rate, u16::try_from(channels).unwrap_or(2));
+            })
+        };
+        let (events_tx, pipeline_events) = crossbeam_channel::bounded(64);
+        let pipeline = NativeMediaPipeline::new(
+            transport.rtcp_sender(),
+            SwiftVideo(host),
+            audio_sink,
+            events_tx,
+        );
+        webrtc.set_configurable_media_sink(Box::new(Pipeline(pipeline)));
+
+        let inner = Arc::new(Inner {
+            host,
+            runtime: runtime.handle().clone(),
+            auth,
+            api,
+            home_api,
+            controller,
+            audio,
+            pipeline_events,
+            sign_in: Mutex::new(None),
+            signed_in: AtomicBool::new(false),
+            settings: Mutex::new(settings),
+            stop: AtomicBool::new(false),
+        });
+        let pump = {
+            let inner = Arc::clone(&inner);
+            std::thread::Builder::new()
+                .name("nexus-ios-pump".into())
+                .spawn(move || inner.pump())
+                .map_err(|e| format!("pump thread: {e}"))?
+        };
+        drop(_guard);
+        Ok(Self {
+            runtime,
+            inner,
+            pump: Some(pump),
+        })
+    }
+}
+
+impl Drop for NexusCore {
+    fn drop(&mut self) {
+        let _guard = self.runtime.enter();
+        self.inner.stop.store(true, Ordering::Release);
+        self.inner.controller.stop_streaming();
+        if let Some(pump) = self.pump.take() {
+            let _ = pump.join();
+        }
+    }
+}
+
+fn init_logging() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(std::io::stderr)
+            .try_init();
+    });
+}
+
+unsafe fn json_arg(text: *const c_char) -> Value {
+    if text.is_null() {
+        return Value::Null;
+    }
+    // SAFETY: the caller passes a valid NUL-terminated string.
+    let raw = unsafe { CStr::from_ptr(text) };
+    serde_json::from_slice(raw.to_bytes()).unwrap_or(Value::Null)
+}
+
+// ---------------------------------------------------------------------------- exports
+
+/// Creates the core. `config_json` may be NULL or `{"locale":"en-GB"}`. Returns NULL on
+/// failure (an `error` event explains why).
+///
+/// # Safety
+/// `callbacks` must point to a valid struct; see `NexusCore.h` for lifetime rules.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_core_new(
+    config_json: *const c_char,
+    callbacks: *const NexusCallbacks,
+) -> *mut NexusCore {
+    init_logging();
+    if callbacks.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: checked non-null; the struct is copied.
+    let host = Host(unsafe { *callbacks });
+    // SAFETY: forwarded from the caller.
+    let config = unsafe { json_arg(config_json) };
+    match std::panic::catch_unwind(|| NexusCore::build(host, &config)) {
+        Ok(Ok(core)) => Box::into_raw(Box::new(core)),
+        Ok(Err(message)) => {
+            host.event(&json!({ "type": "error", "context": "start", "message": message }));
+            std::ptr::null_mut()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Runs one JSON command, e.g. `{"cmd":"signIn"}`. Never blocks on the network.
+///
+/// # Safety
+/// `core` must come from `nexus_core_new`; `command_json` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_core_command(core: *mut NexusCore, command_json: *const c_char) {
+    // SAFETY: caller contract.
+    let Some(core) = (unsafe { core.as_ref() }) else {
+        return;
+    };
+    // SAFETY: caller contract.
+    let command = unsafe { json_arg(command_json) };
+    let _guard = core.runtime.enter();
+    core.inner.command(command);
+}
+
+/// Controller state, sampled by the host (about 125 times a second while streaming).
+/// `buttons` uses the xCloud bit layout in `NexusCore.h`; sticks follow GameController
+/// (up = +1); triggers are 0…1.
+///
+/// # Safety
+/// `core` must come from `nexus_core_new`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nexus_core_gamepad(
+    core: *mut NexusCore,
+    index: u8,
+    buttons: u16,
+    left_x: f32,
+    left_y: f32,
+    right_x: f32,
+    right_y: f32,
+    left_trigger: f32,
+    right_trigger: f32,
+) {
+    // SAFETY: caller contract.
+    if let Some(core) = unsafe { core.as_ref() } {
+        core.inner.gamepad(
+            index,
+            buttons,
+            [left_x, left_y, right_x, right_y],
+            [left_trigger, right_trigger],
+        );
+    }
+}
+
+/// Stops any stream and frees the core. Waits for the host loop to finish, so no
+/// callback runs after this returns.
+///
+/// # Safety
+/// `core` must come from `nexus_core_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_core_free(core: *mut NexusCore) {
+    if !core.is_null() {
+        // SAFETY: created by Box::into_raw in nexus_core_new.
+        drop(unsafe { Box::from_raw(core) });
+    }
+}
+
+/// The engine version string (static, do not free).
+#[unsafe(no_mangle)]
+pub extern "C" fn nexus_core_version() -> *const c_char {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+}
+
+#[cfg(test)]
+mod tests;

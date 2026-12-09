@@ -1,0 +1,26 @@
+[package]
+name = "nexus-ios"
+description = "C ABI over the NexusOS streaming engine for the iOS/iPadOS Swift app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# staticlib for the app; rlib so the C ABI can be tested on Linux.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+nexus-proto = { path = "../../../crates/nexus-proto" }
+nexus-xbox = { path = "../../../crates/nexus-xbox" }
+nexus-webrtc = { path = "../../../crates/nexus-webrtc" }
+nexus-stream = { path = "../../../crates/nexus-stream" }
+nexus-media = { path = "../../../crates/nexus-media" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+serde_json = "1"
+parking_lot = "0.13"
+crossbeam-channel = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+libc = "0.2"

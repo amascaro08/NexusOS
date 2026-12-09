@@ -1,0 +1,93 @@
+name: iOS
+
+# Builds the iPhone/iPad app. Separate from the Linux CI and releases: it only runs
+# when iOS files (or the shared engine crates) change, or by hand.
+on:
+  push:
+    paths:
+      - "ios/**"
+      - "crates/nexus-proto/**"
+      - "crates/nexus-xbox/**"
+      - "crates/nexus-webrtc/**"
+      - "crates/nexus-stream/**"
+      - "crates/nexus-media/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain and iOS targets
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+
+      - name: Tools
+        run: brew install xcodegen
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ios/rust/target
+          key: ios-cargo-${{ hashFiles('ios/rust/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ios-cargo-
+
+      - name: Engine tests (host)
+        run: cargo test --manifest-path ios/rust/Cargo.toml
+
+      - name: Build engine xcframework
+        run: ios/scripts/build-rust.sh
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build for simulator
+        working-directory: ios
+        run: |
+          xcodebuild build -project NexusOS.xcodeproj -scheme NexusOS \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO | tail -n 60
+          exit "${PIPESTATUS[0]}"
+
+      - name: Build for device (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild build -project NexusOS.xcodeproj -scheme NexusOS \
+            -destination 'generic/platform=iOS' -configuration Release \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 60
+          exit "${PIPESTATUS[0]}"
+
+      - name: Package unsigned .ipa
+        working-directory: ios
+        run: |
+          app=build/dd/Build/Products/Release-iphoneos/NexusOS.app
+          mkdir -p build/ipa/Payload
+          cp -R "$app" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../NexusOS-unsigned.ipa Payload)
+          ls -lh build/NexusOS-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexusOS-iOS-unsigned
+          path: ios/build/NexusOS-unsigned.ipa
+          retention-days: 30
