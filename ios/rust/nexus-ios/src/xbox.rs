@@ -1,0 +1,235 @@
+//! Xbox services for the iOS app: the cloud library (titles + Game Pass catalog art),
+//! profile, friends, achievements and console power. Every call runs on the tokio
+//! runtime and reports back as one JSON event.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use nexus_proto::models::{CloudLibraryItem, XCloudTitlesResponse};
+use nexus_xbox::catalog::CatalogQuery;
+use nexus_xbox::xbl::PowerCommand;
+use serde_json::{Value, json};
+
+use crate::Inner;
+
+/// How many recently played titles the library asks for.
+const MRU_LIMIT: u32 = 25;
+
+/// The catalog market/language for a locale such as `en-GB`.
+pub(crate) fn catalog_query_for(locale: &str) -> CatalogQuery {
+    let code =
+        nexus_proto::locales::find(locale).map_or(nexus_proto::locales::DEFAULT_LOCALE, |l| l.code);
+    CatalogQuery {
+        market: nexus_proto::locales::market_for(code),
+        language: code.to_owned(),
+        ..CatalogQuery::default()
+    }
+}
+
+/// Builds the library list: titles the account can play, recent ones first (in MRU
+/// order), then the rest alphabetically.
+pub(crate) fn library_items(
+    titles: &XCloudTitlesResponse,
+    mru: Option<&XCloudTitlesResponse>,
+    licensed_only: bool,
+) -> Vec<CloudLibraryItem> {
+    let mru_order: Vec<&str> = mru
+        .map(|m| m.results.iter().map(|t| t.title_id.as_str()).collect())
+        .unwrap_or_default();
+    let mut items: Vec<CloudLibraryItem> = titles
+        .results
+        .iter()
+        .filter(|dto| !licensed_only || dto.has_entitlement)
+        .map(|dto| {
+            CloudLibraryItem::from_title_dto(dto, mru_order.contains(&dto.title_id.as_str()))
+        })
+        .collect();
+    let rank = |item: &CloudLibraryItem| {
+        mru_order
+            .iter()
+            .position(|id| *id == item.title_id)
+            .unwrap_or(usize::MAX)
+    };
+    items.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    items
+}
+
+fn items_json(items: &[CloudLibraryItem]) -> Value {
+    Value::Array(
+        items
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap_or(Value::Null))
+            .collect(),
+    )
+}
+
+impl Inner {
+    fn web(&self) -> (String, String) {
+        let web = self.web_token.lock();
+        (web.0.clone(), web.1.clone())
+    }
+
+    /// `library {licensedOnly}` → `library {items, complete}` (sent again as catalog
+    /// art arrives).
+    pub(crate) fn library(self: &Arc<Self>, licensed_only: bool) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            if this.api.gs_token().is_empty() {
+                return this.host.event(&json!({
+                    "type": "library", "items": [], "complete": true, "available": false,
+                }));
+            }
+            let (titles, mru) = tokio::join!(
+                this.api.get_cloud_titles(),
+                this.api.get_cloud_titles_mru(MRU_LIMIT)
+            );
+            let titles = match titles {
+                Ok(titles) => titles,
+                Err(e) => return this.error("library", &e),
+            };
+            let mut items = library_items(&titles, mru.as_ref().ok(), licensed_only);
+            this.host.event(&json!({
+                "type": "library", "items": items_json(&items), "complete": false, "available": true,
+            }));
+
+            let product_ids: Vec<String> = items
+                .iter()
+                .filter(|i| !i.product_id.is_empty())
+                .map(|i| i.product_id.clone())
+                .collect();
+            let query = catalog_query_for(&this.settings.lock().locale);
+            let mut by_title: HashMap<String, usize> = HashMap::new();
+            let mut by_product: HashMap<String, usize> = HashMap::new();
+            for (i, item) in items.iter().enumerate() {
+                by_title.insert(item.title_id.to_lowercase(), i);
+                by_product.insert(item.product_id.to_lowercase(), i);
+            }
+            let mut batches = 0u32;
+            let result = this
+                .catalog
+                .hydrate_products(product_ids, &query, |products| {
+                    for product in products {
+                        let index = by_title
+                            .get(&product.xcloud_title_id.to_lowercase())
+                            .or_else(|| by_product.get(&product.product_id.to_lowercase()));
+                        if let Some(&i) = index {
+                            items[i].apply_catalog_product(product);
+                        }
+                    }
+                    batches += 1;
+                    // The first batch holds the recent games: show their art at once.
+                    if batches == 1 {
+                        this.host.event(&json!({
+                            "type": "library", "items": items_json(&items), "complete": false, "available": true,
+                        }));
+                    }
+                })
+                .await;
+            if let Err(e) = result {
+                tracing::warn!(target: crate::LOG, "catalog: {e}");
+            }
+            this.host.event(&json!({
+                "type": "library", "items": items_json(&items), "complete": true, "available": true,
+            }));
+        });
+    }
+
+    /// `profile` → `profile {xuid, gamertag, displayName, gamerpicUrl}`.
+    pub(crate) fn profile(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let (uhs, token) = this.web();
+            match this.xbl.profile(&uhs, &token).await {
+                Ok(p) => {
+                    *this.xuid.lock() = p.xuid.clone();
+                    this.host.event(&json!({
+                        "type": "profile",
+                        "xuid": p.xuid,
+                        "gamertag": p.gamertag,
+                        "displayName": p.display_name,
+                        "gamerpicUrl": p.gamerpic_url,
+                    }));
+                }
+                Err(e) => this.error("profile", &e),
+            }
+        });
+    }
+
+    /// `friends` → `friends {items}` (snake_case fields of `Friend`).
+    pub(crate) fn friends(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let (uhs, token) = this.web();
+            match this.xbl.friends(&uhs, &token).await {
+                Ok(list) => this
+                    .host
+                    .event(&json!({ "type": "friends", "items": list })),
+                Err(e) => this.error("friends", &e),
+            }
+        });
+    }
+
+    /// `titleHistory {xuid?}` → `titleHistory {xuid, items}`.
+    pub(crate) fn title_history(self: &Arc<Self>, xuid: String) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let (uhs, token) = this.web();
+            let xuid = if xuid.is_empty() {
+                this.xuid.lock().clone()
+            } else {
+                xuid
+            };
+            if xuid.is_empty() {
+                return this.error("titleHistory", "Profile not loaded yet");
+            }
+            match this.xbl.title_history(&uhs, &token, &xuid).await {
+                Ok(list) => this.host.event(&json!({
+                    "type": "titleHistory", "xuid": xuid, "items": list,
+                })),
+                Err(e) => this.error("titleHistory", &e),
+            }
+        });
+    }
+
+    /// `achievements {titleId, xuid?}` → `achievements {titleId, items}`.
+    pub(crate) fn achievements(self: &Arc<Self>, title_id: String, xuid: String) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let (uhs, token) = this.web();
+            let xuid = if xuid.is_empty() {
+                this.xuid.lock().clone()
+            } else {
+                xuid
+            };
+            match this.xbl.achievements(&uhs, &token, &xuid, &title_id).await {
+                Ok(list) => this.host.event(&json!({
+                    "type": "achievements", "titleId": title_id, "items": list,
+                })),
+                Err(e) => this.error("achievements", &e),
+            }
+        });
+    }
+
+    /// `power {consoleId, on}` → `power {consoleId, ok}`.
+    pub(crate) fn power(self: &Arc<Self>, console_id: String, on: bool) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let (uhs, token) = this.web();
+            let command = if on { PowerCommand::WakeUp } else { PowerCommand::TurnOff };
+            let result = this.xbl.power(&uhs, &token, &console_id, command).await;
+            if let Err(e) = &result {
+                this.error(
+                    "power",
+                    format!("Couldn't reach the console. Make sure Remote features and Sleep power mode are on. ({e})"),
+                );
+            }
+            this.host.event(&json!({
+                "type": "power", "consoleId": console_id, "ok": result.is_ok(),
+            }));
+        });
+    }
+}

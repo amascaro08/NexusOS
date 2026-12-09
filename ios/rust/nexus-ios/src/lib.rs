@@ -30,13 +30,17 @@ use nexus_stream::pipeline::{AuSink, NativeMediaPipeline, PipelineEvent};
 use nexus_webrtc::native::WebRtcTransport;
 use nexus_webrtc::{ConfigurableMediaSink, MediaSink, Transport};
 use nexus_xbox::auth::MicrosoftAuthService;
+use nexus_xbox::catalog::GamePassCatalogClient;
 use nexus_xbox::client::XCloudApiClient;
 use nexus_xbox::token_store::{CredentialBackend, KeyringTokenStore, TokenStore};
 use nexus_xbox::transport::{HttpTransport, ReqwestTransport};
+use nexus_xbox::xbl::XboxLiveClient;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 const LOG: &str = "NexusIOS";
+
+mod xbox;
 /// How often the host loop drains engine events and reports status.
 const PUMP_INTERVAL: Duration = Duration::from_millis(33);
 /// Stats events at most this often while streaming.
@@ -194,6 +198,12 @@ struct Inner {
     auth: Arc<MicrosoftAuthService>,
     api: Arc<XCloudApiClient>,
     home_api: Arc<XCloudApiClient>,
+    xbl: Arc<XboxLiveClient>,
+    catalog: Arc<GamePassCatalogClient>,
+    /// The Xbox Live web token `(uhs, token)`; never logged.
+    web_token: Mutex<(String, String)>,
+    /// The signed-in user's XUID, once the profile has loaded.
+    xuid: Mutex<String>,
     controller: StreamController,
     audio: Arc<Mutex<AudioOutput>>,
     pipeline_events: Receiver<PipelineEvent>,
@@ -239,6 +249,7 @@ impl Inner {
         self.api.update_credentials(&host, &token);
         self.home_api
             .update_credentials(&tokens.xhome_host, &tokens.xhome_token);
+        *self.web_token.lock() = (tokens.web_token_uhs.clone(), tokens.web_token.clone());
         let remote_play = !tokens.xhome_token.is_empty();
         self.signed_in.store(true, Ordering::Release);
         self.host.event(&json!({
@@ -287,6 +298,8 @@ impl Inner {
                 }
                 self.api.update_credentials("", "");
                 self.home_api.update_credentials("", "");
+                *self.web_token.lock() = Default::default();
+                self.xuid.lock().clear();
                 self.signed_out("signedOut");
             }
             "consoles" => self.consoles(),
@@ -297,6 +310,41 @@ impl Inner {
                 }
                 self.controller.set_settings(self.settings.lock().clone());
                 self.controller.start_home_stream(&server_id, &text("name"));
+            }
+            "startCloud" => {
+                let title_id = text("titleId");
+                if title_id.is_empty() {
+                    return self.error("stream", "No game selected");
+                }
+                if self.api.gs_token().is_empty() {
+                    return self.error(
+                        "stream",
+                        "Cloud gaming isn't available for this account (it needs Game Pass Ultimate).",
+                    );
+                }
+                self.controller.set_settings(self.settings.lock().clone());
+                self.controller
+                    .start_cloud_stream(&title_id, &text("name"), &text("hero"));
+            }
+            "library" => self.library(
+                command
+                    .get("licensedOnly")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            ),
+            "profile" => self.profile(),
+            "friends" => self.friends(),
+            "titleHistory" => self.title_history(text("xuid")),
+            "achievements" => self.achievements(text("titleId"), text("xuid")),
+            "power" => {
+                let id = text("consoleId");
+                if id.is_empty() {
+                    return self.error("power", "No console selected");
+                }
+                self.power(
+                    id,
+                    command.get("on").and_then(Value::as_bool).unwrap_or(true),
+                );
             }
             "stop" => self.controller.stop_streaming(),
             "videoRecovery" => self
@@ -417,20 +465,36 @@ impl Inner {
             if this.home_api.gs_token().is_empty() {
                 return this.host.event(&json!({ "type": "consoles", "items": [] }));
             }
-            match this.home_api.get_consoles().await {
+            let (uhs, token) = this.web_token.lock().clone();
+            let (list, devices) = tokio::join!(
+                this.home_api.get_consoles(),
+                this.xbl.devices(&uhs, &token)
+            );
+            // SmartGlass knows the live power state (and whether the console can be
+            // woken remotely); xHome knows what can stream.
+            let devices = devices.unwrap_or_default();
+            match list {
                 Ok(list) => {
                     let items: Vec<Value> = list
                         .results
                         .iter()
                         .map(|c| {
+                            let device = devices
+                                .iter()
+                                .find(|d| d.id.eq_ignore_ascii_case(&c.server_id));
+                            let power = device
+                                .map(|d| d.power_state.clone())
+                                .filter(|p| !p.is_empty())
+                                .unwrap_or_else(|| c.power_state.clone());
                             json!({
                                 "serverId": c.server_id,
                                 "name": c.device_name,
-                                "powerState": c.power_state,
+                                "powerState": power,
                                 "consoleType": c.console_type,
                                 "playPath": c.play_path,
                                 "wirelessWarning": c.wireless_warning,
                                 "outOfHomeWarning": c.out_of_home_warning,
+                                "remoteManagement": device.is_some_and(|d| d.remote_management_enabled),
                             })
                         })
                         .collect();
@@ -478,6 +542,7 @@ impl Inner {
                 "error": self.controller.error(),
                 "active": self.controller.active(),
                 "inputActive": self.controller.input_active(),
+                "titleName": self.controller.title_name(),
             });
             if status != last_status {
                 self.host.event(&status);
@@ -562,6 +627,8 @@ impl NexusCore {
         let api = Arc::new(XCloudApiClient::new(Arc::clone(&http)));
         let home_api =
             Arc::new(XCloudApiClient::new(Arc::clone(&http)).with_home_auth(Arc::clone(&auth)));
+        let xbl = Arc::new(XboxLiveClient::new(Arc::clone(&http)));
+        let catalog = Arc::new(GamePassCatalogClient::new(Arc::clone(&http)));
 
         let webrtc = Arc::new(WebRtcTransport::new());
         let transport: Arc<dyn Transport> = Arc::clone(&webrtc) as Arc<dyn Transport>;
@@ -604,6 +671,10 @@ impl NexusCore {
             auth,
             api,
             home_api,
+            xbl,
+            catalog,
+            web_token: Mutex::new(Default::default()),
+            xuid: Mutex::new(String::new()),
             controller,
             audio,
             pipeline_events,
