@@ -354,12 +354,12 @@ final class AppModel: ObservableObject {
 
     // MARK: - Library cache
 
-    private static var libraryCacheURL: URL {
+    nonisolated private static var libraryCacheURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("library-v1.json")
     }
 
-    private static func loadLibraryCache() -> [Game] {
+    nonisolated private static func loadLibraryCache() -> [Game] {
         guard let data = try? Data(contentsOf: libraryCacheURL) else { return [] }
         return (try? JSONDecoder().decode([Game].self, from: data)) ?? []
     }
