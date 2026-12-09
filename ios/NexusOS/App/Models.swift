@@ -42,7 +42,9 @@ struct Game: Identifiable, Hashable, Codable {
         id = d.str("titleId")
         productId = d.str("productId")
         xboxTitleId = d.str("xboxTitleId")
-        name = d.str("name")
+        // Without catalog details the engine falls back to the product id; never show it.
+        let raw = d.str("name")
+        name = raw == productId ? "" : raw
         publisher = d.str("publisherName")
         developer = d.str("developerName")
         releaseDate = d.str("releaseDate")
@@ -60,6 +62,9 @@ struct Game: Identifiable, Hashable, Codable {
         inputs = d.strings("supportedInputTypes")
         recent = d.bool("isInMru")
     }
+
+    /// The catalog has filled in this game (name and art).
+    var resolved: Bool { !name.isEmpty && !posterArt.isEmpty }
 
     /// Art for a portrait card.
     var posterArt: String { [poster, tile, hero].first { !$0.isEmpty } ?? "" }

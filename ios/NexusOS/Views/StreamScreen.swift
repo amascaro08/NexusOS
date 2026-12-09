@@ -42,13 +42,12 @@ struct StreamScreen: View {
         }
     }
 
-    private var split: Bool { fold.isTabletop && model.prefs.foldSplit }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                if split, let crease = fold.division {
+                if model.prefs.foldSplit, let crease = fold.tabletopCrease(in: geo.size) {
                     VStack(spacing: 0) {
                         player.frame(height: max(0, crease.minY))
                         Color.black.frame(height: crease.height)
@@ -95,7 +94,7 @@ struct StreamScreen: View {
         ZStack {
             VideoView(renderer: model.renderer)
             if !model.connected { connecting }
-            if model.prefs.showStats && model.connected && !split { statsOverlay.allowsHitTesting(false) }
+            if model.prefs.showStats && model.connected { statsOverlay.allowsHitTesting(false) }
         }
         .contentShape(Rectangle())
         .onTapGesture { showChrome() }
@@ -141,15 +140,29 @@ struct StreamScreen: View {
         model.lifecycle == "failed" || model.lifecycle == "disconnected"
     }
 
+    /// How far along the connection is, by stage.
+    private var progress: Double {
+        switch model.lifecycle {
+        case "startingSession": 0.1
+        case "provisioning": 0.28
+        case "waitingForResources": 0.42
+        case "readyToConnect": 0.6
+        case "connectingWebRTC": 0.8
+        case "connected": 1
+        default: 0.05
+        }
+    }
+
     @ViewBuilder private var connecting: some View {
         ZStack {
             if !target.backdrop.isEmpty {
-                Art(url: target.backdrop, width: 1200)
-                    .blur(radius: 18)
-                    .overlay(Color.black.opacity(0.55))
+                Color.clear
+                    .overlay { Art(url: target.backdrop, width: 1200) }
                     .clipped()
+                    .blur(radius: 24)
+                    .overlay(Color.black.opacity(0.6))
             }
-            VStack(spacing: 16) {
+            VStack(spacing: 20) {
                 if finished {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.largeTitle).foregroundStyle(Theme.warn)
@@ -158,17 +171,17 @@ struct StreamScreen: View {
                     Button("Close") { model.stop() }
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Image(systemName: target.isCloud ? "cloud.fill" : "xbox.logo")
-                        .font(.system(size: 34)).foregroundStyle(Theme.accentBright)
-                        .symbolEffect(.pulse)
-                    Text(target.isCloud ? "Starting \(target.title)" : "Connecting to \(target.title)")
-                        .font(.title3.bold())
-                        .multilineTextAlignment(.center)
-                    ProgressView()
-                    if !model.status.isEmpty {
-                        Text(model.status).font(.subheadline).foregroundStyle(.secondary)
+                    FillingLogo(progress: progress, art: target.isCloud ? posterArt : "")
+                    VStack(spacing: 6) {
+                        Text(target.isCloud ? target.title : "Connecting to \(target.title)")
+                            .font(.title3.bold())
                             .multilineTextAlignment(.center)
-                            .contentTransition(.opacity)
+                        if !model.status.isEmpty {
+                            Text(model.status).font(.subheadline).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .contentTransition(.opacity)
+                                .animation(.smooth, value: model.status)
+                        }
                     }
                     if !controllers.hasController && model.prefs.touchControls != .off {
                         Label("No controller: on-screen controls will appear", systemImage: "hand.tap")
@@ -176,14 +189,17 @@ struct StreamScreen: View {
                     }
                     Button("Cancel") { model.stop() }
                         .buttonStyle(.bordered)
-                        .padding(.top, 4)
                 }
             }
             .padding(28)
             .frame(maxWidth: 440)
-            .background(.ultraThinMaterial, in: .rect(cornerRadius: 24))
             .padding()
         }
+    }
+
+    private var posterArt: String {
+        if case .game(let g) = target { return g.posterArt }
+        return ""
     }
 
     /// A small menu button at the top centre (clear of the shoulder buttons).
@@ -203,6 +219,9 @@ struct StreamScreen: View {
                         Button { model.prefs.foldSplit.toggle() } label: {
                             Label(model.prefs.foldSplit ? "Use the whole screen" : "Split at the fold", systemImage: "rectangle.split.1x2")
                         }
+                    }
+                    if fold.posture != .none {
+                        Text(fold.summary)
                     }
                     Divider()
                     Button(role: .destructive) { confirmEnd = true } label: {
@@ -261,5 +280,55 @@ struct StreamScreen: View {
         guard UIDevice.current.userInterfaceIdiom == .phone, sizeClass != .regular,
               let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscape : .allButUpsideDown)) { _ in }
+    }
+}
+
+/// The loading mark: the logo (or the game's poster) sits dim and grey, and fills with
+/// colour from the bottom as the connection moves through its stages. Between stages
+/// it keeps creeping forward so it never looks stuck.
+struct FillingLogo: View {
+    let progress: Double
+    var art: String = ""
+    @State private var shown = 0.0
+
+    var body: some View {
+        ZStack {
+            mark
+                .grayscale(1)
+                .opacity(0.22)
+            mark
+                .mask(alignment: .bottom) {
+                    GeometryReader { geo in
+                        Rectangle()
+                            .frame(height: geo.size.height * shown)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
+                }
+                .shadow(color: Theme.accentBright.opacity(0.45 * shown), radius: 24)
+        }
+        .task(id: progress) {
+            withAnimation(.easeOut(duration: 0.7)) { shown = max(shown, progress) }
+            guard progress < 1 else { return }
+            try? await Task.sleep(for: .milliseconds(750))
+            guard !Task.isCancelled else { return }
+            withAnimation(.linear(duration: 30)) { shown = min(progress + 0.16, 0.97) }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Connecting")
+        .accessibilityValue("\(Int(shown * 100)) percent")
+    }
+
+    @ViewBuilder private var mark: some View {
+        if art.isEmpty {
+            Image(systemName: "xbox.logo")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(Theme.accentBright)
+                .frame(width: 118, height: 118)
+        } else {
+            Art(url: art, width: 160)
+                .frame(width: 140, height: 210)
+                .clipShape(.rect(cornerRadius: 16))
+        }
     }
 }

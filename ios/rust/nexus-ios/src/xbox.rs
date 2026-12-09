@@ -58,6 +58,44 @@ pub(crate) fn library_items(
     items
 }
 
+/// Whether the catalog has filled in this item (name and art).
+pub(crate) fn is_resolved(item: &CloudLibraryItem) -> bool {
+    !(item.art_url.is_empty() && item.poster_image_url.is_empty() && item.hero_image_url.is_empty())
+}
+
+fn unresolved_products(items: &[CloudLibraryItem]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        if !item.product_id.is_empty() && !is_resolved(item) && !out.contains(&item.product_id) {
+            out.push(item.product_id.clone());
+        }
+    }
+    out
+}
+
+/// Applies catalog products by product id (exact), else by xCloud title id. One
+/// product can serve several items (editions that share a product).
+pub(crate) fn apply_products(
+    items: &mut [CloudLibraryItem],
+    by_product: &HashMap<String, Vec<usize>>,
+    by_title: &HashMap<String, Vec<usize>>,
+    products: &[nexus_proto::models::CatalogProduct],
+) {
+    for product in products {
+        let targets = by_product
+            .get(&product.product_id.to_lowercase())
+            .filter(|_| !product.product_id.is_empty())
+            .or_else(|| {
+                by_title
+                    .get(&product.xcloud_title_id.to_lowercase())
+                    .filter(|_| !product.xcloud_title_id.is_empty())
+            });
+        for &i in targets.into_iter().flatten() {
+            items[i].apply_catalog_product(product);
+        }
+    }
+}
+
 fn items_json(items: &[CloudLibraryItem]) -> Value {
     Value::Array(
         items
@@ -96,41 +134,46 @@ impl Inner {
                 "type": "library", "items": items_json(&items), "complete": false, "available": true,
             }));
 
-            let product_ids: Vec<String> = items
-                .iter()
-                .filter(|i| !i.product_id.is_empty())
-                .map(|i| i.product_id.clone())
-                .collect();
-            let query = catalog_query_for(&this.settings.lock().locale);
-            let mut by_title: HashMap<String, usize> = HashMap::new();
-            let mut by_product: HashMap<String, usize> = HashMap::new();
+            let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
+            let mut by_product: HashMap<String, Vec<usize>> = HashMap::new();
             for (i, item) in items.iter().enumerate() {
-                by_title.insert(item.title_id.to_lowercase(), i);
-                by_product.insert(item.product_id.to_lowercase(), i);
+                by_title.entry(item.title_id.to_lowercase()).or_default().push(i);
+                by_product.entry(item.product_id.to_lowercase()).or_default().push(i);
             }
-            let mut batches = 0u32;
-            let result = this
-                .catalog
-                .hydrate_products(product_ids, &query, |products| {
-                    for product in products {
-                        let index = by_title
-                            .get(&product.xcloud_title_id.to_lowercase())
-                            .or_else(|| by_product.get(&product.product_id.to_lowercase()));
-                        if let Some(&i) = index {
-                            items[i].apply_catalog_product(product);
+            let primary = catalog_query_for(&this.settings.lock().locale);
+            // A product can be missing from one market's catalog or lost with a failed
+            // batch: retry what is still unresolved, then fall back to the US catalog.
+            let mut queries = vec![primary.clone(), primary.clone()];
+            let us = CatalogQuery::default();
+            if us.market != primary.market || us.language != primary.language {
+                queries.push(us);
+            }
+            let mut first_batch = true;
+            for query in &queries {
+                let missing = unresolved_products(&items);
+                if missing.is_empty() {
+                    break;
+                }
+                let result = this
+                    .catalog
+                    .hydrate_products(missing, query, |products| {
+                        apply_products(&mut items, &by_product, &by_title, products);
+                        // The first batch holds the recent games: show their art at once.
+                        if first_batch {
+                            first_batch = false;
+                            this.host.event(&json!({
+                                "type": "library", "items": items_json(&items), "complete": false, "available": true,
+                            }));
                         }
-                    }
-                    batches += 1;
-                    // The first batch holds the recent games: show their art at once.
-                    if batches == 1 {
-                        this.host.event(&json!({
-                            "type": "library", "items": items_json(&items), "complete": false, "available": true,
-                        }));
-                    }
-                })
-                .await;
-            if let Err(e) = result {
-                tracing::warn!(target: crate::LOG, "catalog: {e}");
+                    })
+                    .await;
+                if let Err(e) = result {
+                    tracing::warn!(target: crate::LOG, "catalog ({}): {e}", query.market);
+                }
+            }
+            let left = unresolved_products(&items).len();
+            if left > 0 {
+                tracing::warn!(target: crate::LOG, "catalog: {left} products without details");
             }
             this.host.event(&json!({
                 "type": "library", "items": items_json(&items), "complete": true, "available": true,

@@ -64,7 +64,7 @@ struct HomeView: View {
     @ViewBuilder
     private func hero(width: CGFloat) -> some View {
         let featured = Array((model.recentGames.isEmpty ? model.games : model.recentGames).prefix(6))
-        let height = compact ? min(520, width * 1.15) : min(560, width * 0.48)
+        let height = compact ? min(520, max(380, width * 1.15)) : min(560, max(400, width * 0.5))
         if featured.isEmpty {
             ZStack(alignment: .bottomLeading) {
                 LinearGradient(colors: [Theme.accent.opacity(0.6), Theme.background],
@@ -140,8 +140,10 @@ struct HeroCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            Art(url: compact ? game.posterArt : game.backdropArt, width: compact ? 600 : 1400)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The art fills the card exactly; it never sizes the card (that pushed the
+            // buttons out of view under the next shelf).
+            Color.clear
+                .overlay { Art(url: compact ? game.posterArt : game.backdropArt, width: compact ? 600 : 1400) }
                 .clipped()
             LinearGradient(stops: [.init(color: .clear, location: 0.35),
                                    .init(color: Theme.background.opacity(0.85), location: 0.8),

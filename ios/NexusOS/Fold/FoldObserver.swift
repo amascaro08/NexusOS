@@ -9,13 +9,33 @@ import UIKit
 struct FoldInfo: Equatable {
     enum Posture: Equatable { case none, closed, partiallyOpen, fullyOpen }
     var posture: Posture = .none
+    /// Hinge angle in degrees, when the system reports one.
+    var angle: Double?
     /// The crease, in the coordinate space of the view the probe sits behind.
     var division: CGRect?
 
     /// Half-folded with the crease running across the view: the "laptop" posture.
-    var isTabletop: Bool {
-        guard posture == .partiallyOpen, let d = division else { return false }
-        return d.width > d.height
+    /// Without a reported crease, a half-folded view taller than it is wide is
+    /// treated the same way, with the crease at the middle.
+    func tabletopCrease(in size: CGSize) -> CGRect? {
+        guard posture == .partiallyOpen else { return nil }
+        if let d = division {
+            return d.width > d.height ? d : nil
+        }
+        guard size.height >= size.width * 0.75 else { return nil }
+        return CGRect(x: 0, y: size.height / 2, width: size.width, height: 0)
+    }
+
+    var summary: String {
+        let p = switch posture {
+        case .none: "no hinge"
+        case .closed: "closed"
+        case .partiallyOpen: "half open"
+        case .fullyOpen: "open"
+        }
+        let a = angle.map { String(format: " %.0f°", $0) } ?? ""
+        let d = division.map { String(format: ", crease %.0f×%.0f at %.0f,%.0f", $0.width, $0.height, $0.minX, $0.minY) } ?? ", no crease"
+        return "Fold: \(p)\(a)\(d)"
     }
 }
 
@@ -43,6 +63,7 @@ struct FoldProbe: UIViewRepresentable {
 final class FoldProbeView: UIView {
     var onChange: ((FoldInfo) -> Void)?
     private var posture: FoldInfo.Posture = .none
+    private var angle: Double?
     private var installed = false
 
     override func didMoveToWindow() {
@@ -53,14 +74,20 @@ final class FoldProbeView: UIView {
             let interaction = UIHingeInteraction { [weak self] _, update in
                 guard let self else { return }
                 if let hinge = update.hinge {
+                    let degrees = Double(hinge.angle) * 180 / .pi
+                    self.angle = degrees
                     switch hinge.status {
                     case .closed: self.posture = .closed
                     case .partiallyOpen: self.posture = .partiallyOpen
                     case .fullyOpen: self.posture = .fullyOpen
-                    default: self.posture = .none
+                    default:
+                        // Status unknown: judge by the angle (laptop-style is well short of flat).
+                        self.posture = degrees > 15 && degrees < 155 ? .partiallyOpen
+                            : degrees >= 155 ? .fullyOpen : .none
                     }
                 } else {
                     self.posture = .none
+                    self.angle = nil
                 }
                 self.report()
             }
@@ -78,11 +105,10 @@ final class FoldProbeView: UIView {
     }
 
     private func report() {
-        var info = FoldInfo(posture: posture)
+        var info = FoldInfo(posture: posture, angle: angle)
         if #available(iOS 27.1, *) {
-            info.division = reservedRegions(kind: .division)
-                .first(where: \.isActive)?
-                .frame
+            let regions = reservedRegions(kind: .division, options: .includeInactive)
+            info.division = (regions.first(where: \.isActive) ?? regions.first)?.frame
         }
         onChange?(info)
     }

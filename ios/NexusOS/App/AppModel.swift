@@ -410,7 +410,7 @@ final class AppModel: ObservableObject {
             // Keep cached art until the catalog has filled it in again.
             let cached = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             games = items.map { item in
-                if item.posterArt.isEmpty, var old = cached[item.id] {
+                if !item.resolved, var old = cached[item.id], old.resolved {
                     old.recent = item.recent
                     return old
                 }
@@ -418,6 +418,8 @@ final class AppModel: ObservableObject {
             }
             libraryComplete = event.bool("complete")
             if libraryComplete {
+                // Titles the catalog couldn't describe in any market are left out.
+                games.removeAll { !$0.resolved }
                 libraryLoading = false
                 saveLibraryCache()
             }

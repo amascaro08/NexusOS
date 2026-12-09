@@ -49,7 +49,8 @@ struct PosterCard: View {
                 }
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.08)))
             if showTitle {
-                Text(game.name)
+                Text(game.name.isEmpty ? "Loading game" : game.name)
+                    .redacted(reason: game.name.isEmpty ? .placeholder : [])
                     .font(.footnote.weight(.medium))
                     .lineLimit(1)
                     .frame(width: width, alignment: .leading)
