@@ -134,3 +134,34 @@ fn null_arguments_are_ignored() {
     let v = unsafe { CStr::from_ptr(nexus_core_version()) };
     assert_eq!(v.to_str().unwrap(), env!("CARGO_PKG_VERSION"));
 }
+
+#[test]
+fn library_lists_recent_games_first_then_alphabetically() {
+    use nexus_proto::models::{XCloudTitleDTO, XCloudTitlesResponse};
+    let dto = |id: &str, name: &str, owned: bool| XCloudTitleDTO {
+        title_id: id.into(),
+        product_id: format!("P{id}"),
+        name: name.into(),
+        has_entitlement: owned,
+        supported_input_types: vec![],
+    };
+    let titles = XCloudTitlesResponse {
+        results: vec![
+            dto("1", "zeta", true),
+            dto("2", "Alpha", true),
+            dto("3", "Mid", true),
+            dto("4", "Locked", false),
+        ],
+    };
+    let mru = XCloudTitlesResponse {
+        results: vec![dto("3", "Mid", true), dto("1", "zeta", true)],
+    };
+    let items = crate::xbox::library_items(&titles, Some(&mru), true);
+    let order: Vec<&str> = items.iter().map(|i| i.title_id.as_str()).collect();
+    assert_eq!(order, ["3", "1", "2"]);
+    assert!(items[0].is_in_mru && items[1].is_in_mru && !items[2].is_in_mru);
+
+    let all = crate::xbox::library_items(&titles, None, false);
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].name, "Alpha");
+}

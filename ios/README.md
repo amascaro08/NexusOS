@@ -31,27 +31,58 @@ SwiftUI views ── AppModel ── NexusEngine.swift ──C ABI (JSON)── 
   website, never in the app. Tokens are kept in the iOS Keychain (this device only,
   readable after first unlock).
 
-## iPhone and iPad
+## Screens
 
-| | iPhone | iPad |
+The same sections as the Linux dashboard, laid out for touch:
+
+- **Home:** a hero carousel of your recent cloud games, your consoles, Jump back in,
+  friends online, favourites, and (with no controller connected) games that have their
+  own touch controls.
+- **Cloud Gaming:** the whole catalogue as a poster grid. It has filters for recent,
+  favourites, touch-ready and genres, and long-press for Play or Favourite.
+- **Search:** searches game names, publishers and genres.
+- **Game details:** art, Play, favourite, screenshots, description, and your
+  achievement progress for that game.
+- **My Xbox:** your consoles with Remote Play, Turn on (from Sleep), Turn off and
+  live power state.
+- **Social:** your profile, friends with presence (and what they're playing, linked to
+  the game), and achievements per game.
+- **Settings:** picture, connection, touch and fold, cloud library and account. It
+  opens from your avatar, or from the sidebar on iPad.
+
+## iPhone, iPad and iPhone Duo
+
+The layout follows the window's size class, not the device model.
+
+| | iPhone / Duo folded (cover) | iPad, wide windows, Duo unfolded |
 |---|---|---|
-| Layout | Tabs (compact width) | Sidebar (`NavigationSplitView`); falls back to tabs in narrow Slide Over / Split View windows |
-| Console grid | One column | Adaptive multi-column; pointer hover lift |
-| Stream | Full screen, either orientation, picture kept clear of the Dynamic Island | Full screen, Split View and Stage Manager windows; aspect kept in any window shape |
-| Resolution | 720p / 1080p | 720p / 1080p / 1440p |
-| Default bitrate | Console decides | 30 Mbps |
-| Keyboard | — | ⌘R refresh consoles, Esc end stream, Return to sign in |
+| Navigation | Tab bar | Sidebar (the same tabs, adapted by the system) |
+| Grids | Three posters across | Adaptive columns, pointer hover |
+| Stream | Turns to landscape | Keeps the window's shape (Split View, Stage Manager) |
+| Resolution | 720p / 1080p | Also 1440p |
 
-Both: haptics on Play and when connected, controller input sampled at up to 120 Hz on
-ProMotion screens, edge swipes held back while streaming so a thumb on the screen edge
-doesn't leave the game, and the Home/Menu buttons go to the game during a stream.
+**iPhone Duo.** The app is built with the iOS 27.1+ SDK (CI uses the `xcode-27`
+runner), so it fills both displays with no letterboxing.
 
-The layout adapts to the window's size class, not to the device model. Any iPhone
-size, a foldable, or a resized iPad window gets the layout that fits its width.
+- During a stream, a `UIHingeInteraction` reports the hinge state.
+  `reservedRegions(kind: .division)` gives the crease.
+- Half-folded like a laptop, the game plays on the top half. The on-screen controller
+  (or, with a controller connected, stream info) sits on the bottom half.
+- Turn this off in Settings → Touch and fold, or from the stream menu.
+
+**Touch.** The on-screen controller has:
+
+- two analogue sticks (tap to click L3 or R3);
+- a sliding D-pad;
+- A/B/X/Y, LB/RB, LT/RT, and View, Xbox and Menu.
+
+Every control tracks its own finger, and presses give haptic feedback. It appears
+automatically when no controller is connected (or always, or never). Opacity and size
+are adjustable. With a controller connected, both feed player one.
 
 ## Build and install
 
-You need a Mac with Xcode 16 or later, plus Rust. The repo's `rust-toolchain.toml`
+You need a Mac with Xcode 27.1 or later (older SDKs letterbox the app on iPhone Duo), plus Rust. The repo's `rust-toolchain.toml`
 selects the right Rust version.
 
 ```sh
@@ -89,6 +120,13 @@ unsigned `.ipa`. Sideloadly or AltStore can sign it with your Apple ID and insta
 | `stop` | — |
 | `videoRecovery` | — |
 | `settings` | `resolution` (`p720` / `p1080` / `p1440`), `bitrateKbps`, `highProfile`, `fastLocalRecovery`, `hud`, `locale` |
+| `startCloud` | `titleId`, `name`, `hero` |
+| `library` | `licensedOnly` |
+| `profile` | — |
+| `friends` | — |
+| `titleHistory` | `xuid` (optional) |
+| `achievements` | `titleId`, `xuid` (optional) |
+| `power` | `consoleId`, `on` |
 
 | Event | Fields |
 |---|---|
@@ -96,8 +134,14 @@ unsigned `.ipa`. Sideloadly or AltStore can sign it with your Apple ID and insta
 | `restoring` | — |
 | `deviceCode` | `userCode`, `verificationUri`, `verificationUriComplete`, `expiresIn` |
 | `signedIn` | `remotePlay`, `cloud` |
-| `consoles` | `items[]`: `serverId`, `name`, `powerState`, `consoleType`, `playPath`, `wirelessWarning`, `outOfHomeWarning` |
-| `stream` | `lifecycle`, `status`, `error`, `active`, `inputActive` |
+| `consoles` | `items[]`: `serverId`, `name`, `powerState`, `consoleType`, `playPath`, `wirelessWarning`, `outOfHomeWarning`, `remoteManagement` |
+| `stream` | `lifecycle`, `status`, `error`, `active`, `inputActive`, `titleName` |
+| `library` | `items[]` (camelCase `CloudLibraryItem`), `complete`, `available`; sent again as catalog art arrives |
+| `profile` | `xuid`, `gamertag`, `displayName`, `gamerpicUrl` |
+| `friends` | `items[]` (snake_case `Friend`) |
+| `titleHistory` | `xuid`, `items[]` (snake_case `TitleProgress`) |
+| `achievements` | `titleId`, `items[]` (snake_case `Achievement`) |
+| `power` | `consoleId`, `ok` |
 | `stats` | `bitrateKbps`, `fps`, `rttMs`, `jitterMs`, `packetsLost`, `framesLost` |
 | `resolution` | `width`, `height` |
 | `streamEnded` | — |
@@ -109,9 +153,9 @@ engine flips it.
 
 ## Not done yet
 
-- On-screen touch controls for playing without a controller
 - Rumble
-- Cloud gaming (xCloud)
 - Picture in Picture
 - Live Activity
-- Testing on real devices
+- Moving and resizing individual touch buttons
+- The games' own touch layouts (cloud games that have one still get the on-screen controller)
+- Testing on real devices: only the first build has been installed so far
