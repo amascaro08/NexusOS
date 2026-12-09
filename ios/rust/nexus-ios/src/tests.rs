@@ -165,3 +165,17 @@ fn library_lists_recent_games_first_then_alphabetically() {
     assert_eq!(all.len(), 4);
     assert_eq!(all[0].name, "Alpha");
 }
+
+#[test]
+fn store_logo_is_the_widest_logo_image() {
+    let value = serde_json::json!({ "Products": [{ "LocalizedProperties": [{ "Images": [
+        { "ImagePurpose": "Poster", "Uri": "//store-images.s-microsoft.com/poster", "Width": 1000 },
+        { "ImagePurpose": "Logo", "Uri": "//store-images.s-microsoft.com/small", "Width": 300 },
+        { "ImagePurpose": "Logo", "Uri": "//store-images.s-microsoft.com/big", "Width": 1200 },
+    ]}]}]});
+    assert_eq!(
+        crate::xbox::pick_logo(&value),
+        "https://store-images.s-microsoft.com/big"
+    );
+    assert_eq!(crate::xbox::pick_logo(&serde_json::json!({})), "");
+}

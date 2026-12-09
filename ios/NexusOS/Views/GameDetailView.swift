@@ -43,6 +43,7 @@ struct GameDetailView: View {
         .background(Theme.background)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .onAppear { model.fetchLogo(game) }
         .toolbar {
             Button { model.toggleFavourite(game) } label: {
                 Image(systemName: model.isFavourite(game) ? "heart.fill" : "heart")

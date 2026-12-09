@@ -96,6 +96,28 @@ pub(crate) fn apply_products(
     }
 }
 
+/// The Microsoft Store catalog lists each product's images by purpose; "Logo" is the
+/// game's own logo. Returns the widest one, as an https URL ("" when there is none).
+pub(crate) fn pick_logo(value: &Value) -> String {
+    let images = value
+        .pointer("/Products/0/LocalizedProperties/0/Images")
+        .and_then(Value::as_array);
+    let best = images
+        .into_iter()
+        .flatten()
+        .filter(|i| i.get("ImagePurpose").and_then(Value::as_str) == Some("Logo"))
+        .max_by_key(|i| i.get("Width").and_then(Value::as_i64).unwrap_or(0));
+    let uri = best
+        .and_then(|i| i.get("Uri"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if let Some(rest) = uri.strip_prefix("//") {
+        format!("https://{rest}")
+    } else {
+        uri.to_owned()
+    }
+}
+
 fn items_json(items: &[CloudLibraryItem]) -> Value {
     Value::Array(
         items
@@ -178,6 +200,34 @@ impl Inner {
             this.host.event(&json!({
                 "type": "library", "items": items_json(&items), "complete": true, "available": true,
             }));
+        });
+    }
+
+    /// `gameLogo {productId, titleId}` → `gameLogo {titleId, url}` ("" when the store
+    /// has no logo for the game).
+    pub(crate) fn game_logo(self: &Arc<Self>, product_id: String, title_id: String) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let query = catalog_query_for(&this.settings.lock().locale);
+            let mut url = String::new();
+            if !product_id.is_empty() {
+                let request = format!(
+                    "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={}&market={}&languages={}",
+                    product_id, query.market, query.language
+                );
+                match this.http.get(&request, Vec::new()).await {
+                    Ok(response) if response.is_success() => {
+                        if let Ok(value) = serde_json::from_slice::<Value>(&response.body) {
+                            url = pick_logo(&value);
+                        }
+                    }
+                    Ok(response) => {
+                        tracing::warn!(target: crate::LOG, "store logo: HTTP {}", response.status)
+                    }
+                    Err(e) => tracing::warn!(target: crate::LOG, "store logo: {e}"),
+                }
+            }
+            this.host.event(&json!({ "type": "gameLogo", "titleId": title_id, "url": url }));
         });
     }
 

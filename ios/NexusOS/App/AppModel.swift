@@ -149,6 +149,8 @@ final class AppModel: ObservableObject {
     @Published var libraryLoading = false
     @Published var libraryComplete = false
     @Published var favourites: Set<String> = []
+    /// Game logos from the Microsoft Store, by title id ("" = the store has none).
+    @Published var logos: [String: String] = [:]
 
     // Social
     @Published var profile = Profile()
@@ -184,6 +186,7 @@ final class AppModel: ObservableObject {
             prefs = defaults
         }
         favourites = Set(UserDefaults.standard.stringArray(forKey: "favourites") ?? [])
+        logos = UserDefaults.standard.dictionary(forKey: "gameLogos") as? [String: String] ?? [:]
         games = Self.loadLibraryCache()
         let engine = NexusEngine(video: renderer) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
@@ -289,7 +292,14 @@ final class AppModel: ObservableObject {
         engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
     }
 
+    /// Fetches the game's logo once (used by the connecting screen).
+    func fetchLogo(_ game: Game) {
+        guard logos[game.id] == nil, !game.productId.isEmpty else { return }
+        engine?.send(["cmd": "gameLogo", "productId": game.productId, "titleId": game.id])
+    }
+
     func play(_ game: Game) {
+        fetchLogo(game)
         begin(.game(game))
         engine?.send(["cmd": "startCloud", "titleId": game.id, "name": game.name, "hero": game.backdropArt])
     }
@@ -423,6 +433,9 @@ final class AppModel: ObservableObject {
                 libraryLoading = false
                 saveLibraryCache()
             }
+        case "gameLogo":
+            logos[event.str("titleId")] = event.str("url")
+            UserDefaults.standard.set(logos, forKey: "gameLogos")
         case "profile":
             profile = Profile(xuid: event.str("xuid"), gamertag: event.str("gamertag"),
                               displayName: event.str("displayName"), picture: event.str("gamerpicUrl"))

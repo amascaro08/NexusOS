@@ -171,7 +171,7 @@ struct StreamScreen: View {
                     Button("Close") { model.stop() }
                         .buttonStyle(.borderedProminent)
                 } else {
-                    FillingLogo(progress: progress, art: target.isCloud ? posterArt : "")
+                    FillingLogo(progress: progress, logo: gameLogo, art: titledArt)
                     VStack(spacing: 6) {
                         Text(target.isCloud ? target.title : "Connecting to \(target.title)")
                             .font(.title3.bold())
@@ -197,8 +197,15 @@ struct StreamScreen: View {
         }
     }
 
-    private var posterArt: String {
-        if case .game(let g) = target { return g.posterArt }
+    /// The game's own logo (Microsoft Store), once fetched.
+    private var gameLogo: String {
+        if case .game(let g) = target { return model.logos[g.id] ?? "" }
+        return ""
+    }
+
+    /// Until the logo arrives (or if the store has none): the key art with the title on it.
+    private var titledArt: String {
+        if case .game(let g) = target { return g.bannerArt }
         return ""
     }
 
@@ -288,6 +295,9 @@ struct StreamScreen: View {
 /// it keeps creeping forward so it never looks stuck.
 struct FillingLogo: View {
     let progress: Double
+    /// The game's logo (transparent artwork), drawn whole.
+    var logo: String = ""
+    /// Fallback: wide key art with the title on it.
     var art: String = ""
     @State private var shown = 0.0
 
@@ -306,6 +316,7 @@ struct FillingLogo: View {
                 }
                 .shadow(color: Theme.accentBright.opacity(0.45 * shown), radius: 24)
         }
+        .animation(.easeInOut(duration: 0.4), value: logo)
         .task(id: progress) {
             withAnimation(.easeOut(duration: 0.7)) { shown = max(shown, progress) }
             guard progress < 1 else { return }
@@ -319,16 +330,19 @@ struct FillingLogo: View {
     }
 
     @ViewBuilder private var mark: some View {
-        if art.isEmpty {
+        if !logo.isEmpty {
+            Art(url: logo, width: 360, contentMode: .fit)
+                .frame(width: 280, height: 150)
+        } else if !art.isEmpty {
+            Art(url: art, width: 360)
+                .frame(width: 300, height: 169)
+                .clipShape(.rect(cornerRadius: 16))
+        } else {
             Image(systemName: "xbox.logo")
                 .resizable()
                 .scaledToFit()
                 .foregroundStyle(Theme.accentBright)
                 .frame(width: 118, height: 118)
-        } else {
-            Art(url: art, width: 160)
-                .frame(width: 140, height: 210)
-                .clipShape(.rect(cornerRadius: 16))
         }
     }
 }

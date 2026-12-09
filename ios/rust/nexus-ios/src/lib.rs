@@ -200,6 +200,7 @@ struct Inner {
     home_api: Arc<XCloudApiClient>,
     xbl: Arc<XboxLiveClient>,
     catalog: Arc<GamePassCatalogClient>,
+    http: Arc<dyn HttpTransport>,
     /// The Xbox Live web token `(uhs, token)`; never logged.
     web_token: Mutex<(String, String)>,
     /// The signed-in user's XUID, once the profile has loaded.
@@ -333,6 +334,7 @@ impl Inner {
                     .unwrap_or(true),
             ),
             "profile" => self.profile(),
+            "gameLogo" => self.game_logo(text("productId"), text("titleId")),
             "friends" => self.friends(),
             "titleHistory" => self.title_history(text("xuid")),
             "achievements" => self.achievements(text("titleId"), text("xuid")),
@@ -673,6 +675,7 @@ impl NexusCore {
             home_api,
             xbl,
             catalog,
+            http,
             web_token: Mutex::new(Default::default()),
             xuid: Mutex::new(String::new()),
             controller,
