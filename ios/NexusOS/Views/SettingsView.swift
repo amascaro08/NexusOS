@@ -46,12 +46,50 @@ struct SettingsView: View {
                 Text("The last two are experimental. If your console refuses the high-quality profile, NexusOS retries with the standard one.")
             }
 
+            Section {
+                Picker("On-screen controller", selection: $model.prefs.touchControls) {
+                    ForEach(TouchControlsMode.allCases) { Text($0.label).tag($0) }
+                }
+                if model.prefs.touchControls != .off {
+                    LabeledContent("Opacity") {
+                        Slider(value: $model.prefs.touchOpacity, in: 0.2...1)
+                            .frame(maxWidth: 220)
+                    }
+                    LabeledContent("Size") {
+                        Slider(value: $model.prefs.touchScale, in: 0.75...1.3)
+                            .frame(maxWidth: 220)
+                    }
+                }
+                Toggle("Split the screen at the fold", isOn: $model.prefs.foldSplit)
+            } header: {
+                Text("Touch and fold")
+            } footer: {
+                Text("On a half-folded iPhone Duo the game plays on the top half and the controls sit on the bottom half. Games with their own touch layouts are marked with a hand.")
+            }
+
+            Section {
+                Toggle("Only games I can play", isOn: $model.prefs.ownedOnly)
+            } header: {
+                Text("Cloud Gaming")
+            } footer: {
+                Text("Hides games your account isn't entitled to stream.")
+            }
+
             Section("Display") {
                 Toggle("Show stream statistics", isOn: $model.prefs.showStats)
                 Toggle("Haptic feedback", isOn: $model.prefs.hapticFeedback)
             }
 
             Section("Account") {
+                if !model.profile.gamertag.isEmpty {
+                    HStack(spacing: 12) {
+                        Avatar(url: model.profile.picture, size: 40)
+                        VStack(alignment: .leading) {
+                            Text(model.profile.gamertag).font(.headline)
+                            Text("Signed in with Microsoft").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
             }
 

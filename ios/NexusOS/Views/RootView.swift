@@ -14,50 +14,71 @@ struct RootView: View {
             case .signedOut, .code, .working:
                 SignInView()
             case .signedIn:
-                HomeView()
+                MainTabs()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .background(Theme.background.ignoresSafeArea())
         .animation(.smooth, value: model.auth)
-        .fullScreenCover(item: $model.playing) { console in
-            StreamScreen(console: console)
+        .fullScreenCover(item: $model.streaming) { target in
+            StreamScreen(target: target)
                 .environmentObject(model)
                 .environmentObject(model.controllers)
         }
     }
 }
 
-/// Phone-width (compact) layouts get tabs; iPad and wide windows get a sidebar.
-struct HomeView: View {
+/// The same sections as the Linux dashboard. Phones get a tab bar; iPad, wide windows
+/// and an unfolded iPhone Duo get a sidebar (the system adapts the same tabs).
+struct MainTabs: View {
+    @EnvironmentObject private var model: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var section: Section? = .consoles
-
-    enum Section: Hashable { case consoles, settings }
+    @SceneStorage("tab") private var tab = "home"
+    @State private var showSettings = false
 
     var body: some View {
-        if sizeClass == .regular {
-            NavigationSplitView {
-                List(selection: $section) {
-                    Label("My Xbox", systemImage: "gamecontroller.fill").tag(Section.consoles)
-                    Label("Settings", systemImage: "gearshape.fill").tag(Section.settings)
-                }
-                .navigationTitle("NexusOS")
-            } detail: {
-                NavigationStack {
-                    switch section ?? .consoles {
-                    case .consoles: ConsolesView()
-                    case .settings: SettingsView()
-                    }
-                }
+        TabView(selection: $tab) {
+            Tab("Home", systemImage: "house.fill", value: "home") {
+                section { HomeView(showSettings: $showSettings) }
             }
-        } else {
-            TabView {
-                NavigationStack { ConsolesView() }
-                    .tabItem { Label("My Xbox", systemImage: "gamecontroller.fill") }
+            Tab("Cloud Gaming", systemImage: "cloud.fill", value: "cloud") {
+                section { CloudView(showSettings: $showSettings) }
+            }
+            Tab("My Xbox", systemImage: "xbox.logo", value: "xbox") {
+                section { MyXboxView(showSettings: $showSettings) }
+            }
+            Tab("Social", systemImage: "person.2.fill", value: "social") {
+                section { SocialView(showSettings: $showSettings) }
+            }
+            Tab("Settings", systemImage: "gearshape.fill", value: "settings") {
                 NavigationStack { SettingsView() }
-                    .tabItem { Label("Settings", systemImage: "gearshape.fill") }
             }
+            .defaultVisibility(.hidden, for: .tabBar)
+            Tab(value: "search", role: .search) {
+                section { SearchView() }
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showSettings = false }
+                        }
+                    }
+            }
+            .environmentObject(model)
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func section<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        NavigationStack {
+            content()
+                .navigationDestination(for: Game.self) { GameDetailView(game: $0) }
+                .navigationDestination(for: TitleProgress.self) { AchievementsView(title: $0) }
+                .navigationDestination(for: Friend.self) { FriendView(friend: $0) }
         }
     }
 }

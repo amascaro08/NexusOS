@@ -99,19 +99,27 @@ jobs:
       - name: Build for simulator
         working-directory: ios
         run: |
+          set +e
           xcodebuild build -project NexusOS.xcodeproj -scheme NexusOS \
             -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO | tail -n 60
-          exit "${PIPESTATUS[0]}"
+            -configuration Debug CODE_SIGNING_ALLOWED=NO > sim.log 2>&1
+          rc=$?
+          grep -E "error:|\.swift:[0-9]+:[0-9]+: warning" sim.log | sort -u | head -120
+          tail -n 5 sim.log
+          exit $rc
 
       - name: Build for device (unsigned)
         working-directory: ios
         run: |
+          set +e
           xcodebuild build -project NexusOS.xcodeproj -scheme NexusOS \
             -destination 'generic/platform=iOS' -configuration Release \
             -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 60
-          exit "${PIPESTATUS[0]}"
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > device.log 2>&1
+          rc=$?
+          grep -E "error:" device.log | sort -u | head -80
+          tail -n 5 device.log
+          exit $rc
 
       - name: Package unsigned .ipa
         working-directory: ios

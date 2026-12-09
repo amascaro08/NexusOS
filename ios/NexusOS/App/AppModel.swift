@@ -8,12 +8,15 @@ import UIKit
 struct Console: Identifiable, Equatable, Hashable {
     let id: String
     let name: String
-    let powerState: String
+    var powerState: String
     let consoleType: String
     let wirelessWarning: Bool
+    let remoteManagement: Bool
 
     var isOn: Bool { powerState == "On" }
-    var canPlay: Bool { powerState == "On" || powerState == "ConnectedStandby" }
+    var isAsleep: Bool { powerState == "ConnectedStandby" }
+    var canPlay: Bool { isOn || isAsleep }
+    var canWake: Bool { !isOn && remoteManagement }
 
     var typeLabel: String {
         switch consoleType {
@@ -29,10 +32,42 @@ struct Console: Identifiable, Equatable, Hashable {
     var powerLabel: String {
         switch powerState {
         case "On": "On"
-        case "ConnectedStandby": "Sleep"
+        case "ConnectedStandby": "Asleep"
         case "Off": "Off"
         default: powerState.isEmpty ? "Unknown" : powerState
         }
+    }
+
+    var symbol: String { consoleType.hasPrefix("XboxSeries") ? "xbox.logo" : "gamecontroller.fill" }
+}
+
+/// What is on screen in the player: a console (Remote Play) or a cloud game.
+enum StreamTarget: Identifiable, Hashable {
+    case console(Console)
+    case game(Game)
+
+    var id: String {
+        switch self {
+        case .console(let c): "console-\(c.id)"
+        case .game(let g): "game-\(g.id)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .console(let c): c.name
+        case .game(let g): g.name
+        }
+    }
+
+    var backdrop: String {
+        if case .game(let g) = self { return g.backdropArt }
+        return ""
+    }
+
+    var isCloud: Bool {
+        if case .game = self { return true }
+        return false
     }
 }
 
@@ -44,7 +79,19 @@ struct StreamStats: Equatable {
     var packetsLost = 0
 }
 
-/// Stream preferences, kept in UserDefaults.
+enum TouchControlsMode: String, Codable, CaseIterable, Identifiable {
+    case automatic, always, off
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .automatic: "When no controller is connected"
+        case .always: "Always"
+        case .off: "Off"
+        }
+    }
+}
+
+/// Preferences, kept in UserDefaults.
 struct StreamPrefs: Codable, Equatable {
     var resolution = "p1080"
     var bitrateKbps = 0
@@ -53,6 +100,30 @@ struct StreamPrefs: Codable, Equatable {
     var showStats = false
     var getReady = true
     var hapticFeedback = true
+    var touchControls = TouchControlsMode.automatic
+    var touchOpacity = 0.55
+    var touchScale = 1.0
+    var foldSplit = true
+    var ownedOnly = true
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        // Tolerates older saved preferences that lack newer keys.
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = StreamPrefs()
+        resolution = (try? c.decode(String.self, forKey: .resolution)) ?? d.resolution
+        bitrateKbps = (try? c.decode(Int.self, forKey: .bitrateKbps)) ?? d.bitrateKbps
+        highProfile = (try? c.decode(Bool.self, forKey: .highProfile)) ?? d.highProfile
+        fastLocalRecovery = (try? c.decode(Bool.self, forKey: .fastLocalRecovery)) ?? d.fastLocalRecovery
+        showStats = (try? c.decode(Bool.self, forKey: .showStats)) ?? d.showStats
+        getReady = (try? c.decode(Bool.self, forKey: .getReady)) ?? d.getReady
+        hapticFeedback = (try? c.decode(Bool.self, forKey: .hapticFeedback)) ?? d.hapticFeedback
+        touchControls = (try? c.decode(TouchControlsMode.self, forKey: .touchControls)) ?? d.touchControls
+        touchOpacity = (try? c.decode(Double.self, forKey: .touchOpacity)) ?? d.touchOpacity
+        touchScale = (try? c.decode(Double.self, forKey: .touchScale)) ?? d.touchScale
+        foldSplit = (try? c.decode(Bool.self, forKey: .foldSplit)) ?? d.foldSplit
+        ownedOnly = (try? c.decode(Bool.self, forKey: .ownedOnly)) ?? d.ownedOnly
+    }
 }
 
 @MainActor
@@ -67,19 +138,33 @@ final class AppModel: ObservableObject {
 
     @Published var auth: Auth = .unknown
     @Published var remotePlayAvailable = true
+    @Published var cloudAvailable = true
     @Published var consoles: [Console] = []
     @Published var loadingConsoles = false
+    @Published var waking: Set<String> = []
     @Published var lastError: String?
 
-    /// The console being streamed (presents the stream screen).
-    @Published var playing: Console?
+    // Cloud library
+    @Published var games: [Game] = []
+    @Published var libraryLoading = false
+    @Published var libraryComplete = false
+    @Published var favourites: Set<String> = []
+
+    // Social
+    @Published var profile = Profile()
+    @Published var friends: [Friend] = []
+    @Published var titleProgress: [TitleProgress] = []
+    @Published var achievements: [String: [Achievement]] = [:]
+
+    // Stream
+    @Published var streaming: StreamTarget?
     @Published var lifecycle = "idle"
     @Published var status = ""
     @Published var streamError = ""
     @Published var stats = StreamStats()
     @Published var videoSize: CGSize = .zero
     @Published var prefs: StreamPrefs {
-        didSet { savePrefs() }
+        didSet { if prefs != oldValue { savePrefs(previous: oldValue) } }
     }
 
     let renderer = H264Renderer()
@@ -95,10 +180,11 @@ final class AppModel: ObservableObject {
             prefs = saved
         } else {
             var defaults = StreamPrefs()
-            // Larger screens default to a sharper request.
             if UIDevice.current.userInterfaceIdiom == .pad { defaults.bitrateKbps = 30_000 }
             prefs = defaults
         }
+        favourites = Set(UserDefaults.standard.stringArray(forKey: "favourites") ?? [])
+        games = Self.loadLibraryCache()
         let engine = NexusEngine(video: renderer) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
@@ -107,6 +193,31 @@ final class AppModel: ObservableObject {
         controllers.engine = engine
         applyPrefs()
         engine.send(["cmd": "restore"])
+    }
+
+    // MARK: - Derived lists
+
+    var recentGames: [Game] { games.filter(\.recent) }
+    var favouriteGames: [Game] { games.filter { favourites.contains($0.id) } }
+    var onlineFriends: [Friend] { friends.filter(\.online) }
+
+    var categories: [String] {
+        var counts: [String: Int] = [:]
+        for g in games { for c in g.categories { counts[c, default: 0] += 1 } }
+        return counts.filter { $0.value >= 3 }.sorted { $0.value > $1.value }.map(\.key)
+    }
+
+    func game(xboxTitleId: String) -> Game? {
+        guard !xboxTitleId.isEmpty else { return nil }
+        return games.first { $0.xboxTitleId == xboxTitleId }
+    }
+
+    func isFavourite(_ game: Game) -> Bool { favourites.contains(game.id) }
+
+    func toggleFavourite(_ game: Game) {
+        if favourites.contains(game.id) { favourites.remove(game.id) } else { favourites.insert(game.id) }
+        UserDefaults.standard.set(Array(favourites), forKey: "favourites")
+        tap(.light)
     }
 
     // MARK: - Commands
@@ -121,6 +232,18 @@ final class AppModel: ObservableObject {
     func signOut() {
         stop()
         engine?.send(["cmd": "signOut"])
+        games = []
+        friends = []
+        titleProgress = []
+        achievements = [:]
+        profile = Profile()
+        try? FileManager.default.removeItem(at: Self.libraryCacheURL)
+    }
+
+    func refreshAll() {
+        refreshConsoles()
+        refreshLibrary()
+        refreshSocial()
     }
 
     func refreshConsoles() {
@@ -129,35 +252,72 @@ final class AppModel: ObservableObject {
         engine?.send(["cmd": "consoles"])
     }
 
+    func refreshLibrary() {
+        guard auth == .signedIn, !libraryLoading else { return }
+        libraryLoading = true
+        engine?.send(["cmd": "library", "licensedOnly": prefs.ownedOnly])
+    }
+
+    func refreshSocial() {
+        guard auth == .signedIn else { return }
+        engine?.send(["cmd": "profile"])
+        engine?.send(["cmd": "friends"])
+    }
+
+    func loadAchievements(for titleId: String) {
+        engine?.send(["cmd": "achievements", "titleId": titleId])
+    }
+
+    func wake(_ console: Console) {
+        waking.insert(console.id)
+        tap(.medium)
+        engine?.send(["cmd": "power", "consoleId": console.id, "on": true])
+    }
+
+    func turnOff(_ console: Console) {
+        engine?.send(["cmd": "power", "consoleId": console.id, "on": false])
+    }
+
     /// When the console list is on screen: connect early so Play starts sooner.
     func getReady() {
-        guard prefs.getReady, playing == nil, consoles.contains(where: \.canPlay) else { return }
+        guard prefs.getReady, streaming == nil, consoles.contains(where: \.canPlay) else { return }
         engine?.send(["cmd": "prewarm"])
     }
 
     func play(_ console: Console) {
-        guard playing == nil else { return }
-        if prefs.hapticFeedback { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        begin(.console(console))
+        engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+    }
+
+    func play(_ game: Game) {
+        begin(.game(game))
+        engine?.send(["cmd": "startCloud", "titleId": game.id, "name": game.name, "hero": game.backdropArt])
+    }
+
+    private func begin(_ target: StreamTarget) {
+        guard streaming == nil else { return }
+        tap(.medium)
         configureAudioSession()
         renderer.reset()
         stats = StreamStats()
         streamError = ""
         status = "Starting…"
         lifecycle = "startingSession"
-        playing = console
+        streaming = target
         UIApplication.shared.isIdleTimerDisabled = true
         controllers.start()
         applyPrefs()
-        engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
     }
 
     func stop() {
-        guard playing != nil else { return }
+        guard streaming != nil else { return }
         engine?.send(["cmd": "stop"])
         controllers.stop()
         renderer.reset()
         UIApplication.shared.isIdleTimerDisabled = false
-        playing = nil
+        streaming = nil
+        // Progress may have changed while playing.
+        if auth == .signedIn { engine?.send(["cmd": "titleHistory"]) }
     }
 
     func applyPrefs() {
@@ -170,11 +330,19 @@ final class AppModel: ObservableObject {
         ])
     }
 
-    private func savePrefs() {
+    private func savePrefs(previous: StreamPrefs) {
         if let data = try? JSONEncoder().encode(prefs) {
             UserDefaults.standard.set(data, forKey: "streamPrefs")
         }
         applyPrefs()
+        if prefs.ownedOnly != previous.ownedOnly {
+            libraryLoading = false
+            refreshLibrary()
+        }
+    }
+
+    func tap(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        if prefs.hapticFeedback { UIImpactFeedbackGenerator(style: style).impactOccurred() }
     }
 
     private func configureAudioSession() {
@@ -184,41 +352,107 @@ final class AppModel: ObservableObject {
         try? session.setActive(true)
     }
 
+    // MARK: - Library cache
+
+    private static var libraryCacheURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("library-v1.json")
+    }
+
+    private static func loadLibraryCache() -> [Game] {
+        guard let data = try? Data(contentsOf: libraryCacheURL) else { return [] }
+        return (try? JSONDecoder().decode([Game].self, from: data)) ?? []
+    }
+
+    private func saveLibraryCache() {
+        let games = self.games
+        Task.detached(priority: .background) {
+            if let data = try? JSONEncoder().encode(games) {
+                try? data.write(to: Self.libraryCacheURL, options: .atomic)
+            }
+        }
+    }
+
     // MARK: - Engine events
 
     private func handle(_ event: [String: Any]) {
-        let type = event["type"] as? String ?? ""
-        switch type {
+        switch event.str("type") {
         case "signedOut":
             auth = .signedOut
             consoles = []
         case "restoring":
             auth = .working
         case "deviceCode":
-            let code = event["userCode"] as? String ?? ""
-            let link = (event["verificationUriComplete"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                ?? (event["verificationUri"] as? String) ?? "https://microsoft.com/link"
-            auth = .code(code, URL(string: link))
+            let link = [event.str("verificationUriComplete"), event.str("verificationUri")]
+                .first { !$0.isEmpty } ?? "https://microsoft.com/link"
+            auth = .code(event.str("userCode"), URL(string: link))
         case "signedIn":
             auth = .signedIn
             remotePlayAvailable = event["remotePlay"] as? Bool ?? true
+            cloudAvailable = event["cloud"] as? Bool ?? true
             lastError = nil
-            refreshConsoles()
+            refreshAll()
         case "consoles":
             loadingConsoles = false
             let items = event["items"] as? [[String: Any]] ?? []
             consoles = items.map {
-                Console(id: $0["serverId"] as? String ?? "",
+                Console(id: $0.str("serverId"),
                         name: $0["name"] as? String ?? "Xbox",
-                        powerState: $0["powerState"] as? String ?? "",
-                        consoleType: $0["consoleType"] as? String ?? "",
-                        wirelessWarning: $0["wirelessWarning"] as? Bool ?? false)
+                        powerState: $0.str("powerState"),
+                        consoleType: $0.str("consoleType"),
+                        wirelessWarning: $0.bool("wirelessWarning"),
+                        remoteManagement: $0.bool("remoteManagement"))
             }.filter { !$0.id.isEmpty }
+            for c in consoles where c.isOn { waking.remove(c.id) }
+        case "library":
+            let items = (event["items"] as? [[String: Any]] ?? []).map(Game.init).filter { !$0.id.isEmpty }
+            if event["available"] as? Bool == false { cloudAvailable = false }
+            // Keep cached art until the catalog has filled it in again.
+            let cached = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            games = items.map { item in
+                if item.posterArt.isEmpty, var old = cached[item.id] {
+                    old.recent = item.recent
+                    return old
+                }
+                return item
+            }
+            libraryComplete = event.bool("complete")
+            if libraryComplete {
+                libraryLoading = false
+                saveLibraryCache()
+            }
+        case "profile":
+            profile = Profile(xuid: event.str("xuid"), gamertag: event.str("gamertag"),
+                              displayName: event.str("displayName"), picture: event.str("gamerpicUrl"))
+            engine?.send(["cmd": "titleHistory"])
+        case "friends":
+            friends = (event["items"] as? [[String: Any]] ?? []).map(Friend.init)
+                .sorted { ($0.online ? 0 : 1, $0.favorite ? 0 : 1, $0.name.lowercased())
+                    < ($1.online ? 0 : 1, $1.favorite ? 0 : 1, $1.name.lowercased()) }
+        case "titleHistory":
+            titleProgress = (event["items"] as? [[String: Any]] ?? []).map(TitleProgress.init)
+        case "achievements":
+            achievements[event.str("titleId")] = (event["items"] as? [[String: Any]] ?? []).map(Achievement.init)
+        case "power":
+            let id = event.str("consoleId")
+            if event.bool("ok") {
+                // The console takes a few seconds to report On; poll a few times.
+                Task {
+                    for _ in 0..<6 {
+                        try? await Task.sleep(for: .seconds(4))
+                        refreshConsoles()
+                        if consoles.first(where: { $0.id == id })?.isOn == true { break }
+                    }
+                    waking.remove(id)
+                }
+            } else {
+                waking.remove(id)
+            }
         case "stream":
             let previous = lifecycle
-            lifecycle = event["lifecycle"] as? String ?? lifecycle
-            status = event["status"] as? String ?? ""
-            streamError = event["error"] as? String ?? ""
+            lifecycle = event.str("lifecycle").isEmpty ? lifecycle : event.str("lifecycle")
+            status = event.str("status")
+            streamError = event.str("error")
             if lifecycle == "connected", previous != "connected", prefs.hapticFeedback {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
@@ -226,17 +460,23 @@ final class AppModel: ObservableObject {
             renderer.reset()
         case "stats":
             stats = StreamStats(
-                bitrateKbps: event["bitrateKbps"] as? Int ?? 0,
+                bitrateKbps: event.int("bitrateKbps"),
                 fps: event["fps"] as? Double ?? 0,
                 rttMs: event["rttMs"] as? Double ?? 0,
                 jitterMs: event["jitterMs"] as? Double ?? 0,
-                packetsLost: event["packetsLost"] as? Int ?? 0)
+                packetsLost: event.int("packetsLost"))
         case "resolution":
-            videoSize = CGSize(width: event["width"] as? Int ?? 0, height: event["height"] as? Int ?? 0)
+            videoSize = CGSize(width: event.int("width"), height: event.int("height"))
         case "error":
-            let context = event["context"] as? String ?? ""
+            let context = event.str("context")
             let message = event["message"] as? String ?? "Something went wrong"
-            if context == "consoles" { loadingConsoles = false }
+            switch context {
+            case "consoles": loadingConsoles = false
+            case "library": libraryLoading = false
+            case "friends", "profile", "titleHistory", "achievements":
+                return // social panels show their own empty states
+            default: break
+            }
             lastError = message
         default:
             break

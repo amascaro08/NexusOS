@@ -17,7 +17,7 @@ for arg in "$@"; do
 done
 flag=(); [ "$profile" = release ] && flag=(--release)
 
-export IPHONEOS_DEPLOYMENT_TARGET=17.0
+export IPHONEOS_DEPLOYMENT_TARGET=18.0
 manifest="$here/rust/Cargo.toml"
 target_dir="$here/rust/target"
 out="$here/build"
