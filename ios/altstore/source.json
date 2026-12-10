@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.4.2",
+          "buildVersion": "6",
+          "date": "2026-12-10",
+          "localizedDescription": "- **Share connection log.** When a stream fails, *Share log* sends a record of what\n  happened (also in Settings → About). Sign-in tokens, account and console ids,\n  e-mail and IP addresses are removed first.\n- The connecting screen shows how long it has been waiting.\n- **Remote Play away from home: IPv6 on the retry.** If the first attempt can't find a\n  route to your Xbox, the automatic second attempt also tries IPv6, which many mobile\n  networks use. Connecting at home works as before.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.4.2/NexusOS-iOS-v0.4.2.ipa",
+          "size": 6462544,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.4.1",
           "buildVersion": "5",
           "date": "2026-12-10",
