@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
+    @EnvironmentObject private var updater: AppUpdater
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var confirmSignOut = false
 
@@ -108,6 +109,7 @@ struct SettingsView: View {
                     LabeledContent("Gyro speed") {
                         Slider(value: $model.prefs.gyroSensitivity, in: 0.3...3).frame(maxWidth: 220)
                     }
+                    Toggle("Invert horizontal gyro", isOn: $model.prefs.invertGyroX)
                     Toggle("Invert vertical gyro", isOn: $model.prefs.invertGyroY)
                 }
                 LabeledContent("Touch look speed") {
@@ -144,6 +146,32 @@ struct SettingsView: View {
                     }
                 }
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
+            }
+
+            Section {
+                if let release = updater.available {
+                    UpdateCard(release: release, showDismiss: false)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                Button {
+                    updater.check()
+                } label: {
+                    HStack {
+                        Text("Check for updates")
+                        Spacer()
+                        if updater.checking { ProgressView() }
+                    }
+                }
+                .disabled(updater.checking)
+                if let message = updater.message {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+                Toggle("Check automatically", isOn: $updater.automatic)
+            } header: {
+                Text("Updates")
+            } footer: {
+                Text("New iPhone and iPad builds are published on GitHub. Updating opens SideStore or AltStore with the new build, or downloads it for your computer tool. Your settings and sign-in are kept.")
             }
 
             Section("About") {

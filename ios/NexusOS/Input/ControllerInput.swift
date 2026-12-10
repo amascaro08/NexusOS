@@ -52,6 +52,7 @@ struct InputTuning: Equatable {
     var gyroMode = GyroMode.off
     var gyroSensitivity: Float = 1
     var invertGyroY = false
+    var invertGyroX = false
     var lookSensitivity: Float = 1
     /// Physical button → button it sends.
     var remap: [String: String] = [:]
@@ -257,7 +258,19 @@ final class ControllerInput: ObservableObject {
         if gyro.output == "leftJoystick" { left += gyro.value } else { right += gyro.value }
     }
 
+    /// Straight-ahead for tilt steering: the screen's "up" when steering began.
+    private var steerNeutral: SIMD2<Double>?
+    /// Smoothed gyro output (removes sensor jitter at rest).
+    private var gyroSmoothed = SIMD2<Float>.zero
+
+    /// Makes the phone's current position the centre for tilt steering.
+    func recenterGyro() { steerNeutral = nil }
+
     /// Reads the gyroscope when the layout or the gyro setting wants it.
+    ///
+    /// Everything is worked out from gravity, so it doesn't matter which way round the
+    /// phone is or how far back it's tilted: turning is measured around the real
+    /// vertical, and steering is the phone's roll from where it was when steering began.
     private func gyroOutput(aiming: Bool) -> GyroSample? {
         var spec: GyroSpec?
         if touch.active, let g = touch.layoutGyro { spec = g }
@@ -270,7 +283,11 @@ final class ControllerInput: ObservableObject {
         let now = CACurrentMediaTime()
         guard let spec, motion.isDeviceMotionAvailable else {
             // Keep the sensor warm briefly so aim-while-holding starts instantly.
-            if motion.isDeviceMotionActive, now - gyroIdleSince > 3 { motion.stopDeviceMotionUpdates() }
+            if motion.isDeviceMotionActive, now - gyroIdleSince > 3 {
+                motion.stopDeviceMotionUpdates()
+                steerNeutral = nil
+            }
+            gyroSmoothed = .zero
             return nil
         }
         gyroIdleSince = now
@@ -279,31 +296,69 @@ final class ControllerInput: ObservableObject {
             motion.startDeviceMotionUpdates()
         }
         guard let m = motion.deviceMotion else { return nil }
-        let orientation = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.effectiveGeometry.interfaceOrientation ?? .landscapeRight
-        // Screen axes in device coordinates.
-        let (up, rightAxis): (SIMD3<Double>, SIMD3<Double>) = switch orientation {
-        case .landscapeRight: ([1, 0, 0], [0, -1, 0])
-        case .landscapeLeft: ([-1, 0, 0], [0, 1, 0])
-        case .portraitUpsideDown: ([0, -1, 0], [-1, 0, 0])
-        default: ([0, 1, 0], [1, 0, 0])
-        }
+        let g = SIMD3(m.gravity.x, m.gravity.y, m.gravity.z)
+        // World "up" as seen in the screen's plane (device x/y), and the screen's
+        // right-hand direction derived from it.
+        let planar = SIMD2(-g.x, -g.y)
+        let planarLength = simd_length(planar)
+
         if spec.horizontalOnly {
-            // Steering: the phone's roll, like a wheel. ±35° is full lock.
-            let g = SIMD3(m.gravity.x, m.gravity.y, m.gravity.z)
-            let x = Float(simd_dot(g, rightAxis) / sin(35 * Double.pi / 180))
-            return GyroSample(output: spec.output, value: [min(max(x, -1), 1), 0])
+            guard planarLength > 0.2 else { return GyroSample(output: spec.output, value: .zero) } // lying flat
+            let up = planar / planarLength
+            if steerNeutral == nil { steerNeutral = up }
+            let n = steerNeutral!
+            // Turning the phone clockwise (like a wheel to the right) turns world-up
+            // anticlockwise in the phone's frame: a positive angle from the centre.
+            let angle = atan2(n.x * up.y - n.y * up.x, simd_dot(n, up))
+            let lock = 35 * Double.pi / 180 / max(tuning.gyroSensitivity > 0 ? Double(tuning.gyroSensitivity) : 1, 0.3)
+            let x = Float(max(-1, min(1, angle / lock)))
+            return GyroSample(output: spec.output, value: [x, 0])
         }
+        steerNeutral = nil
+
         let r = SIMD3(m.rotationRate.x, m.rotationRate.y, m.rotationRate.z)
-        // Turning right is a negative turn about the screen's up axis; tipping the top
-        // edge away (looking up) is a negative turn about its right axis.
-        var x = -simd_dot(r, up)
+        let gLength = max(simd_length(g), 0.001)
+        // Turning right is a clockwise (negative) turn about world-up, i.e. -gravity.
+        var x = simd_dot(r, g / gLength)
+        // Tipping the top edge away (looking up) is a negative turn about the screen's
+        // right axis. Lying flat, fall back to the interface orientation.
+        let rightAxis: SIMD3<Double>
+        if planarLength > 0.2 {
+            let up = planar / planarLength
+            rightAxis = [up.y, -up.x, 0]
+        } else {
+            rightAxis = switch appOrientation {
+            case .landscapeRight: [0, -1, 0]
+            case .landscapeLeft: [0, 1, 0]
+            case .portraitUpsideDown: [-1, 0, 0]
+            default: [1, 0, 0]
+            }
+        }
         var y = -simd_dot(r, rightAxis)
-        let deadzone = 0.02
-        x = abs(x) < deadzone ? 0 : x
-        y = abs(y) < deadzone ? 0 : y
+        let noise = 0.015
+        x = abs(x) < noise ? 0 : x
+        y = abs(y) < noise ? 0 : y
         if tuning.invertGyroY { y = -y }
+        if tuning.invertGyroX { x = -x }
         let k = Float(0.45) * Float(spec.sensitivity) * tuning.gyroSensitivity
-        return GyroSample(output: spec.output, value: [Float(x) * k, Float(y) * k])
+        var v = SIMD2<Float>(Float(x) * k, Float(y) * k)
+        // Games ignore small stick movements (their dead zone), which would swallow
+        // slow turns: start any non-zero movement just past it.
+        let length = simd_length(v)
+        if length > 0.001 {
+            let deadzone: Float = 0.12
+            v = v / length * min(1, deadzone + length * (1 - deadzone))
+        }
+        gyroSmoothed = gyroSmoothed * 0.35 + v * 0.65
+        return GyroSample(output: spec.output, value: gyroSmoothed)
+    }
+
+    /// The app window's orientation (not an external display's).
+    private var appOrientation: UIInterfaceOrientation {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.session.role == .windowApplication }?
+            .effectiveGeometry.interfaceOrientation ?? .landscapeRight
     }
 }
 

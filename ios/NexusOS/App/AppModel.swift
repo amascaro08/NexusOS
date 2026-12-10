@@ -147,6 +147,7 @@ struct StreamPrefs: Codable, Equatable {
     var gyroMode = GyroMode.off
     var gyroSensitivity = 1.0
     var invertGyroY = false
+    var invertGyroX = false
     var lookSensitivity = 1.0
     var rumbleController = true
     var rumblePhone = true
@@ -173,6 +174,7 @@ struct StreamPrefs: Codable, Equatable {
         gyroMode = (try? c.decode(GyroMode.self, forKey: .gyroMode)) ?? d.gyroMode
         gyroSensitivity = (try? c.decode(Double.self, forKey: .gyroSensitivity)) ?? d.gyroSensitivity
         invertGyroY = (try? c.decode(Bool.self, forKey: .invertGyroY)) ?? d.invertGyroY
+        invertGyroX = (try? c.decode(Bool.self, forKey: .invertGyroX)) ?? d.invertGyroX
         lookSensitivity = (try? c.decode(Double.self, forKey: .lookSensitivity)) ?? d.lookSensitivity
         rumbleController = (try? c.decode(Bool.self, forKey: .rumbleController)) ?? d.rumbleController
         rumblePhone = (try? c.decode(Bool.self, forKey: .rumblePhone)) ?? d.rumblePhone
@@ -465,6 +467,7 @@ final class AppModel: ObservableObject {
         streaming = target
         UIApplication.shared.isIdleTimerDisabled = true
         controllers.start()
+        controllers.recenterGyro()
         applyPrefs()
         if case .game(let g) = target, !g.xboxTitleId.isEmpty, prefs.achievementToasts {
             achievementWatch = (g.xboxTitleId, nil)
@@ -489,7 +492,8 @@ final class AppModel: ObservableObject {
 
     func applyPrefs() {
         controllers.tuning = InputTuning(gyroMode: prefs.gyroMode, gyroSensitivity: Float(prefs.gyroSensitivity),
-                                         invertGyroY: prefs.invertGyroY, lookSensitivity: Float(prefs.lookSensitivity),
+                                         invertGyroY: prefs.invertGyroY, invertGyroX: prefs.invertGyroX,
+                                         lookSensitivity: Float(prefs.lookSensitivity),
                                          remap: prefs.remap)
         rumble.controllers = prefs.rumbleController
         rumble.phoneFallback = prefs.rumblePhone
@@ -503,6 +507,7 @@ final class AppModel: ObservableObject {
     }
 
     private func savePrefs(previous: StreamPrefs) {
+        if prefs.gyroMode != previous.gyroMode { controllers.recenterGyro() }
         if let data = try? JSONEncoder().encode(prefs) {
             UserDefaults.standard.set(data, forKey: "streamPrefs")
         }

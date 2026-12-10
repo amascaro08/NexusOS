@@ -7,6 +7,8 @@ import SwiftUI
 struct NexusOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
+    @StateObject private var updater = AppUpdater()
+    @Environment(\.scenePhase) private var phase
 
     init() {
         // Game art is large and reused across screens; keep plenty of it around.
@@ -19,6 +21,10 @@ struct NexusOSApp: App {
                 .environmentObject(model)
                 .environmentObject(model.controllers)
                 .environmentObject(model.touchLayouts)
+                .environmentObject(updater)
+                .onChange(of: phase, initial: true) { _, now in
+                    if now == .active { updater.checkIfDue() }
+                }
                 .tint(Theme.accentBright)
                 .preferredColorScheme(.dark)
         }

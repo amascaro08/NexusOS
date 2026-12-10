@@ -557,14 +557,21 @@ struct QuickMenu: View {
                         LabeledContent("Gyro speed") {
                             Slider(value: $model.prefs.gyroSensitivity, in: 0.3...3).frame(maxWidth: 200)
                         }
-                        if model.prefs.gyroMode != .steer {
+                        if model.prefs.gyroMode == .steer {
+                            Button { controllers.recenterGyro() } label: {
+                                Label("Recenter steering", systemImage: "scope")
+                            }
+                        } else {
+                            Toggle("Invert horizontal gyro", isOn: $model.prefs.invertGyroX)
                             Toggle("Invert vertical gyro", isOn: $model.prefs.invertGyroY)
                         }
                     }
                 } header: {
                     Text("Motion")
                 } footer: {
-                    Text("Tilt the phone to aim (or steer). Works with a controller too.")
+                    Text(model.prefs.gyroMode == .steer
+                         ? "Hold the phone level and turn it like a wheel. Where you hold it when steering starts is straight ahead."
+                         : "Tilt the phone to aim. Works with a controller too.")
                 }
 
                 if let game {

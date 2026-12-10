@@ -114,6 +114,7 @@ struct MiniPlayer: View {
 /// and an unfolded iPhone Duo get a sidebar (the system adapts the same tabs).
 struct MainTabs: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var updater: AppUpdater
     @Environment(\.horizontalSizeClass) private var sizeClass
     @SceneStorage("tab") private var tab = "home"
     @State private var showSettings = false
@@ -153,6 +154,7 @@ struct MainTabs: View {
             .environmentObject(model)
             .environmentObject(model.controllers)
             .environmentObject(model.touchLayouts)
+            .environmentObject(updater)
             .presentationDragIndicator(.visible)
         }
     }

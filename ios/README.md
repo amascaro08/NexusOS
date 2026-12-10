@@ -102,6 +102,20 @@ controllers with motors, or on the phone when playing by touch; button remapping
 controller battery with low-battery warnings; external displays (USB-C or AirPlay)
 show the game full screen while the phone stays the controller.
 
+## Updates
+
+The app checks GitHub Releases (at launch, at most every six hours, or from Settings →
+Updates) for iPhone and iPad builds, tagged `ios-vX.Y.Z`. iOS doesn't let an app
+replace itself, so Update opens SideStore or AltStore with the new build's link (they
+re-sign and install it, keeping your data), or downloads the .ipa for Sideloadly and
+similar tools.
+
+To publish one: set `MARKETING_VERSION` in `project.yml`, add a section to
+`CHANGELOG.md` (it becomes the release notes the app shows), then push the tag
+`ios-vX.Y.Z`. The iOS workflow builds the app and publishes the release with
+`NexusOS-iOS-vX.Y.Z.ipa`. iOS releases are never marked "latest", because the Linux
+updater reads `releases/latest`.
+
 ## Engine interface
 
 `nexus-ios/include/NexusCore.h` holds the C header. Commands go in as JSON with a

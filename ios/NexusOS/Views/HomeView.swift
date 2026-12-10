@@ -7,6 +7,7 @@ struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
     @EnvironmentObject private var layouts: TouchLayoutStore
+    @EnvironmentObject private var updater: AppUpdater
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Binding var showSettings: Bool
 
@@ -44,6 +45,9 @@ struct HomeView: View {
                     if let dropped = model.dropped, model.streaming == nil,
                        Date().timeIntervalSince(dropped.at) < 15 * 60 {
                         reconnectCard(dropped.target)
+                    }
+                    if let release = updater.banner {
+                        UpdateCard(release: release).padding(.horizontal)
                     }
                     consoleStrip
                     if !model.recentGames.isEmpty {
