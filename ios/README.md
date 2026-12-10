@@ -35,20 +35,31 @@ SwiftUI views ── AppModel ── NexusEngine.swift ──C ABI (JSON)── 
 
 The same sections as the Linux dashboard, laid out for touch:
 
-- **Home:** a hero carousel of your recent cloud games, your consoles, Jump back in,
-  friends online, favourites, and (with no controller connected) games that have their
-  own touch controls.
+- **Home:** a hero carousel of your recent cloud games, your consoles, the games
+  installed on them (*On your Xbox*), Jump back in, friends online, favourites, and
+  (with no controller connected) games that have their own touch controls.
 - **Cloud Gaming:** the whole catalogue as a poster grid. It has filters for recent,
   favourites, touch-ready and genres, and long-press for Play or Favourite.
-- **Search:** searches game names, publishers and genres.
-- **Game details:** art, Play, favourite, screenshots, description, and your
-  achievement progress for that game.
-- **My Xbox:** your consoles with Remote Play, Turn on (from Sleep), Turn off and
-  live power state.
+- **Search:** searches cloud and console games by name, publisher and genre.
+- **Game details:** art, where to play (*Play on* each console it's installed on,
+  which starts the game there and opens Remote Play, and *Play from the cloud*),
+  screenshots, description, and your achievement progress for that game.
+- **My Xbox:** your consoles with Remote Play, Turn on (from Sleep), Turn off, live
+  power state and the games installed on each.
 - **Social:** your profile, friends with presence (and what they're playing, linked to
   the game), and achievements per game.
-- **Settings:** picture, connection, touch and fold, cloud library and account. It
-  opens from your avatar, or from the sidebar on iPad.
+- **Settings:** a short main page with pages for picture and connection (quality,
+  sharpening, fill the screen), controllers (dead zones, remapping), touch controls,
+  motion and aiming, account, updates and about. It opens from your avatar, or from
+  the sidebar on iPad.
+
+### Demo mode and screenshots
+
+Launch arguments fill the app with made-up data, with no account and no Xbox calls:
+`-demo YES`, plus `-demoTab home|cloud|xbox|social|search` or
+`-demoScreen detail|consolegame|settings|stream|menu|connecting|signin`.
+`scripts/screenshots.sh` uses them to capture every screen on an iPhone and an iPad
+simulator; CI uploads the result as `NexusOS-iOS-screenshots`.
 
 ## iPhone, iPad and iPhone Duo
 
@@ -149,6 +160,8 @@ updater reads `releases/latest`.
 | `power` | `consoleId`, `on` |
 | `gameLogo` | `productId`, `titleId` |
 | `networkCheck` | — |
+| `installedApps` | `consoleId` |
+| `launch` | `consoleId`, `productId` (starts the game on the console) |
 
 | Event | Fields |
 |---|---|
@@ -170,6 +183,8 @@ updater reads `releases/latest`.
 | `gameLogo` | `titleId`, `url` |
 | `network` | `ok`, `rttMs`, `jitterMs` (HTTP round trips to the streaming service) |
 | `queue` | `seconds` (estimated wait for a cloud machine) |
+| `installedApps` | `consoleId`, `ok`, `items[]`: `productId`, `titleId`, `name`, `publisher`, `summary`, `description`, `poster`, `hero`, `titledHero`, `logo`, `categories`, `lastActive` (games only) |
+| `launch` | `consoleId`, `productId`, `ok` |
 | `rumble` | `index`, `left`, `right`, `leftTrigger`, `rightTrigger` (0–1), `durationMs`, `delayMs`, `repeat` |
 | `error` | `context`, `message` |
 
@@ -182,4 +197,5 @@ engine flips it.
 - Microsoft's official per-game touch layouts (only available to Microsoft's apps)
 - Party chat and game invites (friends playing the same game are shown, read-only)
 - System Picture in Picture outside the app (the mini player works inside it)
-- Testing the 0.3 features on real devices
+- Testing the 0.3 and 0.4 features on real devices (sharpening, console launch and
+  the dead zones are new and untested on hardware)
