@@ -8,7 +8,7 @@ import Foundation
 ///
 ///     -demo YES                      fill the app with demo data
 ///     -demoTab home|cloud|xbox|social|search
-///     -demoScreen detail|settings|stream|menu|connecting|signin
+///     -demoScreen detail|consolegame|settings|stream|menu|connecting|signin
 ///
 /// Nothing here runs in normal use. The art is placeholder photography.
 enum Demo {
@@ -147,6 +147,18 @@ enum Demo {
         for t in model.titleProgress { model.achievements[t.id] = achievements() }
         model.favourites = Set(model.games.prefix(4).map(\.id))
         model.network = NetworkCheck(rttMs: 28, jitterMs: 4, interface: "Wi-Fi", checkedAt: .now)
+        // The Living Room Xbox has some of the cloud games and one that's console-only.
+        var onConsole: [Game] = model.games.prefix(5).map { g in
+            Game(installed: ["productId": g.productId, "titleId": g.xboxTitleId, "name": g.name,
+                             "publisher": g.publisher, "poster": g.posterArt, "hero": g.backdropArt])
+        }
+        onConsole.insert(Game(installed: [
+            "productId": "9CONSOLE1", "titleId": "200001", "name": "Metro Skyline",
+            "publisher": "Harbour Lights", "summary": "An open city, one long night.",
+            "poster": art("MetroSkylinep", 600, 900), "hero": art("MetroSkylineh", 1600, 900),
+            "categories": ["Action & adventure"],
+        ]), at: 0)
+        model.installed = ["demo-x": onConsole, "demo-s": Array(onConsole.prefix(3))]
         let game = model.games[0]
         switch screen {
         case "stream", "menu":

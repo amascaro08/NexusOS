@@ -26,14 +26,11 @@ struct HomeView: View {
             Button { model.reconnect(target) } label: {
                 Label("Reconnect", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.borderedProminent)
-            Button { model.dropped = nil } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Dismiss")
+            .buttonStyle(.nexus(.primary, compact: true))
+            IconButton(systemImage: "xmark", label: "Dismiss", glass: false) { model.dropped = nil }
         }
-        .padding(16)
-        .background(Theme.card, in: .rect(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.cardBorder))
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 12)
+        .card()
         .padding(.horizontal)
     }
 
@@ -50,6 +47,11 @@ struct HomeView: View {
                         UpdateCard(release: release).padding(.horizontal)
                     }
                     consoleStrip
+                    if !model.consoleGames.isEmpty {
+                        GameShelf(title: "On your Xbox", subtitle: "Starts on your console, played here with Remote Play.",
+                                  games: Array(model.consoleGames.prefix(24)),
+                                  width: posterWidth(for: geo.size.width, compact: compact))
+                    }
                     if !model.recentGames.isEmpty {
                         GameShelf(title: "Jump back in", games: Array(model.recentGames.prefix(20)),
                                   width: posterWidth(for: geo.size.width, compact: compact))
@@ -192,17 +194,15 @@ struct HeroCard: View {
                     Text(game.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                         .frame(maxWidth: 560, alignment: .leading)
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Button { model.play(game) } label: {
-                        Label("Play", systemImage: "play.fill").font(.headline).frame(minWidth: 110)
+                        Label("Play", systemImage: "play.fill").frame(minWidth: 96)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(.nexus(.primary))
                     NavigationLink(value: game) {
-                        Label("Details", systemImage: "info.circle").font(.headline)
+                        Label("Details", systemImage: "info.circle")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .buttonStyle(.nexus(.glass))
                     if layouts.hasCommunityLayout(game) {
                         Image(systemName: "hand.tap.fill")
                             .foregroundStyle(.secondary)
@@ -236,11 +236,11 @@ struct MiniConsoleCard: View {
             Spacer(minLength: 8)
             if console.canPlay {
                 Button { model.play(console) } label: { Image(systemName: "play.fill") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.nexus(.primary, compact: true))
                     .accessibilityLabel("Play \(console.name)")
             } else if console.canWake {
                 Button { model.wake(console) } label: { Image(systemName: "power") }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.nexus(.secondary, compact: true))
                     .disabled(model.waking.contains(console.id))
                     .accessibilityLabel("Turn on \(console.name)")
             }

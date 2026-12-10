@@ -3,76 +3,217 @@
 
 import SwiftUI
 
+/// Settings: a short main page (account, then what you'd change while playing, then
+/// the app), each group on its own page.
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
     @EnvironmentObject private var updater: AppUpdater
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink { AccountSettings() } label: { accountRow }
+                if let release = updater.available {
+                    UpdateCard(release: release, showDismiss: false)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
+
+            Section("Play") {
+                NavigationLink { PictureSettings() } label: {
+                    SettingsRow(icon: "sparkles.tv.fill", color: .blue, title: "Picture & connection",
+                                value: model.prefs.quality.label)
+                }
+                NavigationLink { ControllerSettings() } label: {
+                    SettingsRow(icon: "gamecontroller.fill", color: Theme.accent, title: "Controllers",
+                                value: controllers.pads.first?.name ?? "None connected")
+                }
+                NavigationLink { TouchSettings() } label: {
+                    SettingsRow(icon: "hand.tap.fill", color: .orange, title: "Touch controls",
+                                value: model.prefs.touchControls == .off ? "Off" : "On")
+                }
+                NavigationLink { MotionSettings() } label: {
+                    SettingsRow(icon: "gyroscope", color: .purple, title: "Motion & aiming",
+                                value: model.prefs.gyroMode.label)
+                }
+            }
+
+            Section {
+                Toggle(isOn: $model.prefs.ownedOnly) {
+                    SettingsRow(icon: "cloud.fill", color: .cyan, title: "Only games I can play")
+                }
+                Toggle(isOn: $model.prefs.achievementToasts) {
+                    SettingsRow(icon: "trophy.fill", color: .yellow, title: "Achievement pop-ups")
+                }
+                Toggle(isOn: $model.prefs.hapticFeedback) {
+                    SettingsRow(icon: "iphone.radiowaves.left.and.right", color: .pink, title: "Haptic feedback")
+                }
+            } header: {
+                Text("App")
+            } footer: {
+                Text("“Only games I can play” hides cloud games your account can't stream.")
+            }
+
+            Section {
+                NavigationLink { UpdateSettings() } label: {
+                    SettingsRow(icon: "arrow.down.circle.fill", color: .green, title: "Updates",
+                                value: updater.available != nil ? "Available" : nil)
+                }
+                NavigationLink { AboutSettings() } label: {
+                    SettingsRow(icon: "info.circle.fill", color: .gray, title: "About",
+                                value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+                }
+            }
+        }
+        .navigationTitle("Settings")
+    }
+
+    private var accountRow: some View {
+        HStack(spacing: 14) {
+            Avatar(url: model.profile.picture, size: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.profile.gamertag.isEmpty ? "Xbox account" : model.profile.gamertag)
+                    .font(.title3.weight(.semibold))
+                Text("Microsoft account · Xbox").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// An iOS Settings-style row: a coloured icon tile, a title and an optional value.
+struct SettingsRow: View {
+    let icon: String
+    let color: Color
+    let title: String
+    var value: String? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(color.gradient, in: .rect(cornerRadius: 8, style: .continuous))
+            Text(title)
+            if let value {
+                Spacer(minLength: 8)
+                Text(value).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+}
+
+// MARK: - Pages
+
+struct PictureSettings: View {
+    @EnvironmentObject private var model: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var confirmSignOut = false
+
+    private var wide: Bool { UIDevice.current.userInterfaceIdiom == .pad || sizeClass == .regular }
 
     /// 1440p is offered where it can be seen: iPad and wide windows.
     private var resolutions: [(String, String)] {
         var list = [("p720", "720p"), ("p1080", "1080p")]
-        if UIDevice.current.userInterfaceIdiom == .pad || sizeClass == .regular {
-            list.append(("p1440", "1440p"))
-        }
+        if wide { list.append(("p1440", "1440p")) }
         return list
     }
 
     var body: some View {
         Form {
             Section {
+                Picker("Quality", selection: Binding(get: { model.prefs.quality },
+                                                     set: { model.prefs.apply($0, wide: wide) })) {
+                    ForEach(StreamPrefs.Quality.allCases) { q in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(q.label)
+                            Text(q.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .tag(q)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } header: {
+                Text("Quality")
+            } footer: {
+                Text("Takes effect the next time a game starts. You can also change it from the menu while playing.")
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Sharpen")
+                        Spacer()
+                        Text(sharpnessLabel).foregroundStyle(.secondary)
+                    }
+                    Slider(value: $model.prefs.sharpness, in: 0...1, step: 0.25)
+                }
+                .padding(.vertical, 4)
+                Toggle("Fill the screen", isOn: $model.prefs.fillScreen)
+                Toggle("Show stream statistics", isOn: $model.prefs.showStats)
+            } header: {
+                Text("Picture")
+            } footer: {
+                Text("Sharpening makes streamed games look crisper on this screen, drawn on the GPU as each frame arrives. Filling the screen crops the top and bottom of the picture on tall phones. Pinch the game to switch while playing.")
+            }
+
+            Section {
                 Picker("Resolution", selection: $model.prefs.resolution) {
                     ForEach(resolutions, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 Picker("Bitrate", selection: $model.prefs.bitrateKbps) {
                     Text("Automatic").tag(0)
+                    Text("8 Mbps").tag(8_000)
                     Text("15 Mbps").tag(15_000)
                     Text("25 Mbps").tag(25_000)
                     Text("30 Mbps").tag(30_000)
                     Text("40 Mbps").tag(40_000)
                 }
+                Toggle("High-quality video profile", isOn: $model.prefs.highProfile)
             } header: {
-                Text("Picture")
+                Text("Advanced")
             } footer: {
-                Text("Your console decides what it finally sends. A lower bitrate can steady a weak Wi-Fi connection.")
+                Text("Your console decides what it finally sends. If it refuses the high-quality profile, NexusOS retries with the standard one.")
             }
 
             Section {
+                Toggle("Warn when the connection struggles", isOn: $model.prefs.connectionWarnings)
                 Toggle("Get ready when My Xbox is open", isOn: $model.prefs.getReady)
-                Toggle("High-quality video profile", isOn: $model.prefs.highProfile)
                 Toggle("Faster loss recovery on home Wi-Fi", isOn: $model.prefs.fastLocalRecovery)
             } header: {
                 Text("Connection")
             } footer: {
-                Text("The last two are experimental. If your console refuses the high-quality profile, NexusOS retries with the standard one.")
+                Text("Struggling connections get a one-tap switch to a lighter picture. Getting ready connects to your console early so Remote Play starts sooner.")
             }
+        }
+        .navigationTitle("Picture & connection")
+    }
 
-            Section {
-                Picker("On-screen controller", selection: $model.prefs.touchControls) {
-                    ForEach(TouchControlsMode.allCases) { Text($0.label).tag($0) }
-                }
-                if model.prefs.touchControls != .off {
-                    LabeledContent("Opacity") {
-                        Slider(value: $model.prefs.touchOpacity, in: 0.2...1)
-                            .frame(maxWidth: 220)
-                    }
-                    LabeledContent("Size") {
-                        Slider(value: $model.prefs.touchScale, in: 0.75...1.3)
-                            .frame(maxWidth: 220)
-                    }
-                }
-                Toggle("Split the screen at the fold", isOn: $model.prefs.foldSplit)
-            } header: {
-                Text("Touch and fold")
-            } footer: {
-                Text("On a half-folded iPhone Duo the game plays on the top half and the controls sit on the bottom half. Games with their own touch layouts are marked with a hand.")
-            }
+    private var sharpnessLabel: String {
+        switch model.prefs.sharpness {
+        case ..<0.01: "Off"
+        case ..<0.3: "Light"
+        case ..<0.6: "Medium"
+        case ..<0.9: "Strong"
+        default: "Maximum"
+        }
+    }
+}
 
+struct ControllerSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var controllers: ControllerInput
+
+    var body: some View {
+        Form {
             Section {
                 if controllers.pads.isEmpty {
-                    Text("No controller connected. Pair one in the Bluetooth settings, or clip your phone into a Backbone or Kishi.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Label("Pair an Xbox, DualSense or Switch Pro controller in Bluetooth settings, or clip your phone into a Backbone or Kishi.",
+                          systemImage: "gamecontroller")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(controllers.pads) { pad in
                     HStack(spacing: 12) {
@@ -92,73 +233,143 @@ struct SettingsView: View {
                         }
                     }
                 }
-                NavigationLink("Remap buttons") { RemapView() }
-                Toggle("Controller vibration", isOn: $model.prefs.rumbleController)
-                Toggle("Phone vibration when playing by touch", isOn: $model.prefs.rumblePhone)
             } header: {
-                Text("Controllers")
-            } footer: {
-                Text("Remapping applies to every physical controller. The game's rumble plays on controllers with motors.")
+                Text("Connected")
             }
 
+            Section {
+                PercentSlider(title: "Stick dead zone", value: $model.prefs.stickDeadzone, range: 0...0.3)
+                PercentSlider(title: "Trigger dead zone", value: $model.prefs.triggerDeadzone, range: 0...0.3)
+            } header: {
+                Text("Sticks and triggers")
+            } footer: {
+                Text("Raise the stick dead zone if your character creeps without you touching the stick. The game's own dead zone still applies on top.")
+            }
+
+            Section {
+                NavigationLink("Remap buttons") { RemapView() }
+                Toggle("Controller vibration", isOn: $model.prefs.rumbleController)
+            } footer: {
+                Text("Remapping applies to every physical controller. Rumble plays on controllers with motors.")
+            }
+        }
+        .navigationTitle("Controllers")
+    }
+}
+
+struct TouchSettings: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Show on-screen controls", selection: $model.prefs.touchControls) {
+                    ForEach(TouchControlsMode.allCases) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Text("Games with layouts made for them by the community get those; others get a preset you can edit while playing (menu → Edit layout).")
+            }
+            if model.prefs.touchControls != .off {
+                Section("Look") {
+                    PercentSlider(title: "Opacity", value: $model.prefs.touchOpacity, range: 0.2...1)
+                    PercentSlider(title: "Size", value: $model.prefs.touchScale, range: 0.75...1.3)
+                    PercentSlider(title: "Look-pad speed", value: $model.prefs.lookSensitivity, range: 0.3...3)
+                    Toggle("Phone vibration", isOn: $model.prefs.rumblePhone)
+                }
+            }
+            Section {
+                Toggle("Split the screen at the fold", isOn: $model.prefs.foldSplit)
+            } header: {
+                Text("iPhone Duo")
+            } footer: {
+                Text("Half-folded like a laptop, the game plays on the top half and the controls sit on the bottom half.")
+            }
+        }
+        .navigationTitle("Touch controls")
+    }
+}
+
+struct MotionSettings: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Form {
             Section {
                 Picker("Gyro", selection: $model.prefs.gyroMode) {
                     ForEach(GyroMode.allCases) { Text($0.label).tag($0) }
                 }
-                if model.prefs.gyroMode != .off {
-                    LabeledContent("Gyro speed") {
-                        Slider(value: $model.prefs.gyroSensitivity, in: 0.3...3).frame(maxWidth: 220)
-                    }
-                    Toggle("Invert horizontal gyro", isOn: $model.prefs.invertGyroX)
-                    Toggle("Invert vertical gyro", isOn: $model.prefs.invertGyroY)
-                }
-                LabeledContent("Touch look speed") {
-                    Slider(value: $model.prefs.lookSensitivity, in: 0.3...3).frame(maxWidth: 220)
-                }
-            } header: {
-                Text("Aiming")
+                .pickerStyle(.inline)
+                .labelsHidden()
             } footer: {
-                Text("Gyro aims by tilting the phone, with touch or a controller. Some touch layouts turn it on for you while aiming.")
+                Text("Tilt the phone to aim or steer. Works with touch controls and with a controller. Some touch layouts turn aiming on for you.")
             }
+            if model.prefs.gyroMode != .off {
+                Section("Tuning") {
+                    PercentSlider(title: "Gyro speed", value: $model.prefs.gyroSensitivity, range: 0.3...3)
+                    Toggle("Invert horizontal", isOn: $model.prefs.invertGyroX)
+                    Toggle("Invert vertical", isOn: $model.prefs.invertGyroY)
+                }
+            }
+        }
+        .navigationTitle("Motion & aiming")
+    }
+}
 
+struct AccountSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var confirmSignOut = false
+
+    var body: some View {
+        Form {
             Section {
-                Toggle("Only games I can play", isOn: $model.prefs.ownedOnly)
-            } header: {
-                Text("Cloud Gaming")
-            } footer: {
-                Text("Hides games your account isn't entitled to stream.")
-            }
-
-            Section("Display") {
-                Toggle("Show stream statistics", isOn: $model.prefs.showStats)
-                Toggle("Haptic feedback", isOn: $model.prefs.hapticFeedback)
-                Toggle("Announce achievements while playing", isOn: $model.prefs.achievementToasts)
-            }
-
-            Section("Account") {
-                if !model.profile.gamertag.isEmpty {
-                    HStack(spacing: 12) {
-                        Avatar(url: model.profile.picture, size: 40)
-                        VStack(alignment: .leading) {
-                            Text(model.profile.gamertag).font(.headline)
-                            Text("Signed in with Microsoft").font(.caption).foregroundStyle(.secondary)
-                        }
+                VStack(spacing: 10) {
+                    Avatar(url: model.profile.picture, size: 88)
+                    Text(model.profile.gamertag.isEmpty ? "Xbox account" : model.profile.gamertag)
+                        .font(.title2.bold())
+                    if !model.profile.displayName.isEmpty, model.profile.displayName != model.profile.gamertag {
+                        Text(model.profile.displayName).foregroundStyle(.secondary)
                     }
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                LabeledContent("Cloud Gaming", value: model.cloudAvailable ? "Available" : "Needs Game Pass Ultimate")
+                LabeledContent("Remote Play", value: model.remotePlayAvailable ? "Available" : "Off on your console")
+                LabeledContent("Consoles", value: "\(model.consoles.count)")
+            } footer: {
+                Text("You signed in on Microsoft's own page; NexusOS never saw your password. Your sign-in is kept in this device's Keychain.")
+            }
+            Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
             }
+        }
+        .navigationTitle("Account")
+        .confirmationDialog("Sign out of NexusOS?", isPresented: $confirmSignOut) {
+            Button("Sign out", role: .destructive) { model.signOut() }
+        }
+    }
+}
 
-            Section {
-                if let release = updater.available {
+struct UpdateSettings: View {
+    @EnvironmentObject private var updater: AppUpdater
+
+    var body: some View {
+        Form {
+            if let release = updater.available {
+                Section {
                     UpdateCard(release: release, showDismiss: false)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
+            }
+            Section {
                 Button {
                     updater.check()
                 } label: {
                     HStack {
-                        Text("Check for updates")
+                        Text("Check now")
                         Spacer()
                         if updater.checking { ProgressView() }
                     }
@@ -168,23 +379,63 @@ struct SettingsView: View {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
                 Toggle("Check automatically", isOn: $updater.automatic)
-            } header: {
-                Text("Updates")
             } footer: {
-                Text("New iPhone and iPad builds are published on GitHub. Updating opens SideStore or AltStore with the new build, or downloads it for your computer tool. Your settings and sign-in are kept.")
+                Text("New builds are published on GitHub. Updating opens SideStore or AltStore with the new build (or downloads it for your computer tool). Your settings and sign-in are kept.")
             }
+        }
+        .navigationTitle("Updates")
+    }
+}
 
-            Section("About") {
-                LabeledContent("App", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+struct AboutSettings: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 8) {
+                    Image("AppLogo")
+                        .resizable()
+                        .frame(width: 84, height: 84)
+                        .clipShape(.rect(cornerRadius: 19, style: .continuous))
+                    Text("NexusOS").font(.title2.bold())
+                    Text("Xbox Remote Play and Cloud Gaming").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
                 LabeledContent("Engine", value: model.engineVersion)
-                Text("Per-game touch layouts come from the Better xCloud community project (MIT licence).")
-                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                Link("Source code on GitHub", destination: URL(string: "https://github.com/amascaro08/NexusOS")!)
+            } footer: {
+                Text("Per-game touch layouts come from the Better xCloud community project (MIT licence). NexusOS is not affiliated with Microsoft or Xbox.")
             }
         }
-        .navigationTitle("Settings")
-        .confirmationDialog("Sign out of NexusOS?", isPresented: $confirmSignOut) {
-            Button("Sign out", role: .destructive) { model.signOut() }
+        .navigationTitle("About")
+    }
+}
+
+/// A slider with its value as a percentage beside the title.
+struct PercentSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(Int((value * 100).rounded()))%").foregroundStyle(.secondary).monospacedDigit()
+            }
+            Slider(value: $value, in: range)
         }
+        .padding(.vertical, 4)
     }
 }
 

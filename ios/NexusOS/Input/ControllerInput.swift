@@ -56,6 +56,10 @@ struct InputTuning: Equatable {
     var lookSensitivity: Float = 1
     /// Physical button → button it sends.
     var remap: [String: String] = [:]
+    /// Ignore small stick and trigger movement (worn or drifting controllers); the rest
+    /// of the range is stretched so full tilt still reaches 100%.
+    var stickDeadzone: Float = 0
+    var triggerDeadzone: Float = 0
 }
 
 /// A connected controller, for the UI.
@@ -118,12 +122,16 @@ final class ControllerInput: ObservableObject {
                            hasHaptics: pad.haptics != nil)
         }
         if info != self.pads { self.pads = info }
-        if link != nil { claimSystemButtons() }
+        if link != nil {
+            claimSystemButtons()
+            watchButtons()
+        }
     }
 
     func start() {
         guard link == nil else { return }
         claimSystemButtons()
+        watchButtons()
         lastSample = CACurrentMediaTime()
         let link = CADisplayLink(target: DisplayTarget(self), selector: #selector(DisplayTarget.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -134,12 +142,38 @@ final class ControllerInput: ObservableObject {
     func stop() {
         link?.invalidate()
         link = nil
+        for pad in GCController.controllers() { pad.extendedGamepad?.valueChangedHandler = nil }
         touch.reset()
         motion.stopDeviceMotionUpdates()
         for pad in GCController.controllers() {
             pad.extendedGamepad?.buttonHome?.preferredSystemGestureState = .enabled
             pad.extendedGamepad?.buttonMenu.preferredSystemGestureState = .enabled
         }
+    }
+
+    /// Button presses go out the moment they happen instead of waiting for the next
+    /// display refresh (sticks and triggers keep the steady per-refresh rate).
+    private func watchButtons() {
+        for pad in GCController.controllers() {
+            pad.extendedGamepad?.valueChangedHandler = { [weak self] _, element in
+                let digital: Bool
+                if let button = element as? GCControllerButtonInput {
+                    digital = !button.isAnalog
+                } else if let pad = element as? GCControllerDirectionPad {
+                    digital = !pad.xAxis.isAnalog
+                } else {
+                    digital = false
+                }
+                guard digital else { return }
+                MainActor.assumeIsolated { self?.sampleNow() }
+            }
+        }
+    }
+
+    /// An extra sample between display refreshes (keeps the look-pad timing honest).
+    private func sampleNow() {
+        guard link != nil, CACurrentMediaTime() - lastSample > 0.002 else { return }
+        sample()
     }
 
     /// While streaming, the Home (Xbox) and Menu buttons go to the game, not iOS.
@@ -222,10 +256,10 @@ final class ControllerInput: ObservableObject {
             if pad.buttonOptions?.isPressed == true { b.insert(.view) }
             if pad.buttonHome?.isPressed == true { b.insert(.nexus) }
             b = remapped(b)
-            var left = SIMD2(pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value)
-            var right = SIMD2(pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value)
-            var lt = pad.leftTrigger.value
-            var rt = pad.rightTrigger.value
+            var left = deadzoned(SIMD2(pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value))
+            var right = deadzoned(SIMD2(pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value))
+            var lt = deadzoned(pad.leftTrigger.value)
+            var rt = deadzoned(pad.rightTrigger.value)
             if index == 0 {
                 // Player one also carries the on-screen controller, look and gyro.
                 if touch.active {
@@ -242,6 +276,21 @@ final class ControllerInput: ObservableObject {
             engine.gamepad(index: index, buttons: b.rawValue, left: clampStick(left), right: clampStick(right),
                            leftTrigger: lt, rightTrigger: rt)
         }
+    }
+
+    /// Radial dead zone, rescaled so the edge is still full deflection.
+    private func deadzoned(_ v: SIMD2<Float>) -> SIMD2<Float> {
+        let dz = tuning.stickDeadzone
+        guard dz > 0 else { return v }
+        let length = simd_length(v)
+        guard length > dz else { return .zero }
+        return v / length * min(1, (length - dz) / (1 - dz))
+    }
+
+    private func deadzoned(_ t: Float) -> Float {
+        let dz = tuning.triggerDeadzone
+        guard dz > 0 else { return t }
+        return t <= dz ? 0 : min(1, (t - dz) / (1 - dz))
     }
 
     private func clampStick(_ v: SIMD2<Float>) -> SIMD2<Float> {

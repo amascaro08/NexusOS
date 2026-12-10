@@ -79,6 +79,30 @@ struct Game: Identifiable, Hashable, Codable {
     }
 
     var year: String { String(releaseDate.prefix(4)) }
+
+    /// Playable in Xbox Cloud Gaming (console-only games come from a console's list).
+    var isCloud: Bool { !id.hasPrefix("console.") }
+
+    /// A game installed on a console (the engine's `installedApps` item).
+    init(installed d: [String: Any]) {
+        let product = d.str("productId")
+        let fields: [String: Any] = [
+            "titleId": "console.\(product)",
+            "productId": product,
+            "xboxTitleId": d.str("titleId"),
+            "name": d.str("name"),
+            "publisherName": d.str("publisher"),
+            "developerName": d.str("developer"),
+            "shortDescription": d.str("summary"),
+            "description": d.str("description"),
+            "posterImageUrl": d.str("poster"),
+            "heroImageUrl": d.str("hero"),
+            "titledHeroUrl": d.str("titledHero"),
+            "categories": d.strings("categories"),
+            "isInMru": false,
+        ]
+        self.init(fields)
+    }
 }
 
 /// A friend with presence (from the engine's `Friend`, snake_case fields).

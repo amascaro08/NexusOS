@@ -11,6 +11,8 @@ import VideoToolbox
 /// so latency stays as low as the network allows.
 final class H264Renderer {
     let layer = AVSampleBufferDisplayLayer()
+    /// The sharpened picture (Metal); nil where Metal isn't available.
+    let enhanced = SharpenPresenter()
     /// Called (on the video queue) when the picture can't continue without a keyframe.
     var onNeedsKeyframe: (() -> Void)?
     /// Called (on the video queue) for every frame handed to the decoder.
@@ -23,10 +25,38 @@ final class H264Renderer {
     private var lastKeyframeRequest = Date.distantPast
     private var pendingCapture: ((CGImage?) -> Void)?
     private var captureDeadline = Date.distantPast
+    /// Queue-owned copies of the picture options.
+    private var useEnhanced = false
+
+    /// Sharpening strength (0 = off, the standard picture path) and fill (crop to the
+    /// view instead of fitting). Call on the main thread.
+    func setPicture(sharpness: Float, fill: Bool) {
+        let on = sharpness > 0 && enhanced != nil
+        layer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        enhanced?.layer.isHidden = !on
+        layer.isHidden = on
+        queue.async { [weak self] in
+            guard let self else { return }
+            enhanced?.sharpness = sharpness
+            enhanced?.fill = fill
+            if on != useEnhanced {
+                useEnhanced = on
+                if on {
+                    layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+                } else {
+                    enhanced?.reset()
+                }
+                // The new path needs a keyframe to start from.
+                lastKeyframeRequest = .distantPast
+                requestKeyframe()
+            }
+        }
+    }
 
     init() {
         layer.videoGravity = .resizeAspect
         layer.backgroundColor = UIColor.black.cgColor
+        enhanced?.layer.isHidden = true
     }
 
     func enqueue(_ accessUnit: Data) {
@@ -52,6 +82,7 @@ final class H264Renderer {
             sps = Data()
             pps = Data()
             layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            enhanced?.reset()
         }
     }
 
@@ -119,6 +150,17 @@ final class H264Renderer {
             } else if Date() > captureDeadline {
                 pendingCapture = nil
                 done(nil)
+            }
+        }
+
+        if useEnhanced, let enhanced {
+            if enhanced.decodeAndPresent(sample, format: format) {
+                onFrame?()
+                return
+            }
+            if !isKeyframe {
+                requestKeyframe()
+                return
             }
         }
 
@@ -226,7 +268,11 @@ final class VideoHostView: UIView {
     var renderer: H264Renderer? {
         didSet {
             oldValue?.layer.removeFromSuperlayer()
-            if let renderer { layer.addSublayer(renderer.layer) }
+            oldValue?.enhanced?.layer.removeFromSuperlayer()
+            if let renderer {
+                layer.addSublayer(renderer.layer)
+                if let enhanced = renderer.enhanced { layer.addSublayer(enhanced.layer) }
+            }
             setNeedsLayout()
         }
     }
@@ -236,6 +282,12 @@ final class VideoHostView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         renderer?.layer.frame = bounds
+        if let enhanced = renderer?.enhanced {
+            enhanced.layer.frame = bounds
+            let scale = window?.screen.nativeScale ?? traitCollection.displayScale
+            enhanced.layer.contentsScale = scale
+            enhanced.layer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        }
         CATransaction.commit()
     }
 }

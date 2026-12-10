@@ -54,6 +54,7 @@ run_device() { # pattern prefix
   shoot "$udid" "$2" 05-social -demoTab social
   shoot "$udid" "$2" 06-search -demoTab search
   shoot "$udid" "$2" 07-detail -demoScreen detail
+  shoot "$udid" "$2" 07b-console-game -demoScreen consolegame
   shoot "$udid" "$2" 08-settings -demoScreen settings
   shoot "$udid" "$2" 09-connecting -demoScreen connecting
   shoot "$udid" "$2" 10-stream -demoScreen stream

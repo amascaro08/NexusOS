@@ -33,8 +33,8 @@ final class TouchLayoutStore: ObservableObject {
 
     static func key(for target: StreamTarget) -> String {
         switch target {
-        case .console: "console"
-        case .game(let g): "game.\(g.id)"
+        case .console(_, let g?), .game(let g): "game.\(g.id)"
+        case .console(_, nil): "console"
         }
     }
 

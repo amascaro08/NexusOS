@@ -85,7 +85,7 @@ struct StreamScreen: View {
             showChrome()
             controllers.touch.active = showTouch
             preferLandscape(true)
-            if case .game(let g) = target { layouts.load(for: g) }
+            if let g = target.game { layouts.load(for: g) }
         }
         .onDisappear {
             controllers.touch.active = false
@@ -141,6 +141,15 @@ struct StreamScreen: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { showChrome() }
+        .gesture(MagnifyGesture().onEnded { value in
+            // Pinch out to fill the screen, in to see the whole picture.
+            let fill = value.magnification > 1
+            if fill != model.prefs.fillScreen {
+                model.prefs.fillScreen = fill
+                model.show(Toast(icon: fill ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+                                 title: fill ? "Filling the screen" : "Showing the whole picture"))
+            }
+        })
     }
 
     @ViewBuilder private var lowerHalf: some View {
@@ -228,7 +237,7 @@ struct StreamScreen: View {
                 } else {
                     FillingLogo(progress: progress, logo: gameLogo, art: titledArt)
                     VStack(spacing: 6) {
-                        Text(target.isCloud ? target.title : "Connecting to \(target.title)")
+                        Text(target.isCloud || target.game != nil ? target.title : "Connecting to \(target.title)")
                             .font(.title3.bold())
                             .multilineTextAlignment(.center)
                         if model.lifecycle == "waitingForResources", model.queueSeconds > 0 {
@@ -272,45 +281,71 @@ struct StreamScreen: View {
 
     /// The game's own logo (Microsoft Store), once fetched.
     private var gameLogo: String {
-        if case .game(let g) = target { return model.logos[g.id] ?? "" }
+        if let g = target.game { return model.logos[g.id] ?? "" }
         return ""
     }
 
     /// Until the logo arrives (or if the store has none): the key art with the title on it.
     private var titledArt: String {
-        if case .game(let g) = target { return g.bannerArt }
+        if let g = target.game { return g.bannerArt }
         return ""
     }
 
-    /// A small menu button at the top centre (clear of the shoulder buttons).
+    /// The menu pill and shrink button at the top centre (clear of the shoulder
+    /// buttons), and the connection warning under them.
     private var chromeLayer: some View {
-        VStack {
+        VStack(spacing: 10) {
             if chromeVisible || !model.connected {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Button { showMenu = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "slider.horizontal.3")
+                        HStack(spacing: 8) {
+                            Image(systemName: "line.3.horizontal")
                             Text(target.title).lineLimit(1)
+                            if model.connected && model.stats.rttMs > 0 {
+                                Text("\(Int(model.stats.rttMs)) ms")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .frame(height: Metrics.tapTarget)
                         .background(.ultraThinMaterial, in: .capsule)
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+                        .contentShape(.capsule)
                     }
-                    Button { model.minimized = true } label: {
-                        Image(systemName: "pip.enter")
-                            .font(.footnote.weight(.semibold))
-                            .padding(9)
-                            .background(.ultraThinMaterial, in: .circle)
-                    }
-                    .accessibilityLabel("Shrink the player")
+                    .buttonStyle(PressableStyle())
+                    .accessibilityLabel("Menu")
+                    IconButton(systemImage: "pip.enter", label: "Shrink the player") { model.minimized = true }
                 }
-                .buttonStyle(.plain)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .padding(.top, 10)
+            }
+            if model.struggling && model.connected {
+                strugglingBanner.transition(.move(edge: .top).combined(with: .opacity))
             }
             Spacer()
         }
         .animation(.smooth, value: chromeVisible)
+        .animation(.smooth, value: model.struggling)
+    }
+
+    private var strugglingBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "wifi.exclamationmark").font(.title3).foregroundStyle(Theme.warn)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Connection is struggling").font(.subheadline.weight(.semibold))
+                Text("A lighter picture plays more smoothly.").font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Lower quality") { model.lowerQuality() }
+                .buttonStyle(.nexus(.primary, compact: true))
+            IconButton(systemImage: "xmark", label: "Not now") { model.dismissStruggling() }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: .capsule)
+        .overlay(Capsule().strokeBorder(Theme.warn.opacity(0.4)))
     }
 
     // MARK: Layout editor
@@ -484,12 +519,7 @@ struct QuickMenu: View {
     @State private var startedQuality: StreamPrefs.Quality?
 
     private var key: String { TouchLayoutStore.key(for: target) }
-    private var game: Game? {
-        switch target {
-        case .game(let g): g
-        case .console: nil
-        }
-    }
+    private var game: Game? { target.game }
 
     var body: some View {
         NavigationStack {
@@ -535,6 +565,14 @@ struct QuickMenu: View {
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
+                    Picker("Sharpen", selection: $model.prefs.sharpness) {
+                        Text("Off").tag(0.0)
+                        Text("Light").tag(0.25)
+                        Text("Medium").tag(0.5)
+                        Text("Strong").tag(0.75)
+                        Text("Maximum").tag(1.0)
+                    }
+                    Toggle("Fill the screen", isOn: $model.prefs.fillScreen)
                     if let startedQuality, startedQuality != model.prefs.quality {
                         Button {
                             dismiss()

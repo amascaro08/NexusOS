@@ -30,6 +30,14 @@ struct MyXboxView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                         ForEach(model.consoles) { ConsoleCard(console: $0) }
                     }
+                    ForEach(model.consoles) { console in
+                        if let games = model.installed[console.id], !games.isEmpty {
+                            GameShelf(title: "Installed on \(console.name)",
+                                      subtitle: "Pick one and it starts on the console.",
+                                      games: games, width: 118)
+                                .padding(.horizontal, -16)
+                        }
+                    }
                 }
                 tips
             }
@@ -108,18 +116,16 @@ struct ConsoleCard: View {
             }
             HStack(spacing: 10) {
                 Button { model.play(console) } label: {
-                    Label("Remote Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    Label("Remote Play", systemImage: "play.fill")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(.nexus(.primary, fullWidth: true))
                 .disabled(!console.canPlay)
 
                 if console.canWake {
                     Button { model.wake(console) } label: {
-                        Label("Turn on", systemImage: "power").frame(maxWidth: .infinity)
+                        Label("Turn on", systemImage: "power")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .buttonStyle(.nexus(.secondary, fullWidth: true))
                     .disabled(waking)
                 }
                 Menu {
@@ -130,10 +136,12 @@ struct ConsoleCard: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 28, height: 28)
+                    Image(systemName: "ellipsis")
+                        .font(.headline)
+                        .frame(width: Metrics.buttonHeight, height: Metrics.buttonHeight)
+                        .background(Theme.tileHigh, in: .rect(cornerRadius: Metrics.buttonRadius, style: .continuous))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .accessibilityLabel("More")
             }
             if !console.canPlay && !console.canWake {
                 Text("Turn on your Xbox, or set it to Sleep power mode so NexusOS can wake it.")

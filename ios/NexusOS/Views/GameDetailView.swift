@@ -23,7 +23,7 @@ struct GameDetailView: View {
                     header(width: geo.size.width, compact: compact)
                     VStack(alignment: .leading, spacing: 22) {
                         actions
-                        connectionLine
+                        if model.cloudVersion(of: game) != nil { connectionLine }
                         if !controllers.hasController {
                             inputNote
                         }
@@ -82,20 +82,46 @@ struct GameDetailView: View {
         .padding(.bottom, 24)
     }
 
+    /// Where this game can be played: on each console it's installed on (Remote Play,
+    /// the console starts the game) and in the cloud when Game Pass streams it.
     private var actions: some View {
-        HStack(spacing: 12) {
-            Button { model.play(game) } label: {
-                Label("Play", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity)
+        let cloud = model.cloudAvailable ? model.cloudVersion(of: game) : nil
+        let consoles = model.consoles(with: game)
+        return VStack(spacing: 10) {
+            ForEach(Array(consoles.enumerated()), id: \.element.id) { i, console in
+                PlayOptionButton(
+                    title: consoles.count == 1 && cloud == nil ? "Play" : "Play on \(console.name)",
+                    detail: consoleDetail(console),
+                    systemImage: console.symbol,
+                    prominent: i == 0,
+                    busy: model.waking.contains(console.id)
+                ) { model.play(game, on: console) }
+                .disabled(!console.canPlay)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .keyboardShortcut(.defaultAction)
-            Button { model.toggleFavourite(game) } label: {
-                Image(systemName: model.isFavourite(game) ? "heart.fill" : "heart").font(.headline)
+            if let cloud {
+                PlayOptionButton(
+                    title: consoles.isEmpty ? "Play" : "Play from the cloud",
+                    detail: "Xbox Cloud Gaming · \(model.network.quality == .poor ? "weak connection" : "no console needed")",
+                    systemImage: "cloud.fill",
+                    prominent: consoles.isEmpty
+                ) { model.play(cloud) }
+                .keyboardShortcut(.defaultAction)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            if consoles.isEmpty && cloud == nil {
+                Label("Install this game on your Xbox to play it with Remote Play.", systemImage: "xbox.logo")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .card(radius: Metrics.tileRadius)
+            }
         }
+        .frame(maxWidth: 560)
+    }
+
+    private func consoleDetail(_ console: Console) -> String {
+        let state = console.isOn ? "on" : console.isAsleep ? "asleep, wakes up" : "off"
+        return "Remote Play · \(console.typeLabel) is \(state)"
     }
 
     /// The pre-launch check: how the connection to the cloud looks right now.

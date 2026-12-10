@@ -16,6 +16,8 @@ struct RootView: View {
             case .signedIn:
                 if Demo.on && Demo.screen == "detail", let game = model.games.first {
                     NavigationStack { GameDetailView(game: game) }
+                } else if Demo.on && Demo.screen == "consolegame", let game = model.consoleGames.first {
+                    NavigationStack { GameDetailView(game: game) }
                 } else {
                     MainTabs()
                 }
@@ -93,18 +95,25 @@ struct MiniPlayer: View {
             }
             .frame(width: width, height: width * 9 / 16)
             .onTapGesture { withAnimation(.smooth) { model.minimized = false } }
-            HStack {
+            HStack(spacing: 0) {
                 Text(target.title).font(.caption.weight(.semibold)).lineLimit(1)
-                Spacer()
+                    .padding(.leading, 12)
+                Spacer(minLength: 4)
                 Button { withAnimation(.smooth) { model.minimized = false } } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
+                        .contentShape(.rect)
                 }
                 .accessibilityLabel("Back to the game")
-                Button { model.stop() } label: { Image(systemName: "xmark") }
-                    .accessibilityLabel("End stream")
+                Button { model.stop() } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel("End stream")
             }
-            .buttonStyle(.borderless)
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(PressableStyle())
             .frame(width: width)
             .background(.ultraThinMaterial)
         }

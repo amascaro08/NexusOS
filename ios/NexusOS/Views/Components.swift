@@ -148,13 +148,15 @@ struct Chip: View {
                 if let systemImage { Image(systemName: systemImage) }
                 Text(title)
             }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(selected ? Theme.accent : Theme.tile, in: .capsule)
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 38)
+            .background(selected ? AnyShapeStyle(Theme.accent.gradient) : AnyShapeStyle(Theme.tile), in: .capsule)
+            .overlay(Capsule().strokeBorder(.white.opacity(selected ? 0.18 : 0.06)))
             .foregroundStyle(selected ? .white : .primary)
+            .contentShape(.capsule)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
         .hoverEffect(.highlight)
     }
 }
@@ -172,13 +174,12 @@ struct NoticeCard: View {
             Text(title).font(.headline)
             Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             if let action {
-                Button(action.0, action: action.1).buttonStyle(.borderedProminent).padding(.top, 4)
+                Button(action.0, action: action.1).buttonStyle(.nexus(.primary)).padding(.top, 4)
             }
         }
         .padding(24)
         .frame(maxWidth: .infinity)
-        .background(Theme.card, in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.cardBorder))
+        .card()
     }
 }
 

@@ -115,7 +115,8 @@ struct SearchView: View {
     private var results: [Game] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return [] }
-        return model.games.filter {
+        let consoleOnly = model.consoleGames.filter { model.cloudVersion(of: $0) == nil }
+        return (model.games + consoleOnly).filter {
             $0.name.localizedCaseInsensitiveContains(q)
                 || $0.publisher.localizedCaseInsensitiveContains(q)
                 || $0.categories.contains { $0.localizedCaseInsensitiveContains(q) }

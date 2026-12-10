@@ -45,27 +45,33 @@ struct Console: Identifiable, Equatable, Hashable {
 
 /// What is on screen in the player: a console (Remote Play) or a cloud game.
 enum StreamTarget: Identifiable, Hashable {
-    case console(Console)
+    /// Remote Play; with a game when it was started on the console from NexusOS.
+    case console(Console, Game?)
     case game(Game)
 
     var id: String {
         switch self {
-        case .console(let c): "console-\(c.id)"
+        case .console(let c, _): "console-\(c.id)"
         case .game(let g): "game-\(g.id)"
         }
     }
 
     var title: String {
         switch self {
-        case .console(let c): c.name
+        case .console(let c, let g): g?.name ?? c.name
         case .game(let g): g.name
         }
     }
 
-    var backdrop: String {
-        if case .game(let g) = self { return g.backdropArt }
-        return ""
+    /// The game being played, if known.
+    var game: Game? {
+        switch self {
+        case .console(_, let g): g
+        case .game(let g): g
+        }
     }
+
+    var backdrop: String { game?.backdropArt ?? "" }
 
     var isCloud: Bool {
         if case .game = self { return true }
@@ -153,6 +159,15 @@ struct StreamPrefs: Codable, Equatable {
     var rumblePhone = true
     var remap: [String: String] = [:]
     var achievementToasts = true
+    /// Picture sharpening, 0 (off) … 1.
+    var sharpness = 0.0
+    /// Fill the screen (crop the edges) instead of fitting the picture.
+    var fillScreen = false
+    /// Physical controller stick and trigger dead zones (0 … 0.3).
+    var stickDeadzone = 0.0
+    var triggerDeadzone = 0.0
+    /// Offer to lower the quality when the connection struggles mid-game.
+    var connectionWarnings = true
 
     init() {}
     init(from decoder: Decoder) throws {
@@ -180,6 +195,11 @@ struct StreamPrefs: Codable, Equatable {
         rumblePhone = (try? c.decode(Bool.self, forKey: .rumblePhone)) ?? d.rumblePhone
         remap = (try? c.decode([String: String].self, forKey: .remap)) ?? d.remap
         achievementToasts = (try? c.decode(Bool.self, forKey: .achievementToasts)) ?? d.achievementToasts
+        sharpness = (try? c.decode(Double.self, forKey: .sharpness)) ?? d.sharpness
+        fillScreen = (try? c.decode(Bool.self, forKey: .fillScreen)) ?? d.fillScreen
+        stickDeadzone = (try? c.decode(Double.self, forKey: .stickDeadzone)) ?? d.stickDeadzone
+        triggerDeadzone = (try? c.decode(Double.self, forKey: .triggerDeadzone)) ?? d.triggerDeadzone
+        connectionWarnings = (try? c.decode(Bool.self, forKey: .connectionWarnings)) ?? d.connectionWarnings
     }
 
     /// One-tap picture presets for the in-stream menu.
@@ -249,6 +269,12 @@ final class AppModel: ObservableObject {
     @Published var titleProgress: [TitleProgress] = []
     @Published var achievements: [String: [Achievement]] = [:]
 
+    // Games installed on each console (by console id), for Remote Play launches.
+    @Published var installed: [String: [Game]] = [:]
+    /// A game to start on the console once its stream has connected (a sleeping
+    /// console can't take the launch command until it's awake).
+    private var pendingLaunch: (consoleId: String, productId: String)?
+
     // Stream
     @Published var streaming: StreamTarget?
     @Published var lifecycle = "idle"
@@ -264,6 +290,11 @@ final class AppModel: ObservableObject {
     @Published var externalDisplay = false
     @Published var toast: Toast?
     @Published var network = NetworkCheck()
+    /// The connection has been poor for a while during play (offer a lower quality).
+    @Published var struggling = false
+    private var badSince: Date?
+    private var goodSince: Date?
+    private var strugglingDismissed = false
     /// A stream that dropped unexpectedly, offered for reconnecting.
     @Published var dropped: (target: StreamTarget, at: Date)?
     @Published var prefs: StreamPrefs {
@@ -300,6 +331,7 @@ final class AppModel: ObservableObject {
         favourites = Set(UserDefaults.standard.stringArray(forKey: "favourites") ?? [])
         logos = UserDefaults.standard.dictionary(forKey: "gameLogos") as? [String: String] ?? [:]
         games = Self.loadLibraryCache()
+        installed = Self.loadInstalledCache()
         let engine = NexusEngine(video: renderer) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
@@ -371,7 +403,9 @@ final class AppModel: ObservableObject {
         titleProgress = []
         achievements = [:]
         profile = Profile()
+        installed = [:]
         try? FileManager.default.removeItem(at: Self.libraryCacheURL)
+        try? FileManager.default.removeItem(at: Self.installedCacheURL)
     }
 
     func refreshAll() {
@@ -419,8 +453,53 @@ final class AppModel: ObservableObject {
     }
 
     func play(_ console: Console) {
-        begin(.console(console))
+        begin(.console(console, nil))
         engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+    }
+
+    /// Starts `game` on the console, then streams the console (Remote Play).
+    func play(_ game: Game, on console: Console) {
+        fetchLogo(game)
+        touchLayouts.load(for: game)
+        begin(.console(console, game))
+        if console.isOn {
+            engine?.send(["cmd": "launch", "consoleId": console.id, "productId": game.productId])
+        } else {
+            // Wakes with the stream; the game starts once it's up.
+            pendingLaunch = (console.id, game.productId)
+        }
+        engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+    }
+
+    /// Consoles this game is installed on.
+    func consoles(with game: Game) -> [Console] {
+        consoles.filter { console in
+            (installed[console.id] ?? []).contains {
+                (!game.productId.isEmpty && $0.productId == game.productId)
+                    || (!game.xboxTitleId.isEmpty && $0.xboxTitleId == game.xboxTitleId)
+            }
+        }
+    }
+
+    /// The cloud version of a console game, if Game Pass streams it.
+    func cloudVersion(of game: Game) -> Game? {
+        if game.isCloud { return game }
+        return games.first {
+            (!game.productId.isEmpty && $0.productId == game.productId)
+                || (!game.xboxTitleId.isEmpty && $0.xboxTitleId == game.xboxTitleId)
+        }
+    }
+
+    /// Every console's games, most recently played first, without duplicates.
+    var consoleGames: [Game] {
+        var seen = Set<String>()
+        return consoles.flatMap { installed[$0.id] ?? [] }.filter { seen.insert($0.productId).inserted }
+    }
+
+    func refreshInstalled() {
+        for console in consoles where console.canPlay && console.remoteManagement {
+            engine?.send(["cmd": "installedApps", "consoleId": console.id])
+        }
     }
 
     /// Fetches the game's logo once (used by the connecting screen).
@@ -450,7 +529,11 @@ final class AppModel: ObservableObject {
         Task {
             try? await Task.sleep(for: .milliseconds(600))
             switch target {
-            case .console(let c): play(c)
+            case .console(let c, let g?):
+                // Already running on the console: just stream it again.
+                begin(.console(c, g))
+                engine?.send(["cmd": "startHome", "serverId": c.id, "name": c.name])
+            case .console(let c, nil): play(c)
             case .game(let g): play(g)
             }
         }
@@ -462,6 +545,9 @@ final class AppModel: ObservableObject {
         userStopped = false
         minimized = false
         queueSeconds = 0
+        struggling = false
+        strugglingDismissed = false
+        badSince = nil
         tap(.medium)
         configureAudioSession()
         renderer.reset()
@@ -474,7 +560,7 @@ final class AppModel: ObservableObject {
         controllers.start()
         controllers.recenterGyro()
         applyPrefs()
-        if case .game(let g) = target, !g.xboxTitleId.isEmpty, prefs.achievementToasts {
+        if let g = target.game, !g.xboxTitleId.isEmpty, prefs.achievementToasts {
             achievementWatch = (g.xboxTitleId, nil)
         }
     }
@@ -487,6 +573,7 @@ final class AppModel: ObservableObject {
         rumble.stopAll()
         achievementTask?.cancel()
         achievementWatch = nil
+        pendingLaunch = nil
         minimized = false
         renderer.reset()
         UIApplication.shared.isIdleTimerDisabled = false
@@ -499,7 +586,10 @@ final class AppModel: ObservableObject {
         controllers.tuning = InputTuning(gyroMode: prefs.gyroMode, gyroSensitivity: Float(prefs.gyroSensitivity),
                                          invertGyroY: prefs.invertGyroY, invertGyroX: prefs.invertGyroX,
                                          lookSensitivity: Float(prefs.lookSensitivity),
-                                         remap: prefs.remap)
+                                         remap: prefs.remap,
+                                         stickDeadzone: Float(prefs.stickDeadzone),
+                                         triggerDeadzone: Float(prefs.triggerDeadzone))
+        renderer.setPicture(sharpness: Float(prefs.sharpness), fill: prefs.fillScreen)
         rumble.controllers = prefs.rumbleController
         rumble.phoneFallback = prefs.rumblePhone
         engine?.send([
@@ -590,6 +680,38 @@ final class AppModel: ObservableObject {
         achievementWatch = watch
     }
 
+    /// Poor for 6 s in a row → offer a lower quality; fine for 10 s → hide the offer.
+    private func watchConnection(lostDelta: Int) {
+        guard connected, prefs.connectionWarnings else { return }
+        let bad = stats.rttMs > 110 || stats.jitterMs > 30 || lostDelta > 25 || (stats.fps > 0 && stats.fps < 40)
+        let now = Date()
+        if bad {
+            goodSince = nil
+            if badSince == nil { badSince = now }
+            if let since = badSince, now.timeIntervalSince(since) > 6, !strugglingDismissed,
+               prefs.quality != .saver, !struggling {
+                struggling = true
+                if prefs.hapticFeedback { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+            }
+        } else {
+            badSince = nil
+            if goodSince == nil { goodSince = now }
+            if let since = goodSince, now.timeIntervalSince(since) > 10 { struggling = false }
+        }
+    }
+
+    /// Switch to the battery-saver picture and restart the stream.
+    func lowerQuality() {
+        struggling = false
+        prefs.apply(.saver, wide: false)
+        if let target = streaming { reconnect(target) }
+    }
+
+    func dismissStruggling() {
+        struggling = false
+        strugglingDismissed = true
+    }
+
     private func checkBatteries() {
         for pad in controllers.pads {
             guard let level = pad.battery, level < 0.15, !pad.charging, !warnedBattery.contains(pad.name) else { continue }
@@ -630,6 +752,25 @@ final class AppModel: ObservableObject {
         }
     }
 
+    nonisolated private static var installedCacheURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("installed-v1.json")
+    }
+
+    nonisolated private static func loadInstalledCache() -> [String: [Game]] {
+        guard let data = try? Data(contentsOf: installedCacheURL) else { return [:] }
+        return (try? JSONDecoder().decode([String: [Game]].self, from: data)) ?? [:]
+    }
+
+    private func saveInstalledCache() {
+        let installed = self.installed
+        Task.detached(priority: .background) {
+            if let data = try? JSONEncoder().encode(installed) {
+                try? data.write(to: Self.installedCacheURL, options: .atomic)
+            }
+        }
+    }
+
     // MARK: - Engine events
 
     private func handle(_ event: [String: Any]) {
@@ -661,7 +802,23 @@ final class AppModel: ObservableObject {
                         remoteManagement: $0.bool("remoteManagement"))
             }.filter { !$0.id.isEmpty }
             for c in consoles where c.isOn { waking.remove(c.id) }
-        case "library":
+            refreshInstalled()
+        case "installedApps":
+            guard event.bool("ok") else { break }
+            let list = (event["items"] as? [[String: Any]] ?? []).map(Game.init(installed:))
+                .filter { !$0.productId.isEmpty && !$0.name.isEmpty }
+            installed[event.str("consoleId")] = list
+            saveInstalledCache()
+        case "launch":
+            let id = event.str("consoleId")
+            if !event.bool("ok"), case .console(let c, let g?) = streaming, c.id == id {
+                if connected {
+                    show(Toast(icon: "exclamationmark.triangle", title: "Couldn't start \(g.name)",
+                               detail: "Start it from the console's home screen."))
+                } else {
+                    pendingLaunch = (id, event.str("productId"))
+                }
+            }        case "library":
             let items = (event["items"] as? [[String: Any]] ?? []).map(Game.init).filter { !$0.id.isEmpty }
             if event["available"] as? Bool == false { cloudAvailable = false }
             // Keep cached art until the catalog has filled it in again.
@@ -718,6 +875,10 @@ final class AppModel: ObservableObject {
             status = event.str("status")
             streamError = event.str("error")
             if lifecycle == "connected", previous != "connected" {
+                if let launch = pendingLaunch {
+                    pendingLaunch = nil
+                    engine?.send(["cmd": "launch", "consoleId": launch.consoleId, "productId": launch.productId])
+                }
                 if prefs.hapticFeedback { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                 queueSeconds = 0
                 watchAchievements()
@@ -740,12 +901,14 @@ final class AppModel: ObservableObject {
             network.jitterMs = event["jitterMs"] as? Double ?? 0
             if !event.bool("ok") { network.rttMs = 0 }
         case "stats":
+            let lostBefore = stats.packetsLost
             stats = StreamStats(
                 bitrateKbps: event.int("bitrateKbps"),
                 fps: event["fps"] as? Double ?? 0,
                 rttMs: event["rttMs"] as? Double ?? 0,
                 jitterMs: event["jitterMs"] as? Double ?? 0,
                 packetsLost: event.int("packetsLost"))
+            watchConnection(lostDelta: stats.packetsLost - lostBefore)
         case "resolution":
             videoSize = CGSize(width: event.int("width"), height: event.int("height"))
         case "error":
