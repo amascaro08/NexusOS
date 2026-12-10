@@ -205,19 +205,29 @@ impl XboxLiveClient {
     }
 
     async fn post_command(&self, uhs: &str, token: &str, body: &Value) -> Result<()> {
-        self.send(HttpRequest {
-            method: "POST".into(),
-            url: COMMANDS_URL.into(),
-            headers: {
-                let mut h = smartglass_headers(uhs, token);
-                h.push(("Content-Type".into(), "application/json".into()));
-                h
-            },
-            body: body.to_string().into_bytes(),
-            ..HttpRequest::default()
-        })
-        .await?;
-        Ok(())
+        let response = self
+            .send(HttpRequest {
+                method: "POST".into(),
+                url: COMMANDS_URL.into(),
+                headers: {
+                    let mut h = smartglass_headers(uhs, token);
+                    h.push(("Content-Type".into(), "application/json".into()));
+                    h
+                },
+                body: body.to_string().into_bytes(),
+                ..HttpRequest::default()
+            })
+            .await?;
+        let reply: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+        match command_error(&reply) {
+            None => Ok(()),
+            Some(code) => {
+                tracing::warn!(target: LOG, code, "console command refused");
+                Err(Error::Other(format!(
+                    "the console refused the command ({code})"
+                )))
+            }
+        }
     }
 
     /// Sends a power command to `console_id`.
@@ -266,6 +276,26 @@ pub fn command_body(console_id: &str, command: PowerCommand, session_id: &str) -
 }
 
 /// The `/commands` body that starts a game on the console.
+/// The `status.errorCode` of a `/commands` reply when it isn't `OK` (an HTTP 200 can
+/// still carry a refusal, e.g. the console is off or remote features are disabled).
+/// Only short alphanumeric codes are returned, never other reply text.
+pub fn command_error(reply: &Value) -> Option<String> {
+    let code = reply["status"]["errorCode"].as_str()?;
+    if code.eq_ignore_ascii_case("OK") {
+        return None;
+    }
+    let safe: String = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(48)
+        .collect();
+    Some(if safe.is_empty() {
+        "unknown".into()
+    } else {
+        safe
+    })
+}
+
 pub fn launch_body(console_id: &str, product_id: &str, session_id: &str) -> Value {
     json!({
         "destination": "Xbox",
@@ -421,6 +451,20 @@ mod tests {
         assert_eq!(apps[0].title_id, "333");
         assert_eq!(apps[1].title_id, "22");
         assert!(apps[0].is_game && !apps[2].is_game);
+    }
+
+    #[test]
+    fn command_errors_come_from_the_reply_status() {
+        assert_eq!(command_error(&json!({"status": {"errorCode": "OK"}})), None);
+        assert_eq!(command_error(&json!({})), None);
+        assert_eq!(
+            command_error(&json!({"status": {"errorCode": "TitleNotFound", "errorMessage": "x"}})),
+            Some("TitleNotFound".into())
+        );
+        assert_eq!(
+            command_error(&json!({"status": {"errorCode": "a b<c>"}})),
+            Some("abc".into())
+        );
     }
 
     #[test]

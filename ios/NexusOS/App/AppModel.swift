@@ -486,13 +486,9 @@ final class AppModel: ObservableObject {
     private func startHome(_ console: Console, launching productId: String?) {
         let current = consoles.first { $0.id == console.id } ?? console
         if current.isOn || !current.remoteManagement {
-            if let productId {
-                if current.isOn {
-                    engine?.send(["cmd": "launch", "consoleId": console.id, "productId": productId])
-                } else {
-                    pendingLaunch = (console.id, productId)
-                }
-            }
+            // The game is started once the stream is up: a launch sent while Remote Play
+            // is still setting up can be lost, leaving the console on its home screen.
+            if let productId { pendingLaunch = (console.id, productId) }
             engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
             return
         }
@@ -534,9 +530,7 @@ final class AppModel: ObservableObject {
             self.status = "\(console.name) is awake. Starting Remote Play…"
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, self.streaming?.id == targetId else { return }
-            if let productId {
-                self.engine?.send(["cmd": "launch", "consoleId": console.id, "productId": productId])
-            }
+            if let productId { self.pendingLaunch = (console.id, productId) }
             self.wakingForStream = false
             self.engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
         }
@@ -550,7 +544,7 @@ final class AppModel: ObservableObject {
         Task {
             try? await Task.sleep(for: .milliseconds(600))
             begin(.console(c, g))
-            if let g { engine?.send(["cmd": "launch", "consoleId": c.id, "productId": g.productId]) }
+            if let g { pendingLaunch = (c.id, g.productId) }
             engine?.send(["cmd": "startHome", "serverId": c.id, "name": c.name])
         }
     }
@@ -924,12 +918,10 @@ final class AppModel: ObservableObject {
         case "launch":
             let id = event.str("consoleId")
             if !event.bool("ok"), case .console(let c, let g?) = streaming, c.id == id {
-                if connected {
-                    show(Toast(icon: "exclamationmark.triangle", title: "Couldn't start \(g.name)",
-                               detail: "Start it from the console's home screen."))
-                } else {
-                    pendingLaunch = (id, event.str("productId"))
-                }
+                let reason = event.str("message")
+                show(Toast(icon: "exclamationmark.triangle", title: "Couldn't start \(g.name)",
+                           detail: reason.isEmpty ? "Start it from the console's home screen."
+                               : "Start it from the console's home screen. (\(reason))"))
             }
         case "library":
             let items = (event["items"] as? [[String: Any]] ?? []).map { Game($0) }.filter { !$0.id.isEmpty }

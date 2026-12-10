@@ -437,6 +437,7 @@ impl Inner {
             }
             this.host.event(&json!({
                 "type": "launch", "consoleId": console_id, "productId": product_id, "ok": result.is_ok(),
+                "message": result.err().map(|e| e.to_string()).unwrap_or_default(),
             }));
         });
     }
