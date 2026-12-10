@@ -2,6 +2,13 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.4.2
+
+- **Share connection log.** When a stream fails, *Share log* sends a record of what
+  happened (also in Settings → About). Sign-in tokens, account and console ids,
+  e-mail and IP addresses are removed first.
+- The connecting screen shows how long it has been waiting.
+
 ## 0.4.1
 
 - **Remote Play away from home.** On mobile data or someone else's Wi-Fi, a
