@@ -187,3 +187,25 @@ fn network_check_uses_median_and_neighbour_jitter() {
     assert!((jitter - (20.0 + 10.0 + 2.0) / 3.0).abs() < 1e-9);
     assert_eq!(crate::rtt_and_jitter(&[]), (0.0, 0.0));
 }
+
+#[test]
+fn store_details_pick_art_by_purpose() {
+    let v: Value = serde_json::from_str(
+        r#"{"Products":[{"ProductId":"9GTA","Properties":{"Category":"Action & adventure"},
+          "LocalizedProperties":[{"ProductTitle":"Big City Game","PublisherName":"Studio",
+            "Images":[
+              {"ImagePurpose":"Poster","Width":720,"Uri":"//img/poster-small"},
+              {"ImagePurpose":"Poster","Width":1440,"Uri":"//img/poster"},
+              {"ImagePurpose":"TitledHeroArt","Width":1920,"Uri":"https://img/titled"},
+              {"ImagePurpose":"Logo","Width":300,"Uri":"//img/logo"}]}]}]}"#,
+    )
+    .unwrap();
+    let d = crate::xbox::store_details(&v);
+    let g = &d["9GTA"];
+    assert_eq!(g["name"], "Big City Game");
+    assert_eq!(g["poster"], "https://img/poster");
+    // No SuperHeroArt: the hero falls back to the titled art.
+    assert_eq!(g["hero"], "https://img/titled");
+    assert_eq!(g["logo"], "https://img/logo");
+    assert_eq!(g["categories"][0], "Action & adventure");
+}

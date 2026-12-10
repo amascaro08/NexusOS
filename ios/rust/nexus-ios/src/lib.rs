@@ -350,6 +350,14 @@ impl Inner {
                     command.get("on").and_then(Value::as_bool).unwrap_or(true),
                 );
             }
+            "installedApps" => self.installed_apps(text("consoleId")),
+            "launch" => {
+                let (id, product) = (text("consoleId"), text("productId"));
+                if id.is_empty() || product.is_empty() {
+                    return self.error("launch", "No console or game selected");
+                }
+                self.launch(id, product);
+            }
             "stop" => self.controller.stop_streaming(),
             "videoRecovery" => self
                 .controller

@@ -118,6 +118,59 @@ pub(crate) fn pick_logo(value: &Value) -> String {
     }
 }
 
+/// The best image of each purpose for one store product, as `https://` URLs.
+fn product_image(images: &[Value], purposes: &[&str]) -> String {
+    for purpose in purposes {
+        let best = images
+            .iter()
+            .filter(|i| i.get("ImagePurpose").and_then(Value::as_str) == Some(*purpose))
+            .max_by_key(|i| i.get("Width").and_then(Value::as_i64).unwrap_or(0));
+        if let Some(uri) = best.and_then(|i| i.get("Uri")).and_then(Value::as_str) {
+            return match uri.strip_prefix("//") {
+                Some(rest) => format!("https://{rest}"),
+                None => uri.to_owned(),
+            };
+        }
+    }
+    String::new()
+}
+
+/// Store details (name, publisher, description and art) by product id, from a
+/// `displaycatalog` `products?bigIds=` response.
+pub(crate) fn store_details(value: &Value) -> HashMap<String, Value> {
+    let mut out = HashMap::new();
+    for product in value["Products"].as_array().into_iter().flatten() {
+        let id = product["ProductId"].as_str().unwrap_or_default();
+        let props = &product["LocalizedProperties"][0];
+        let images: Vec<Value> = props["Images"].as_array().cloned().unwrap_or_default();
+        let categories: Vec<Value> = product["Properties"]["Categories"]
+            .as_array()
+            .cloned()
+            .or_else(|| {
+                product["Properties"]["Category"]
+                    .as_str()
+                    .map(|c| vec![Value::String(c.to_owned())])
+            })
+            .unwrap_or_default();
+        out.insert(
+            id.to_owned(),
+            json!({
+                "name": props["ProductTitle"].as_str().unwrap_or_default(),
+                "publisher": props["PublisherName"].as_str().unwrap_or_default(),
+                "developer": props["DeveloperName"].as_str().unwrap_or_default(),
+                "summary": props["ShortDescription"].as_str().unwrap_or_default(),
+                "description": props["ProductDescription"].as_str().unwrap_or_default(),
+                "poster": product_image(&images, &["Poster", "BoxArt"]),
+                "hero": product_image(&images, &["SuperHeroArt", "TitledHeroArt", "BrandedKeyArt"]),
+                "titledHero": product_image(&images, &["TitledHeroArt", "BrandedKeyArt"]),
+                "logo": product_image(&images, &["Logo"]),
+                "categories": categories,
+            }),
+        );
+    }
+    out
+}
+
 fn items_json(items: &[CloudLibraryItem]) -> Value {
     Value::Array(
         items
@@ -304,6 +357,87 @@ impl Inner {
                 })),
                 Err(e) => this.error("achievements", &e),
             }
+        });
+    }
+
+    /// Store details for up to 20 product ids per request.
+    async fn store_lookup(&self, ids: &[String]) -> HashMap<String, Value> {
+        let query = catalog_query_for(&self.settings.lock().locale);
+        let mut out = HashMap::new();
+        for chunk in ids.chunks(20) {
+            let request = format!(
+                "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={}&market={}&languages={}",
+                chunk.join(","),
+                query.market,
+                query.language
+            );
+            match self.http.get(&request, Vec::new()).await {
+                Ok(response) if response.is_success() => {
+                    if let Ok(value) = serde_json::from_slice::<Value>(&response.body) {
+                        out.extend(store_details(&value));
+                    }
+                }
+                Ok(response) => {
+                    tracing::warn!(target: crate::LOG, "store details: HTTP {}", response.status)
+                }
+                Err(e) => tracing::warn!(target: crate::LOG, "store details: {e}"),
+            }
+        }
+        out
+    }
+
+    /// `installedApps {consoleId}` → `installedApps {consoleId, items}`: the games on
+    /// the console, with their store name and art.
+    pub(crate) fn installed_apps(self: &Arc<Self>, console_id: String) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let (uhs, token) = this.web();
+            let apps = match this.xbl.installed_apps(&uhs, &token, &console_id).await {
+                Ok(apps) => apps,
+                Err(e) => {
+                    tracing::warn!(target: crate::LOG, "installed apps: {e}");
+                    return this.host.event(&json!({
+                        "type": "installedApps", "consoleId": console_id, "items": [], "ok": false,
+                    }));
+                }
+            };
+            let games: Vec<_> = apps.into_iter().filter(|a| a.is_game).collect();
+            let ids: Vec<String> = games.iter().map(|g| g.product_id.clone()).collect();
+            let details = this.store_lookup(&ids).await;
+            let items: Vec<Value> = games
+                .iter()
+                .map(|g| {
+                    let mut item = details
+                        .get(&g.product_id)
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    if item["name"].as_str().unwrap_or_default().is_empty() {
+                        item["name"] = json!(g.name);
+                    }
+                    item["productId"] = json!(g.product_id);
+                    item["titleId"] = json!(g.title_id);
+                    item["lastActive"] = json!(g.last_active);
+                    item
+                })
+                .collect();
+            this.host.event(&json!({
+                "type": "installedApps", "consoleId": console_id, "items": items, "ok": true,
+            }));
+        });
+    }
+
+    /// `launch {consoleId, productId}` → `launch {consoleId, productId, ok}`.
+    pub(crate) fn launch(self: &Arc<Self>, console_id: String, product_id: String) {
+        let this = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let (uhs, token) = this.web();
+            let result = this.xbl.launch(&uhs, &token, &console_id, &product_id).await;
+            if let Err(e) = &result {
+                tracing::warn!(target: crate::LOG, "console launch: {e}");
+            }
+            this.host.event(&json!({
+                "type": "launch", "consoleId": console_id, "productId": product_id, "ok": result.is_ok(),
+            }));
         });
     }
 

@@ -9,6 +9,8 @@
 //! * Console power commands (wake / turn off): `xccs.xboxlive.com/commands`, the
 //!   SmartGlass "Remote Management" skill the Xbox app uses. The console must have
 //!   "Remote features" enabled and the "Sleep" power mode for wake to work.
+//! * Games installed on a console: `xccs.xboxlive.com/lists/installedApps`, and
+//!   starting one remotely (the same `/commands` skill, `Shell` / `ActivationRequest`).
 //!
 //! These are unofficial service endpoints (documented in docs/STREAMING_PROTOCOLS.md);
 //! they authenticate as the signed-in user and never bypass any entitlement.
@@ -26,6 +28,20 @@ pub const PROFILE_URL: &str = "https://profile.xboxlive.com/users/me/profile/set
 pub const DEVICES_URL: &str =
     "https://xccs.xboxlive.com/lists/devices?queryCurrentDevice=false&includeStorageDevices=true";
 pub const COMMANDS_URL: &str = "https://xccs.xboxlive.com/commands";
+pub const INSTALLED_URL: &str = "https://xccs.xboxlive.com/lists/installedApps";
+
+/// A game or app installed on a console.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledApp {
+    /// Microsoft Store product id (used to launch it and to look up its art).
+    pub product_id: String,
+    /// Xbox title id, in decimal.
+    pub title_id: String,
+    pub name: String,
+    pub is_game: bool,
+    /// When it was last played (ISO 8601), if the console reports it.
+    pub last_active: String,
+}
 
 /// The signed-in user's public profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,19 +165,46 @@ impl XboxLiveClient {
         Ok(parse_devices(&value))
     }
 
-    /// Sends a power command to `console_id`.
-    pub async fn power(
+    /// Games and apps installed on `console_id` (the console reports this while it is
+    /// on or asleep with Remote features enabled).
+    pub async fn installed_apps(
         &self,
         uhs: &str,
         token: &str,
         console_id: &str,
-        command: PowerCommand,
+    ) -> Result<Vec<InstalledApp>> {
+        if token.is_empty() {
+            return Err(Error::Auth("Xbox Live web token unavailable".into()));
+        }
+        let response = self
+            .send(HttpRequest {
+                method: "GET".into(),
+                url: format!("{INSTALLED_URL}?deviceId={console_id}"),
+                headers: smartglass_headers(uhs, token),
+                ..HttpRequest::default()
+            })
+            .await?;
+        let value: Value = serde_json::from_slice(&response.body)?;
+        Ok(parse_installed(&value))
+    }
+
+    /// Starts the game `product_id` on `console_id` (it must be installed there).
+    pub async fn launch(
+        &self,
+        uhs: &str,
+        token: &str,
+        console_id: &str,
+        product_id: &str,
     ) -> Result<()> {
         if token.is_empty() {
             return Err(Error::Auth("Xbox Live web token unavailable".into()));
         }
-        let body = command_body(console_id, command, &uuid::Uuid::new_v4().to_string());
-        tracing::info!(target: LOG, command = command.name(), "console power command");
+        let body = launch_body(console_id, product_id, &uuid::Uuid::new_v4().to_string());
+        tracing::info!(target: LOG, "console launch command");
+        self.post_command(uhs, token, &body).await
+    }
+
+    async fn post_command(&self, uhs: &str, token: &str, body: &Value) -> Result<()> {
         self.send(HttpRequest {
             method: "POST".into(),
             url: COMMANDS_URL.into(),
@@ -175,6 +218,22 @@ impl XboxLiveClient {
         })
         .await?;
         Ok(())
+    }
+
+    /// Sends a power command to `console_id`.
+    pub async fn power(
+        &self,
+        uhs: &str,
+        token: &str,
+        console_id: &str,
+        command: PowerCommand,
+    ) -> Result<()> {
+        if token.is_empty() {
+            return Err(Error::Auth("Xbox Live web token unavailable".into()));
+        }
+        let body = command_body(console_id, command, &uuid::Uuid::new_v4().to_string());
+        tracing::info!(target: LOG, command = command.name(), "console power command");
+        self.post_command(uhs, token, &body).await
     }
 }
 
@@ -204,6 +263,59 @@ pub fn command_body(console_id: &str, command: PowerCommand, session_id: &str) -
         "parameters": [],
         "linkedXboxId": console_id,
     })
+}
+
+/// The `/commands` body that starts a game on the console.
+pub fn launch_body(console_id: &str, product_id: &str, session_id: &str) -> Value {
+    json!({
+        "destination": "Xbox",
+        "type": "Shell",
+        "command": "ActivationRequest",
+        "sessionId": session_id,
+        "sourceId": "com.microsoft.smartglass",
+        "parameters": [{ "oneStoreProductId": product_id }],
+        "linkedXboxId": console_id,
+    })
+}
+
+/// `lists/installedApps`: games first (most recently played first), then apps.
+/// Entries without a store product id can't be launched and are left out.
+pub fn parse_installed(value: &Value) -> Vec<InstalledApp> {
+    let mut apps: Vec<InstalledApp> = value["result"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|a| {
+                    let product_id = a["oneStoreProductId"].as_str().unwrap_or_default();
+                    if product_id.is_empty() {
+                        return None;
+                    }
+                    let title_id = match &a["titleId"] {
+                        Value::Number(n) => n.to_string(),
+                        Value::String(s) => s.clone(),
+                        _ => String::new(),
+                    };
+                    Some(InstalledApp {
+                        product_id: product_id.to_owned(),
+                        title_id,
+                        name: a["name"].as_str().unwrap_or_default().to_owned(),
+                        is_game: a["isGame"]
+                            .as_bool()
+                            .unwrap_or_else(|| a["contentType"].as_str() == Some("Game")),
+                        last_active: a["lastActiveTime"].as_str().unwrap_or_default().to_owned(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    apps.sort_by(|a, b| {
+        b.is_game
+            .cmp(&a.is_game)
+            .then_with(|| b.last_active.cmp(&a.last_active))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    apps.dedup_by(|a, b| a.product_id == b.product_id);
+    apps
 }
 
 pub fn parse_profile(value: &Value) -> XboxProfile {
@@ -290,6 +402,34 @@ mod tests {
         assert!(d[1].is_on());
         assert!(!d[1].can_wake());
         assert!(!d[1].console_streaming_enabled);
+    }
+
+    #[test]
+    fn parses_installed_games_first() {
+        let v: Value = serde_json::from_str(
+            r#"{"result":[
+              {"oneStoreProductId":"9APP","titleId":1,"name":"Media Player","isGame":false,"lastActiveTime":"2026-12-01T00:00:00Z"},
+              {"oneStoreProductId":"9OLD","titleId":"22","name":"Old Game","isGame":true,"lastActiveTime":"2026-01-01T00:00:00Z"},
+              {"oneStoreProductId":"9NEW","titleId":333,"name":"New Game","contentType":"Game","lastActiveTime":"2026-12-09T00:00:00Z"},
+              {"oneStoreProductId":null,"titleId":4,"name":"System thing","isGame":false}
+            ]}"#,
+        )
+        .unwrap();
+        let apps = parse_installed(&v);
+        let ids: Vec<&str> = apps.iter().map(|a| a.product_id.as_str()).collect();
+        assert_eq!(ids, ["9NEW", "9OLD", "9APP"]);
+        assert_eq!(apps[0].title_id, "333");
+        assert_eq!(apps[1].title_id, "22");
+        assert!(apps[0].is_game && !apps[2].is_game);
+    }
+
+    #[test]
+    fn launch_body_shape() {
+        let b = launch_body("F4000", "9NXYZ", "S");
+        assert_eq!(b["type"], "Shell");
+        assert_eq!(b["command"], "ActivationRequest");
+        assert_eq!(b["parameters"][0]["oneStoreProductId"], "9NXYZ");
+        assert_eq!(b["linkedXboxId"], "F4000");
     }
 
     #[test]

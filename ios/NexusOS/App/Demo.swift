@@ -41,7 +41,7 @@ enum Demo {
     static func games() -> [Game] {
         gameNames.enumerated().map { i, entry in
             let seed = entry.0.replacingOccurrences(of: " ", with: "")
-            return Game([
+            let d: [String: Any] = [
                 "titleId": "DEMO\(i)",
                 "productId": "9DEMO\(i)",
                 "xboxTitleId": "\(100_000 + i)",
@@ -59,7 +59,8 @@ enum Demo {
                                ["localizedName": "4K Ultra HD"], ["localizedName": "Cloud saves"]],
                 "supportedInputTypes": i % 3 == 0 ? ["Controller", "CustomTouchOverlay"] : ["Controller"],
                 "isInMru": i < 6,
-            ])
+            ]
+            return Game(d)
         }
     }
 
@@ -81,7 +82,7 @@ enum Demo {
             ("Quillfeather", false, "Offline", nil),
         ]
         return people.enumerated().map { i, p in
-            Friend([
+            let d: [String: Any] = [
                 "xuid": "demo-f\(i)",
                 "gamertag": p.0,
                 "gamerpicUrl": art("avatar\(i)", 200, 200),
@@ -91,7 +92,8 @@ enum Demo {
                 "favorite": i < 2,
                 "gamerscore": 12_000 + i * 3_131,
                 "bio": i == 0 ? "Co-op any time. Night shifts only." : "",
-            ])
+            ]
+            return Friend(d)
         }
     }
 
@@ -100,7 +102,7 @@ enum Demo {
             let seed = entry.0.replacingOccurrences(of: " ", with: "")
             let total = 40 + i * 5
             let achieved = [31, 12, 40, 5, 22, 9][i]
-            return TitleProgress([
+            let d: [String: Any] = [
                 "titleId": "\(100_000 + i)",
                 "name": entry.0,
                 "imageUrl": art(seed + "p", 200, 200),
@@ -109,23 +111,27 @@ enum Demo {
                 "currentGamerscore": min(achieved, total) * 25,
                 "totalGamerscore": total * 25,
                 "progressPercent": min(100, achieved * 100 / total),
-            ])
+            ]
+            return TitleProgress(d)
         }
     }
 
     static func achievements() -> [Achievement] {
-        (0..<8).map { i in
-            Achievement([
+        let names = ["First Light", "Crew Assembled", "Storm Chaser", "Cartographer",
+                     "Untouchable", "Deep Diver", "Legend of the Sky", "All Hands"]
+        let scores = [10, 15, 20, 25, 50, 30, 100, 40]
+        return (0..<8).map { i in
+            let d: [String: Any] = [
                 "id": "a\(i)",
-                "name": ["First Light", "Crew Assembled", "Storm Chaser", "Cartographer",
-                         "Untouchable", "Deep Diver", "Legend of the Sky", "All Hands"][i],
+                "name": names[i],
                 "description": "Complete the opening voyage without losing a crew member.",
                 "unlocked": i < 4,
                 "unlockedAt": i < 4 ? "2026-11-0\(i + 1)T20:00:00Z" : "",
-                "gamerscore": [10, 15, 20, 25, 50, 30, 100, 40][i],
+                "gamerscore": scores[i],
                 "secret": i == 6,
                 "iconUrl": art("ach\(i)", 200, 200),
-            ])
+            ]
+            return Achievement(d)
         }
     }
 
