@@ -570,6 +570,7 @@ impl Inner {
                 "active": self.controller.active(),
                 "inputActive": self.controller.input_active(),
                 "titleName": self.controller.title_name(),
+                "attempt": self.controller.orchestrator().attempt(),
             });
             if status != last_status {
                 self.host.event(&status);

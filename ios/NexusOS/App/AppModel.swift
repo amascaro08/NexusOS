@@ -96,6 +96,8 @@ struct NetworkCheck: Equatable {
     var jitterMs = 0.0
     var interface = ""
     var constrained = false
+    /// Identifies the network (interface and router) so what worked on it can be reused.
+    var key = ""
     var checkedAt = Date.distantPast
 
     var quality: Quality {
@@ -280,6 +282,15 @@ final class AppModel: ObservableObject {
     private var registerRetried = false
     /// The latest sanitised log copy, ready to share.
     @Published var exportedLog: URL?
+    /// Per network: whether Remote Play connected using IPv4 and IPv6 from the start
+    /// (true) or IPv4 first (false). Reused so later connections there are quick.
+    private var iceStrategy: [String: Bool] =
+        UserDefaults.standard.dictionary(forKey: "iceStrategy") as? [String: Bool] ?? [:]
+    /// The network and strategy the current stream started with.
+    private var streamNetwork = ""
+    private var streamDualFirst = false
+    private var streamAttempt = 1
+    private var networkChangeTask: Task<Void, Never>?
     /// The console never reported On after a wake request for this stream.
     @Published var wakeFailed = false
     /// When the current stream was asked for (shown as elapsed time while connecting).
@@ -366,9 +377,13 @@ final class AppModel: ObservableObject {
                 : path.usesInterfaceType(.cellular) ? "Cellular"
                 : path.usesInterfaceType(.wiredEthernet) ? "Ethernet" : "Network"
             let constrained = path.isConstrained
+            let key = path.status != .satisfied ? ""
+                : kind == "Cellular" ? "cellular"
+                : kind + "|" + path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
             Task { @MainActor in
                 self?.network.interface = kind
                 self?.network.constrained = constrained
+                self?.networkChanged(to: key)
             }
         }
         pathMonitor.start(queue: .global(qos: .utility))
@@ -549,6 +564,46 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// What to try first on `key`: what worked there before; otherwise IPv4 and IPv6 on
+    /// mobile data, and on any Wi-Fi other than a known home network (one where IPv4
+    /// first worked), since those can't reach the console over the home LAN.
+    private func dualStackFirst(on key: String) -> Bool {
+        if let known = iceStrategy[key] { return known }
+        if key == "cellular" { return true }
+        return iceStrategy.contains { $0.key != "cellular" && $0.value == false }
+    }
+
+    private func rememberStrategy() {
+        guard !streamNetwork.isEmpty, case .console? = streaming else { return }
+        // The engine's retry flips the strategy, so attempt 2 means the other one won.
+        let winner = streamAttempt <= 1 ? streamDualFirst : !streamDualFirst
+        guard iceStrategy[streamNetwork] != winner else { return }
+        iceStrategy[streamNetwork] = winner
+        UserDefaults.standard.set(iceStrategy, forKey: "iceStrategy")
+    }
+
+    /// The phone moved networks (left Wi-Fi for mobile data, say). The stream's
+    /// connection can't follow it, so reconnect straight away on the new network
+    /// instead of waiting for the old path to time out.
+    private func networkChanged(to key: String) {
+        let previous = network.key
+        network.key = key
+        guard previous != key, !key.isEmpty, let target = streaming, !userStopped,
+              !streamNetwork.isEmpty, key != streamNetwork,
+              ["connected", "connectingWebRTC", "readyToConnect"].contains(lifecycle) || dropped != nil
+        else { return }
+        networkChangeTask?.cancel()
+        networkChangeTask = Task { [weak self] in
+            // Let the new network settle (a handover can report several paths quickly).
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, !Task.isCancelled, self.network.key == key, self.streaming != nil,
+                  !self.userStopped, self.streamNetwork != key else { return }
+            self.show(Toast(icon: "antenna.radiowaves.left.and.right", title: "Network changed",
+                            detail: "Reconnecting on \(self.network.interface)…"))
+            self.reconnect(target)
+        }
+    }
+
     /// Asks the engine for a copy of its log with private details removed; the copy
     /// arrives as `exportedLog`.
     func exportLog() {
@@ -644,7 +699,10 @@ final class AppModel: ObservableObject {
         // Mobile data has no path over the home network: Remote Play starts with IPv4
         // and IPv6 there (IPv6 is what reached the console in testing) instead of
         // spending its first attempt on IPv4 alone.
-        engine?.send(["cmd": "settings", "dualStackFirst": network.interface == "Cellular"])
+        streamNetwork = network.key
+        streamDualFirst = dualStackFirst(on: network.key)
+        streamAttempt = 1
+        engine?.send(["cmd": "settings", "dualStackFirst": streamDualFirst])
         wakeFailed = false
         registerRetried = false
         wakeTask?.cancel()
@@ -995,7 +1053,9 @@ final class AppModel: ObservableObject {
                               message: "\(c.name) didn't answer. Waking it and trying again…")
                 return
             }
+            streamAttempt = max(1, event.int("attempt"))
             if lifecycle == "connected", previous != "connected" {
+                rememberStrategy()
                 if let launch = pendingLaunch {
                     pendingLaunch = nil
                     engine?.send(["cmd": "launch", "consoleId": launch.consoleId, "productId": launch.productId])
