@@ -18,11 +18,13 @@ struct SocialView: View {
             profileHeader
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
             Picker("Section", selection: $section) {
                 ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             switch section {
             case .friends: friends
@@ -54,12 +56,12 @@ struct SocialView: View {
             }
             Spacer()
         }
-        .padding()
+        .padding(18)
         .background(
-            LinearGradient(colors: [Theme.accent.opacity(0.5), Theme.background], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: .rect(cornerRadius: 20)
+            LinearGradient(colors: [Theme.accent.opacity(0.55), Theme.tile], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: .rect(cornerRadius: Metrics.cardRadius, style: .continuous)
         )
-        .padding(.horizontal)
+        .overlay(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).strokeBorder(Theme.cardBorder))
         .padding(.vertical, 8)
     }
 

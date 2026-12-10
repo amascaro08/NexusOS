@@ -146,10 +146,14 @@ struct MainTabs: View {
             Tab("Social", systemImage: "person.2.fill", value: "social") {
                 section { SocialView(showSettings: $showSettings) }
             }
-            Tab("Settings", systemImage: "gearshape.fill", value: "settings") {
-                NavigationStack { SettingsView() }
+            // iPad's sidebar has room for Settings; on iPhone it opens from your avatar
+            // (a sixth tab would push Social into "More").
+            if sizeClass == .regular {
+                Tab("Settings", systemImage: "gearshape.fill", value: "settings") {
+                    NavigationStack { SettingsView() }
+                }
+                .defaultVisibility(.hidden, for: .tabBar)
             }
-            .defaultVisibility(.hidden, for: .tabBar)
             Tab(value: "search", role: .search) {
                 section { SearchView() }
             }

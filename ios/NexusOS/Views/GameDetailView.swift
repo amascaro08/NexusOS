@@ -101,7 +101,7 @@ struct GameDetailView: View {
             if let cloud {
                 PlayOptionButton(
                     title: consoles.isEmpty ? "Play" : "Play from the cloud",
-                    detail: "Xbox Cloud Gaming · \(model.network.quality == .poor ? "weak connection" : "no console needed")",
+                    detail: model.network.quality == .poor ? "Xbox Cloud Gaming · weak connection" : "Xbox Cloud Gaming",
                     systemImage: "cloud.fill",
                     prominent: consoles.isEmpty
                 ) { model.play(cloud) }
@@ -120,8 +120,8 @@ struct GameDetailView: View {
     }
 
     private func consoleDetail(_ console: Console) -> String {
-        let state = console.isOn ? "on" : console.isAsleep ? "asleep, wakes up" : "off"
-        return "Remote Play · \(console.typeLabel) is \(state)"
+        let state = console.isOn ? "Ready" : console.isAsleep ? "Wakes from sleep" : "Turned off"
+        return "Remote Play · \(state)"
     }
 
     /// The pre-launch check: how the connection to the cloud looks right now.

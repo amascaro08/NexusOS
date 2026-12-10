@@ -164,16 +164,16 @@ struct StreamScreen: View {
                     statsLine.font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 12) {
-                    Button { showMenu = true } label: { Label("Menu", systemImage: "slider.horizontal.3") }
-                        .buttonStyle(.bordered)
+                    Button { showMenu = true } label: { Label("Menu", systemImage: "line.3.horizontal") }
+                        .buttonStyle(.nexus(.secondary, compact: true))
                     Button { touchHidden = false; model.prefs.touchControls = .always } label: {
                         Label("Touch controls", systemImage: "hand.tap")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.nexus(.secondary, compact: true))
                     Button(role: .destructive) { confirmEnd = true } label: {
                         Label("End", systemImage: "xmark")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.nexus(.destructive, compact: true))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -228,11 +228,11 @@ struct StreamScreen: View {
                         .multilineTextAlignment(.center)
                     HStack(spacing: 12) {
                         Button("Close") { model.stop() }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.nexus(.glass))
                         Button { model.reconnect(target) } label: {
                             Label("Reconnect", systemImage: "arrow.clockwise")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.nexus(.primary))
                     }
                 } else {
                     FillingLogo(progress: progress, logo: gameLogo, art: titledArt)
@@ -258,11 +258,11 @@ struct StreamScreen: View {
                     }
                     HStack(spacing: 12) {
                         Button("Cancel") { model.stop() }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.nexus(.glass))
                         Button { model.minimized = true } label: {
                             Label("Browse while waiting", systemImage: "pip.enter")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.nexus(.glass))
                     }
                 }
             }
@@ -539,6 +539,7 @@ struct QuickMenu: View {
                             onEnd()
                         }
                     }
+                    .padding(.bottom, 6)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     if model.connected {

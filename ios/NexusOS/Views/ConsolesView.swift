@@ -116,7 +116,7 @@ struct ConsoleCard: View {
             }
             HStack(spacing: 10) {
                 Button { model.play(console) } label: {
-                    Label("Remote Play", systemImage: "play.fill")
+                    Label(console.canWake ? "Play" : "Remote Play", systemImage: "play.fill")
                 }
                 .buttonStyle(.nexus(.primary, fullWidth: true))
                 .disabled(!console.canPlay)
