@@ -118,13 +118,13 @@ jobs:
 
       # Every screen in demo mode on an iPhone and an iPad simulator, for design review.
       - name: Screenshots (demo mode)
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/main' }}
         continue-on-error: true
         timeout-minutes: 30
         run: ios/scripts/screenshots.sh ios/build/simdd/Build/Products/Debug-iphonesimulator/NexusOS.app ios/shots
 
       - name: Upload screenshots
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/main' }}
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
