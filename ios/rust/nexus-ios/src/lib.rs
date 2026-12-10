@@ -359,6 +359,15 @@ impl Inner {
                 self.launch(id, product);
             }
             "stop" => self.controller.stop_streaming(),
+            "exportLog" => {
+                let event = match export_log() {
+                    Ok(path) => {
+                        json!({ "type": "log", "ok": true, "path": path.to_string_lossy() })
+                    }
+                    Err(error) => json!({ "type": "log", "ok": false, "message": error }),
+                };
+                self.host.event(&event);
+            }
             "videoRecovery" => self
                 .controller
                 .orchestrator()
@@ -795,17 +804,77 @@ impl Drop for NexusCore {
     }
 }
 
-fn init_logging() {
+/// The engine's log file (this launch), set from `logPath` in the config.
+static LOG_FILE: std::sync::OnceLock<parking_lot::Mutex<Option<(std::fs::File, u64)>>> =
+    std::sync::OnceLock::new();
+static LOG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// Stop writing past this so the log can't grow without bound.
+const LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Writes log lines to stderr and, when set up, to the log file.
+struct LogWriter;
+
+impl std::io::Write for LogWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stderr().write_all(buf);
+        if let Some(file) = LOG_FILE.get() {
+            let mut file = file.lock();
+            if let Some((handle, written)) = file.as_mut()
+                && *written < LOG_MAX_BYTES
+                && handle.write_all(buf).is_ok()
+            {
+                *written += buf.len() as u64;
+            }
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn init_logging(log_path: Option<std::path::PathBuf>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        if let Some(path) = log_path {
+            // Keep the previous launch's log as `.1`.
+            let mut previous = path.as_os_str().to_owned();
+            previous.push(".1");
+            let _ = std::fs::rename(&path, previous);
+            let file = std::fs::File::create(&path).ok().map(|f| (f, 0));
+            let _ = LOG_FILE.set(parking_lot::Mutex::new(file));
+            let _ = LOG_PATH.set(path);
+        }
         let filter = tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
         let _ = tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(false)
-            .with_writer(std::io::stderr)
+            .with_writer(|| LogWriter)
             .try_init();
     });
+}
+
+/// A copy of this launch's and the previous launch's log with tokens, account and
+/// console ids, e-mail and IP addresses removed, written next to the log.
+fn export_log() -> Result<std::path::PathBuf, String> {
+    let path = LOG_PATH.get().ok_or("Logging isn't set up")?;
+    let mut previous = path.as_os_str().to_owned();
+    previous.push(".1");
+    let older = std::fs::read_to_string(std::path::PathBuf::from(previous)).unwrap_or_default();
+    let current = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut report = nexus_diagnostics::Report::new();
+    report.section(
+        "App",
+        format!("NexusOS for iOS, engine {}", env!("CARGO_PKG_VERSION")),
+    );
+    report.section("This launch", current);
+    if !older.is_empty() {
+        report.section("Previous launch", older);
+    }
+    let out = path.with_file_name("NexusOS-log.txt");
+    std::fs::write(&out, report.render()).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 unsafe fn json_arg(text: *const c_char) -> Value {
@@ -829,14 +898,19 @@ pub unsafe extern "C" fn nexus_core_new(
     config_json: *const c_char,
     callbacks: *const NexusCallbacks,
 ) -> *mut NexusCore {
-    init_logging();
+    // SAFETY: forwarded from the caller.
+    let config = unsafe { json_arg(config_json) };
+    init_logging(
+        config["logPath"]
+            .as_str()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from),
+    );
     if callbacks.is_null() {
         return std::ptr::null_mut();
     }
     // SAFETY: checked non-null; the struct is copied.
     let host = Host(unsafe { *callbacks });
-    // SAFETY: forwarded from the caller.
-    let config = unsafe { json_arg(config_json) };
     match std::panic::catch_unwind(|| NexusCore::build(host, &config)) {
         Ok(Ok(core)) => Box::into_raw(Box::new(core)),
         Ok(Err(message)) => {

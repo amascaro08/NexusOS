@@ -411,6 +411,11 @@ struct AboutSettings: View {
                 LabeledContent("Engine", value: model.engineVersion)
             }
             Section {
+                ShareLogButton()
+            } footer: {
+                Text("A record of what the app did, to help work out connection problems. Sign-in tokens, account and console ids, e-mail and IP addresses are removed before you share it.")
+            }
+            Section {
                 Link("Source code on GitHub", destination: URL(string: "https://github.com/amascaro08/NexusOS")!)
             } footer: {
                 Text("Per-game touch layouts come from the Better xCloud community project (MIT licence). NexusOS is not affiliated with Microsoft or Xbox.")

@@ -234,6 +234,9 @@ struct StreamScreen: View {
                         }
                         .buttonStyle(.nexus(.primary))
                     }
+                    ShareLogButton(title: "Share log")
+                        .font(.footnote)
+                        .tint(.secondary)
                 } else {
                     FillingLogo(progress: progress, logo: gameLogo, art: titledArt)
                     VStack(spacing: 6) {
@@ -249,6 +252,12 @@ struct StreamScreen: View {
                                 .multilineTextAlignment(.center)
                                 .contentTransition(.opacity)
                                 .animation(.smooth, value: model.status)
+                        }
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            let seconds = max(0, Int(context.date.timeIntervalSince(model.startedAt)))
+                            Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.tertiary)
                         }
                     }
                     if !controllers.hasController && model.prefs.touchControls != .off {

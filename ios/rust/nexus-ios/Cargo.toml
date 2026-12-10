@@ -17,6 +17,7 @@ nexus-xbox = { path = "../../../crates/nexus-xbox" }
 nexus-webrtc = { path = "../../../crates/nexus-webrtc" }
 nexus-stream = { path = "../../../crates/nexus-stream" }
 nexus-media = { path = "../../../crates/nexus-media" }
+nexus-diagnostics = { path = "../../../crates/nexus-diagnostics" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 serde_json = "1"
 parking_lot = "0.13"

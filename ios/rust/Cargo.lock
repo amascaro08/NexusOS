@@ -1773,12 +1773,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-diagnostics"
+version = "0.9.3"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "nexus-ios"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "crossbeam-channel",
  "libc",
+ "nexus-diagnostics",
  "nexus-media",
  "nexus-proto",
  "nexus-stream",

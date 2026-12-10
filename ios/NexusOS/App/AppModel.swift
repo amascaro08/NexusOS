@@ -278,6 +278,10 @@ final class AppModel: ObservableObject {
     private var wakeTask: Task<Void, Never>?
     /// "Never registered" has been retried (wake and connect again) for this stream.
     private var registerRetried = false
+    /// The latest sanitised log copy, ready to share.
+    @Published var exportedLog: URL?
+    /// When the current stream was asked for (shown as elapsed time while connecting).
+    private(set) var startedAt = Date()
     /// True while a console is being woken for Remote Play; the engine's idle
     /// stream state is ignored meanwhile so the waking message stays up.
     private var wakingForStream = false
@@ -530,6 +534,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Asks the engine for a copy of its log with private details removed; the copy
+    /// arrives as `exportedLog`.
+    func exportLog() {
+        exportedLog = nil
+        engine?.send(["cmd": "exportLog"])
+    }
+
     /// The service's "never registered" failure, in words a person can act on.
     private static func friendlyStreamError(_ error: String) -> String {
         if error.contains("NeverRegistered") || error.contains("WaitingForServerToRegister") {
@@ -614,6 +625,7 @@ final class AppModel: ObservableObject {
         queueSeconds = 0
         struggling = false
         strugglingDismissed = false
+        startedAt = Date()
         registerRetried = false
         wakeTask?.cancel()
         wakingForStream = false
@@ -979,6 +991,12 @@ final class AppModel: ObservableObject {
             if ["failed", "disconnected"].contains(lifecycle), previous == "connected", !userStopped,
                let target = streaming {
                 dropped = (target, Date())
+            }
+        case "log":
+            if event.bool("ok"), !event.str("path").isEmpty {
+                exportedLog = URL(fileURLWithPath: event.str("path"))
+            } else {
+                exportedLog = nil
             }
         case "streamEnded":
             renderer.reset()

@@ -46,7 +46,11 @@ final class NexusEngine {
             }
         )
         let locale = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
-        let config = "{\"locale\":\"\(locale)\"}"
+        let logURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("engine.log")
+        let settings: [String: Any] = ["locale": locale, "logPath": logURL.path]
+        let config = (try? JSONSerialization.data(withJSONObject: settings))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         core = nexus_core_new(config, &callbacks)
     }
 

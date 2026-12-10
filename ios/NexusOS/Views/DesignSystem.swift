@@ -199,3 +199,49 @@ struct CardBackground: ViewModifier {
 extension View {
     func card(radius: CGFloat = Metrics.cardRadius) -> some View { modifier(CardBackground(radius: radius)) }
 }
+
+/// Exports the engine log with private details removed and opens the share sheet.
+struct ShareLogButton: View {
+    @EnvironmentObject private var model: AppModel
+    var title = "Share connection log"
+    var style: NexusButtonStyle.Kind? = nil
+    @State private var requested = false
+    @State private var item: SharedFile?
+
+    var body: some View {
+        Group {
+            if let style {
+                Button(action: request) { Label(title, systemImage: "doc.text") }
+                    .buttonStyle(.nexus(style))
+            } else {
+                Button(action: request) { Label(title, systemImage: "doc.text") }
+            }
+        }
+        .onChange(of: model.exportedLog) { _, url in
+            guard requested, let url else { return }
+            requested = false
+            item = SharedFile(url: url)
+        }
+        .sheet(item: $item) { file in
+            ActivitySheet(items: [file.url]).ignoresSafeArea()
+        }
+    }
+
+    private func request() {
+        requested = true
+        model.exportLog()
+    }
+}
+
+struct SharedFile: Identifiable {
+    let url: URL
+    var id: String { url.path }
+}
+
+struct ActivitySheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
