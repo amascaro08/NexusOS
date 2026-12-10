@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.4.3",
+          "buildVersion": "7",
+          "date": "2026-12-10",
+          "localizedDescription": "- **Says when your Xbox doesn't wake up.** If the console still isn't on a minute after\n  NexusOS wakes it, you now get that straight away, with what to check on the console,\n  instead of several minutes on *Connecting* followed by *Server never registered*.\n  *Connect anyway* tries Remote Play without waiting; *Reconnect* wakes it again.\n- **Faster Remote Play on mobile data.** On mobile data the first attempt now offers\n  IPv6 as well as IPv4, which is what reached the console in testing, instead of\n  spending about 45 seconds on IPv4 alone first. On Wi-Fi nothing changes.\n- **About 7 seconds quicker to connect everywhere.** NexusOS no longer waits for a\n  public address server that doesn't answer once it already knows its public address.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.4.3/NexusOS-iOS-v0.4.3.ipa",
+          "size": 6468125,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.4.2",
           "buildVersion": "6",
           "date": "2026-12-10",
