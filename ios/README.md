@@ -110,6 +110,13 @@ replace itself, so Update opens SideStore or AltStore with the new build's link 
 re-sign and install it, keeping your data), or downloads the .ipa for Sideloadly and
 similar tools.
 
+**AltStore or SideStore source.** Add this source once to get update notifications
+in AltStore (or SideStore), which also refreshes the app's 7-day signature:
+
+    https://raw.githubusercontent.com/amascaro08/NexusOS/main/ios/altstore/source.json
+
+The release workflow adds each new version to `altstore/source.json` on main.
+
 To publish one: set `MARKETING_VERSION` in `project.yml`, add a section to
 `CHANGELOG.md` (it becomes the release notes the app shows), then push the tag
 `ios-vX.Y.Z`. The iOS workflow builds the app and publishes the release with

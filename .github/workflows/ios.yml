@@ -174,7 +174,29 @@ jobs:
             on { print }
           ' ios/CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "NexusOS for iPhone and iPad $version." > notes.md
-          printf '\n---\nUnsigned build: install with SideStore, AltStore or Sideloadly, which sign it for your device.\n' >> notes.md
+          cp notes.md altstore-notes.md
+          printf '\n---\nUnsigned build: install with SideStore, AltStore or Sideloadly, which sign it for your device.\nAltStore / SideStore source: https://raw.githubusercontent.com/${{ github.repository }}/main/ios/altstore/source.json\n' >> notes.md
           gh release create "$TAG" "$ipa" dist/SHA256SUMS-iOS \
             --title "NexusOS for iPhone and iPad $version" \
             --notes-file notes.md --latest=false
+          echo "IPA=$ipa" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # AltStore and SideStore read ios/altstore/source.json on main and offer the
+      # new version as an update.
+      - name: Update the AltStore source on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          build=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\(.*\)"/\1/p' ios/project.yml | head -1)
+          url="https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$IPA")"
+          cp "$IPA" "$RUNNER_TEMP/app.ipa"
+          cp altstore-notes.md "$RUNNER_TEMP/notes.md"
+          git fetch origin main
+          git checkout -B main origin/main
+          python3 ios/scripts/altstore_source.py "$VERSION" "$build" "$url" "$RUNNER_TEMP/app.ipa" "$RUNNER_TEMP/notes.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ios/altstore/source.json
+          git commit -m "iOS: add $VERSION to the AltStore source"
+          git push origin main
