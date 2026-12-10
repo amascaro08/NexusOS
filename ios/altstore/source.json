@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.4.0",
+          "buildVersion": "4",
+          "date": "2026-12-10",
+          "localizedDescription": "- **Play your console's games.** A game's page offers *Play on* each of your Xboxes\n  it's installed on: NexusOS starts the game on the console and opens Remote Play.\n  Games the cloud also streams offer *Play from the cloud* too. Console-only games\n  (including ones not on Game Pass) appear in *On your Xbox* on Home, under each\n  console in My Xbox, and in Search.\n- **Sharper picture.** Optional GPU sharpening makes streams look crisper (Settings →\n  Picture & connection, or the in-game menu). Off by default while it's new.\n- **Fill the screen.** Pinch the game to fill a tall phone's screen; pinch back for\n  the whole picture.\n- **Controllers.** Stick and trigger dead zones for drifting controllers, and button\n  presses are sent the moment they happen.\n- **Connection warnings.** If the connection struggles mid-game, a banner offers a\n  one-tap switch to a lighter picture.\n- **New Settings.** A short main page with separate pages for picture, controllers,\n  touch, motion, account, updates and about.\n- **Polish.** One button style throughout, larger touch targets (44 pt minimum) and a\n  clearer in-game menu button.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.4.0/NexusOS-iOS-v0.4.0.ipa",
+          "size": 6087735,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.3.1",
           "buildVersion": "3",
           "date": "2026-12-10",
