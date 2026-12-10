@@ -2,6 +2,14 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.4.1
+
+- **Remote Play away from home.** On mobile data or someone else's Wi-Fi, a
+  sleeping Xbox could miss the request and the stream sat on *Server never
+  registered*. NexusOS now wakes the console first, waits for it to come on, then
+  connects. If it still doesn't answer, it wakes it and tries once more.
+- A clearer message when the Xbox can't be reached, with what to check on the console.
+
 ## 0.4.0
 
 - **Play your console's games.** A game's page offers *Play on* each of your Xboxes

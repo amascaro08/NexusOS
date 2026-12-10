@@ -274,6 +274,13 @@ final class AppModel: ObservableObject {
     /// A game to start on the console once its stream has connected (a sleeping
     /// console can't take the launch command until it's awake).
     private var pendingLaunch: (consoleId: String, productId: String)?
+    /// Waking a console before Remote Play starts.
+    private var wakeTask: Task<Void, Never>?
+    /// "Never registered" has been retried (wake and connect again) for this stream.
+    private var registerRetried = false
+    /// True while a console is being woken for Remote Play; the engine's idle
+    /// stream state is ignored meanwhile so the waking message stays up.
+    private var wakingForStream = false
 
     // Stream
     @Published var streaming: StreamTarget?
@@ -454,7 +461,7 @@ final class AppModel: ObservableObject {
 
     func play(_ console: Console) {
         begin(.console(console, nil))
-        engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+        startHome(console, launching: nil)
     }
 
     /// Starts `game` on the console, then streams the console (Remote Play).
@@ -462,13 +469,73 @@ final class AppModel: ObservableObject {
         fetchLogo(game)
         touchLayouts.load(for: game)
         begin(.console(console, game))
-        if console.isOn {
-            engine?.send(["cmd": "launch", "consoleId": console.id, "productId": game.productId])
-        } else {
-            // Wakes with the stream; the game starts once it's up.
-            pendingLaunch = (console.id, game.productId)
+        startHome(console, launching: game.productId)
+    }
+
+    /// Remote Play needs the console awake: Microsoft's service asks it to register a
+    /// session, and a sleeping console reached only over the internet (mobile data,
+    /// another Wi-Fi) may never answer ("server never registered"). So a console that
+    /// isn't on is woken through Xbox Live first, and the stream starts once it
+    /// reports On — the same order as the Linux dashboard.
+    private func startHome(_ console: Console, launching productId: String?) {
+        let current = consoles.first { $0.id == console.id } ?? console
+        if current.isOn || !current.remoteManagement {
+            if let productId {
+                if current.isOn {
+                    engine?.send(["cmd": "launch", "consoleId": console.id, "productId": productId])
+                } else {
+                    pendingLaunch = (console.id, productId)
+                }
+            }
+            engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+            return
         }
-        engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+        wakeThenStart(console, launching: productId, message: "Waking \(console.name)…")
+    }
+
+    private func wakeThenStart(_ console: Console, launching productId: String?, message: String) {
+        wakeTask?.cancel()
+        wakingForStream = true
+        status = message
+        waking.insert(console.id)
+        engine?.send(["cmd": "power", "consoleId": console.id, "on": true])
+        let targetId = streaming?.id
+        wakeTask = Task { [weak self] in
+            let deadline = Date().addingTimeInterval(45)
+            var awake = false
+            while Date() < deadline {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, !Task.isCancelled, self.streaming?.id == targetId else { return }
+                self.refreshConsoles()
+                if self.consoles.first(where: { $0.id == console.id })?.isOn == true {
+                    awake = true
+                    break
+                }
+            }
+            guard let self, !Task.isCancelled, self.streaming?.id == targetId else { return }
+            self.waking.remove(console.id)
+            // Give the console a moment to register with the streaming service.
+            self.status = awake ? "\(console.name) is awake. Starting Remote Play…" : "Still waking \(console.name). Trying to connect…"
+            try? await Task.sleep(for: .seconds(awake ? 4 : 1))
+            guard !Task.isCancelled, self.streaming?.id == targetId else { return }
+            if let productId {
+                if awake {
+                    self.engine?.send(["cmd": "launch", "consoleId": console.id, "productId": productId])
+                } else {
+                    self.pendingLaunch = (console.id, productId)
+                }
+            }
+            self.wakingForStream = false
+            self.engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+        }
+    }
+
+    /// The service's "never registered" failure, in words a person can act on.
+    private static func friendlyStreamError(_ error: String) -> String {
+        if error.contains("NeverRegistered") || error.contains("WaitingForServerToRegister") {
+            return "Your Xbox didn't answer. Check it's set to Sleep power mode with Remote features on (Settings → Devices & connections → Remote features), or turn it on, then try again."
+        }
+        return error
     }
 
     /// Consoles this game is installed on.
@@ -547,6 +614,9 @@ final class AppModel: ObservableObject {
         queueSeconds = 0
         struggling = false
         strugglingDismissed = false
+        registerRetried = false
+        wakeTask?.cancel()
+        wakingForStream = false
         badSince = nil
         tap(.medium)
         configureAudioSession()
@@ -574,6 +644,10 @@ final class AppModel: ObservableObject {
         achievementTask?.cancel()
         achievementWatch = nil
         pendingLaunch = nil
+        wakeTask?.cancel()
+        wakeTask = nil
+        wakingForStream = false
+        if case .console(let c, _) = streaming { waking.remove(c.id) }
         minimized = false
         renderer.reset()
         UIApplication.shared.isIdleTimerDisabled = false
@@ -871,10 +945,26 @@ final class AppModel: ObservableObject {
                 waking.remove(id)
             }
         case "stream":
+            if wakingForStream { break }
             let previous = lifecycle
             lifecycle = event.str("lifecycle").isEmpty ? lifecycle : event.str("lifecycle")
             status = event.str("status")
-            streamError = event.str("error")
+            streamError = Self.friendlyStreamError(event.str("error"))
+            // The console never answered the service: wake it and try once more.
+            let raw = event.str("error")
+            if lifecycle == "failed", previous != "connected", !registerRetried, !userStopped,
+               raw.contains("NeverRegistered") || raw.contains("WaitingForServerToRegister"),
+               case .console(let c, let g)? = streaming {
+                registerRetried = true
+                engine?.send(["cmd": "stop"])
+                renderer.reset()
+                lifecycle = "startingSession"
+                streamError = ""
+                let console = consoles.first { $0.id == c.id } ?? c
+                wakeThenStart(console, launching: g?.productId,
+                              message: "\(c.name) didn't answer. Waking it and trying again…")
+                return
+            }
             if lifecycle == "connected", previous != "connected" {
                 if let launch = pendingLaunch {
                     pendingLaunch = nil
