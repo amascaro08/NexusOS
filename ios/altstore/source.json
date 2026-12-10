@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.5.0",
+          "buildVersion": "8",
+          "date": "2026-12-10",
+          "localizedDescription": "- **Starting a game on your Xbox works.** *Play on* now sends the start command once\n  Remote Play is up (sent earlier, the console could drop it and stay on its home\n  screen), and if the Xbox refuses it you're told why.\n- **Fast connections everywhere.** NexusOS remembers which way of connecting worked on\n  each network and uses it first next time. Wi-Fi away from home (a friend's, a hotel)\n  now tries IPv6 straight away instead of after a 30-second IPv4 attempt.\n- **Keep playing when you leave the house.** When the phone moves from Wi-Fi to mobile\n  data (or between networks) mid-game, the stream reconnects straight away on the new\n  network instead of freezing.\n- **Picture in Picture over other apps.** Leave the app mid-game and the stream keeps\n  playing in a floating window (sound and controller included), or tap *Float* in the\n  stream menu. Tap the window's button to come back. Sharpening pauses while it floats.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.5.0/NexusOS-iOS-v0.5.0.ipa",
+          "size": 6480575,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.4.3",
           "buildVersion": "7",
           "date": "2026-12-10",
