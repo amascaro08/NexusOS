@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.4.1",
+          "buildVersion": "5",
+          "date": "2026-12-10",
+          "localizedDescription": "- **Remote Play away from home.** On mobile data or someone else's Wi-Fi, a\n  sleeping Xbox could miss the request and the stream sat on *Server never\n  registered*. NexusOS now wakes the console first, waits for it to come on, then\n  connects. If it still doesn't answer, it wakes it and tries once more.\n- A clearer message when the Xbox can't be reached, with what to check on the console.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.4.1/NexusOS-iOS-v0.4.1.ipa",
+          "size": 6098643,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.4.0",
           "buildVersion": "4",
           "date": "2026-12-10",
