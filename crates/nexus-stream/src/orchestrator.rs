@@ -418,7 +418,9 @@ impl Shared {
                 && state.lifecycle == StreamLifecycleState::ConnectingWebRTC
                 && self.transport.connection_state() != PeerConnectionState::Connected
             {
-                state.browser_ice_retry = true;
+                // Try the other strategy: all families after IPv4-first, or the
+                // IPv4-first baseline after an all-families start.
+                state.browser_ice_retry = !state.config.dual_stack_first;
             }
             if state.kind == StreamKind::Home && !state.config.h264_profile_level_id.is_empty() {
                 state.high_profile_fallback = true;
@@ -1495,7 +1497,12 @@ impl SignalingOrchestrator {
             state.target_id = target_id.to_owned();
             state.user_token = msa_user_token.to_owned();
             state.attempt = 0;
-            state.browser_ice_retry = false;
+            // On networks with no home LAN path (mobile data) start with every address
+            // family; the retry then falls back to the IPv4-first baseline.
+            state.browser_ice_retry = kind == StreamKind::Home && state.config.dual_stack_first;
+            if state.browser_ice_retry {
+                tracing::info!(target: LOG, "Remote Play starts with IPv4 and IPv6 (no home network)");
+            }
             state.high_profile_fallback = false;
             state.startup.clear();
         }
@@ -1703,6 +1710,8 @@ pub struct StreamSettings {
     pub home_high_profile: bool,
     /// NexusOS (experimental): see `StreamingConfig::fast_local_recovery`.
     pub fast_local_recovery: bool,
+    /// NexusOS: see `StreamingConfig::dual_stack_first`.
+    pub home_dual_stack_first: bool,
 }
 
 impl Default for StreamSettings {
@@ -1721,6 +1730,7 @@ impl Default for StreamSettings {
             home_bitrate_kbps: 0,
             home_high_profile: false,
             fast_local_recovery: false,
+            home_dual_stack_first: false,
         }
     }
 }
@@ -1980,6 +1990,7 @@ impl StreamController {
                 nexus_proto::streaming_config::H264_HIGH_PROFILE_LEVEL_ID.to_owned();
         }
         config.fast_local_recovery = settings.fast_local_recovery;
+        config.dual_stack_first = home && settings.home_dual_stack_first;
         if settings.bitrate_ceiling_kbps > 0 {
             config.max_bitrate_kbps = config.max_bitrate_kbps.min(settings.bitrate_ceiling_kbps);
             config.max_video_bitrate_kbps = config.max_bitrate_kbps;
@@ -3307,7 +3318,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn only_unconfirmed_home_retry_uses_browser_ice_while_cloud_keeps_legacy() {
-        for kind in [StreamKind::Home, StreamKind::Cloud] {
+        for (kind, dual_first) in [
+            (StreamKind::Home, false),
+            (StreamKind::Cloud, false),
+            (StreamKind::Home, true),
+        ] {
             let http = Arc::new(FakeHttp::new());
             enqueue_happy_session(&http); // First attempt never confirms a peer.
             http.enqueue_json("/play", PLAY_RESPONSE, 200);
@@ -3339,6 +3354,11 @@ mod tests {
             )
             .unwrap();
             o.set_home_api(Some(api));
+            if dual_first {
+                let mut config = StreamingConfig::defaults();
+                config.dual_stack_first = true;
+                o.set_config(config);
+            }
             let observed = http.clone();
             let next_peer = fake.clone();
             tokio::spawn(async move {
@@ -3367,9 +3387,6 @@ mod tests {
                 .collect();
             assert_eq!(posts.len(), 2);
             assert_eq!(o.attempt(), MAX_ATTEMPTS);
-            assert_eq!(posts[0]["messageType"], "iceCandidate");
-            assert_eq!(posts[0]["candidate"].as_array().unwrap().len(), 2);
-            // Only the Remote Play retry gathers IPv6 as well.
             let dual: Vec<bool> = fake
                 .offer_dual_stack()
                 .into_iter()
@@ -3377,6 +3394,17 @@ mod tests {
                 .take(2)
                 .rev()
                 .collect();
+            if dual_first {
+                // Mobile data: every family first, then the IPv4-first baseline.
+                assert_eq!(dual, [true, false]);
+                assert_eq!(posts[0]["candidates"].as_array().unwrap().len(), 3);
+                assert_eq!(posts[1]["messageType"], "iceCandidate");
+                o.disconnect(DisconnectIntent::UserInitiated);
+                continue;
+            }
+            assert_eq!(posts[0]["messageType"], "iceCandidate");
+            assert_eq!(posts[0]["candidate"].as_array().unwrap().len(), 2);
+            // Only the Remote Play retry gathers IPv6 as well.
             assert_eq!(dual, [false, kind == StreamKind::Home]);
             if kind == StreamKind::Home {
                 let candidates = posts[1]["candidates"].as_array().unwrap();

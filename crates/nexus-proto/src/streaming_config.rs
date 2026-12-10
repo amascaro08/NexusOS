@@ -125,6 +125,9 @@ pub struct StreamingConfig {
     /// NexusOS (experimental): on very short round trips (home networks), ask for a
     /// lost video packet again after about two round trips instead of the 40 ms floor.
     pub fast_local_recovery: bool,
+    /// NexusOS: Remote Play starts with IPv4 and IPv6 candidates (browser-style ICE)
+    /// instead of IPv4 first. Set on networks with no home LAN path, such as mobile data.
+    pub dual_stack_first: bool,
     /// NexusOS: replaces the quality tier's bitrate when non-zero (set for Remote
     /// Play only). The ceiling still applies on top.
     pub bitrate_override_kbps: u32,
@@ -180,6 +183,7 @@ impl StreamingConfig {
             recovery_preference: "balanced".into(),
             bitrate_ceiling_kbps: 0,
             fast_local_recovery: false,
+            dual_stack_first: false,
             bitrate_override_kbps: 0,
         }
     }

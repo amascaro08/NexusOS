@@ -8,6 +8,11 @@ The in-app updater shows the section for each version. Newest first.
   NexusOS wakes it, you now get that straight away, with what to check on the console,
   instead of several minutes on *Connecting* followed by *Server never registered*.
   *Connect anyway* tries Remote Play without waiting; *Reconnect* wakes it again.
+- **Faster Remote Play on mobile data.** On mobile data the first attempt now offers
+  IPv6 as well as IPv4, which is what reached the console in testing, instead of
+  spending about 45 seconds on IPv4 alone first. On Wi-Fi nothing changes.
+- **About 7 seconds quicker to connect everywhere.** NexusOS no longer waits for a
+  public address server that doesn't answer once it already knows its public address.
 
 ## 0.4.2
 

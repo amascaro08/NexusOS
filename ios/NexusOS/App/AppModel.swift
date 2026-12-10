@@ -647,6 +647,10 @@ final class AppModel: ObservableObject {
         struggling = false
         strugglingDismissed = false
         startedAt = Date()
+        // Mobile data has no path over the home network: Remote Play starts with IPv4
+        // and IPv6 there (IPv6 is what reached the console in testing) instead of
+        // spending its first attempt on IPv4 alone.
+        engine?.send(["cmd": "settings", "dualStackFirst": network.interface == "Cellular"])
         wakeFailed = false
         registerRetried = false
         wakeTask?.cancel()

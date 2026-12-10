@@ -386,6 +386,9 @@ impl Inner {
                 if let Some(v) = command.get("fastLocalRecovery").and_then(Value::as_bool) {
                     s.fast_local_recovery = v;
                 }
+                if let Some(v) = command.get("dualStackFirst").and_then(Value::as_bool) {
+                    s.home_dual_stack_first = v;
+                }
                 if let Some(v) = command.get("hud").and_then(Value::as_bool) {
                     s.hud_enabled = v;
                 }

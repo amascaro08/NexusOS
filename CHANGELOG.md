@@ -10,6 +10,11 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   The first attempt is unchanged and stays IPv4-only: offering both on every attempt
   once let the console pick a path that carried no picture (0.1.13/0.1.14). If IPv6
   can't be opened, the retry falls back to IPv4 only.
+- **Quicker connection setup.** Candidate gathering stops waiting three seconds after a
+  public (server-reflexive) address is known, instead of waiting about ten seconds for
+  a STUN server that never answers on another local address.
+- Engine option (used by the iPhone/iPad app on mobile data): start Remote Play with
+  every address family and fall back to IPv4-first on the retry.
 
 ## 0.9.3 — 2026-12-06
 

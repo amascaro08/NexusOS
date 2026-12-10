@@ -51,6 +51,8 @@ use webrtc::peer_connection::{
 use webrtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long candidate gathering may run once a public address has been found.
+const GATHER_ENOUGH: Duration = Duration::from_secs(3);
 const SEND_CAPACITY: usize = 64;
 const LOG: &str = "WebRTC";
 type Sink = Arc<Mutex<Option<Box<dyn ConfigurableMediaSink>>>>;
@@ -554,7 +556,29 @@ impl Transport for WebRtcTransport {
                 .await
                 .map_err(other)?;
             // The signaling API exchanges candidates in a batch, not by trickling.
-            gathered.wait_for(|done| *done).await.map_err(other)?;
+            // A STUN server that never answers on one local address holds gathering
+            // open for about ten seconds; once a public (srflx) address is known, stop
+            // waiting after GATHER_ENOUGH and send what was found.
+            let done = tokio::time::timeout(GATHER_ENOUGH, async {
+                gathered.wait_for(|done| *done).await.map(|_| ())
+            })
+            .await;
+            match done {
+                Ok(result) => result.map_err(other)?,
+                Err(_) => {
+                    let have_public = session
+                        .shared
+                        .candidates
+                        .lock()
+                        .iter()
+                        .any(|c| c.candidate.contains(" typ srflx"));
+                    if have_public {
+                        tracing::info!(target: LOG, "ICE gathering still running; sending the candidates found so far");
+                    } else {
+                        gathered.wait_for(|done| *done).await.map_err(other)?;
+                    }
+                }
+            }
             Ok(())
         })
     }
