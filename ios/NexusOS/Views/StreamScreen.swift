@@ -81,6 +81,7 @@ struct StreamScreen: View {
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
         .onAppear {
+            if Demo.on && Demo.screen == "menu" { showMenu = true }
             showChrome()
             controllers.touch.active = showTouch
             preferLandscape(true)
@@ -129,6 +130,9 @@ struct StreamScreen: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(white: 0.05))
+            } else if Demo.on {
+                // Stands in for the video in demo screenshots.
+                Color.clear.overlay { Art(url: target.backdrop, width: 1600) }.clipped()
             } else {
                 VideoView(renderer: model.renderer)
             }

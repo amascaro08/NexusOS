@@ -14,7 +14,11 @@ struct RootView: View {
             case .signedOut, .code, .working:
                 SignInView()
             case .signedIn:
-                MainTabs()
+                if Demo.on && Demo.screen == "detail", let game = model.games.first {
+                    NavigationStack { GameDetailView(game: game) }
+                } else {
+                    MainTabs()
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -142,6 +146,12 @@ struct MainTabs: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .onAppear {
+            if Demo.on {
+                if let t = Demo.tab { tab = t }
+                if Demo.screen == "settings" { showSettings = true }
+            }
+        }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()

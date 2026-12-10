@@ -303,11 +303,16 @@ final class AppModel: ObservableObject {
         let engine = NexusEngine(video: renderer) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
-        self.engine = engine
+        // Demo mode (design work, CI screenshots) never talks to Xbox.
+        self.engine = Demo.on ? nil : engine
         renderer.onNeedsKeyframe = { [weak engine] in engine?.send(["cmd": "videoRecovery"]) }
-        controllers.engine = engine
+        controllers.engine = self.engine
         applyPrefs()
-        engine.send(["cmd": "restore"])
+        if Demo.on {
+            Demo.load(into: self)
+        } else {
+            engine.send(["cmd": "restore"])
+        }
         Self.shared = self
         touchLayouts.refreshIndex()
         pathMonitor.pathUpdateHandler = { [weak self] path in

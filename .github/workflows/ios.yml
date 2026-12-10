@@ -110,11 +110,27 @@ jobs:
           set +e
           xcodebuild build -project NexusOS.xcodeproj -scheme NexusOS \
             -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO > sim.log 2>&1
+            -configuration Debug -derivedDataPath build/simdd CODE_SIGNING_ALLOWED=NO > sim.log 2>&1
           rc=$?
           grep -E "error:|\.swift:[0-9]+:[0-9]+: warning" sim.log | sort -u | head -120
           tail -n 5 sim.log
           exit $rc
+
+      # Every screen in demo mode on an iPhone and an iPad simulator, for design review.
+      - name: Screenshots (demo mode)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: ios/scripts/screenshots.sh ios/build/simdd/Build/Products/Debug-iphonesimulator/NexusOS.app ios/shots
+
+      - name: Upload screenshots
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexusOS-iOS-screenshots
+          path: ios/shots
+          if-no-files-found: ignore
 
       - name: Build for device (unsigned)
         working-directory: ios
