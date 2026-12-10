@@ -118,8 +118,8 @@ in AltStore (or SideStore), which also refreshes the app's 7-day signature:
 The release workflow adds each new version to `altstore/source.json` on main.
 
 To publish one: set `MARKETING_VERSION` in `project.yml`, add a section to
-`CHANGELOG.md` (it becomes the release notes the app shows), then push the tag
-`ios-vX.Y.Z`. The iOS workflow builds the app and publishes the release with
+`CHANGELOG.md` (it becomes the release notes the app shows), then merge to main (or
+push the tag `ios-vX.Y.Z`). The iOS workflow builds the app and publishes the release with
 `NexusOS-iOS-vX.Y.Z.ipa`. iOS releases are never marked "latest", because the Linux
 updater reads `releases/latest`.
 

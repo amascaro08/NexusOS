@@ -3,9 +3,11 @@ name: iOS
 # Builds the iPhone/iPad app. Separate from the Linux CI and releases: it only runs
 # when iOS files (or the shared engine crates) change, or by hand.
 #
-# Tag ios-vX.Y.Z (matching MARKETING_VERSION in ios/project.yml) to also publish a
-# GitHub release with NexusOS-iOS-vX.Y.Z.ipa, which the app's updater finds. iOS
-# releases are never marked "latest": the Linux updater reads releases/latest.
+# Publishing: when main has a MARKETING_VERSION (ios/project.yml) with no ios-vX.Y.Z
+# release yet, or when the tag ios-vX.Y.Z is pushed, the build is published as a
+# GitHub release with NexusOS-iOS-vX.Y.Z.ipa, which the app's updater and the
+# AltStore source pick up. iOS releases are never marked "latest": the Linux updater
+# reads releases/latest.
 on:
   push:
     branches: ["**"]
@@ -143,21 +145,40 @@ jobs:
           retention-days: 30
 
   release:
-    if: startsWith(github.ref, 'refs/tags/ios-v')
+    if: startsWith(github.ref, 'refs/tags/ios-v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="ios-v$(sed -n 's/.*MARKETING_VERSION: "\(.*\)"/\1/p' ios/project.yml | head -1)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already released; nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v4
+        if: steps.tag.outputs.publish == 'true'
         with:
           name: NexusOS-iOS-unsigned
           path: dist
       - name: Publish release (not marked latest)
+        if: steps.tag.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           version="${TAG#ios-v}"
           app_version=$(sed -n 's/.*MARKETING_VERSION: "\(.*\)"/\1/p' ios/project.yml | head -1)
@@ -178,15 +199,16 @@ jobs:
           printf '\n---\nUnsigned build: install with SideStore, AltStore or Sideloadly, which sign it for your device.\nAltStore / SideStore source: https://raw.githubusercontent.com/${{ github.repository }}/main/ios/altstore/source.json\n' >> notes.md
           gh release create "$TAG" "$ipa" dist/SHA256SUMS-iOS \
             --title "NexusOS for iPhone and iPad $version" \
-            --notes-file notes.md --latest=false
+            --notes-file notes.md --latest=false --target "$GITHUB_SHA"
           echo "IPA=$ipa" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       # AltStore and SideStore read ios/altstore/source.json on main and offer the
       # new version as an update.
       - name: Update the AltStore source on main
+        if: steps.tag.outputs.publish == 'true'
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           build=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\(.*\)"/\1/p' ios/project.yml | head -1)
           url="https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$IPA")"
