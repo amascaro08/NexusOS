@@ -805,7 +805,7 @@ final class AppModel: ObservableObject {
             refreshInstalled()
         case "installedApps":
             guard event.bool("ok") else { break }
-            let list = (event["items"] as? [[String: Any]] ?? []).map(Game.init(installed:))
+            let list = (event["items"] as? [[String: Any]] ?? []).map { Game(installed: $0) }
                 .filter { !$0.productId.isEmpty && !$0.name.isEmpty }
             installed[event.str("consoleId")] = list
             saveInstalledCache()
@@ -818,8 +818,9 @@ final class AppModel: ObservableObject {
                 } else {
                     pendingLaunch = (id, event.str("productId"))
                 }
-            }        case "library":
-            let items = (event["items"] as? [[String: Any]] ?? []).map(Game.init).filter { !$0.id.isEmpty }
+            }
+        case "library":
+            let items = (event["items"] as? [[String: Any]] ?? []).map { Game($0) }.filter { !$0.id.isEmpty }
             if event["available"] as? Bool == false { cloudAvailable = false }
             // Keep cached art until the catalog has filled it in again.
             let cached = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
