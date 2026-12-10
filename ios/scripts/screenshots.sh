@@ -31,8 +31,14 @@ shoot() { # udid prefix name [args...]
   shift 3
   xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1
   xcrun simctl launch "$udid" "$bundle" -demo YES "$@" >/dev/null
-  sleep 9
-  xcrun simctl io "$udid" screenshot "$out/$prefix-$name.png" >/dev/null && echo "  $prefix-$name"
+  sleep 7
+  xcrun simctl io "$udid" screenshot "$out/$prefix-$name.png" >/dev/null || return
+  echo "  $prefix-$name"
+  # A small JPEG copy in the log, for reviewers who can't download artifacts.
+  sips -s format jpeg -s formatOptions 55 -Z 1100 "$out/$prefix-$name.png" --out "/tmp/$prefix-$name.jpg" >/dev/null 2>&1 || return
+  echo "SHOT-BEGIN $prefix-$name"
+  base64 -i "/tmp/$prefix-$name.jpg" | fold -w 4000
+  echo "SHOT-END $prefix-$name"
 }
 
 run_device() { # pattern prefix
@@ -66,11 +72,3 @@ run_device '^iPhone 1[6-9] Pro$|^iPhone 2[0-9] Pro$' iphone
 run_device '^iPad Pro .*1[13]' ipad
 ls -la "$out"
 
-# Small JPEG copies in the log, for reviewers who can't download artifacts.
-for f in "$out"/*.png; do
-  name=$(basename "$f" .png)
-  sips -s format jpeg -s formatOptions 55 -Z 1100 "$f" --out "/tmp/$name.jpg" >/dev/null 2>&1 || continue
-  echo "SHOT-BEGIN $name"
-  base64 -i "/tmp/$name.jpg" | fold -w 4000
-  echo "SHOT-END $name"
-done

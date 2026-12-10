@@ -36,7 +36,7 @@ permissions:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -120,7 +120,7 @@ jobs:
       - name: Screenshots (demo mode)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: ios/scripts/screenshots.sh ios/build/simdd/Build/Products/Debug-iphonesimulator/NexusOS.app ios/shots
 
       - name: Upload screenshots
