@@ -1,0 +1,41 @@
+{
+  "name": "NexusOS",
+  "identifier": "io.github.amascaro08.nexusos",
+  "subtitle": "Xbox Remote Play and Cloud Gaming",
+  "description": "NexusOS for iPhone and iPad: play your Xbox and Xbox Cloud Gaming with a controller or touch.",
+  "iconURL": "https://raw.githubusercontent.com/amascaro08/NexusOS/main/ios/NexusOS/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/amascaro08/NexusOS",
+  "tintColor": "2ECC40",
+  "apps": [
+    {
+      "name": "NexusOS",
+      "bundleIdentifier": "com.nexusos.ios",
+      "developerName": "NexusOS contributors",
+      "subtitle": "Xbox Remote Play and Cloud Gaming",
+      "localizedDescription": "Stream your own Xbox (Remote Play) or Xbox Cloud Gaming. Controllers and per-game touch layouts, gyro aiming, iPhone Duo fold support, friends and achievements.",
+      "iconURL": "https://raw.githubusercontent.com/amascaro08/NexusOS/main/ios/NexusOS/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "2ECC40",
+      "category": "entertainment",
+      "screenshots": [],
+      "versions": [
+        {
+          "version": "0.3.1",
+          "buildVersion": "3",
+          "date": "2026-12-10",
+          "localizedDescription": "- **In-app updates.** NexusOS checks GitHub for new iPhone and iPad builds and\n  installs them through SideStore or AltStore (or downloads the .ipa).\n- **Gyro steering fixed.** Steering no longer pulls to one side: wherever you hold\n  the phone when steering starts is straight ahead, and it works in either landscape\n  direction. Recenter it from the stream menu.\n- **Better gyro aiming.** Turning is measured around the real vertical, so it works\n  however far back you tilt the phone; slow turns are no longer swallowed by the\n  game's dead zone. Horizontal and vertical can each be inverted.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.3.1/NexusOS-iOS-v0.3.1.ipa",
+          "size": 5838360,
+          "minOSVersion": "18.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "NexusOS connects to your Xbox on your home network for Remote Play.",
+          "NSPhotoLibraryAddUsageDescription": "NexusOS saves the screenshots you take during a game to your photo library."
+        }
+      }
+    }
+  ],
+  "news": []
+}

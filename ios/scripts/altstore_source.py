@@ -84,6 +84,7 @@ def main() -> None:
         "minOSVersion": "18.0",
     }
     app["versions"] = [entry] + [v for v in app.get("versions", []) if v.get("version") != version]
+    os.makedirs(os.path.dirname(SOURCE), exist_ok=True)
     with open(SOURCE, "w", encoding="utf-8") as f:
         json.dump(source, f, indent=2, ensure_ascii=False)
         f.write("\n")
