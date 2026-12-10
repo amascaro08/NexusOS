@@ -280,6 +280,8 @@ final class AppModel: ObservableObject {
     private var registerRetried = false
     /// The latest sanitised log copy, ready to share.
     @Published var exportedLog: URL?
+    /// The console never reported On after a wake request for this stream.
+    @Published var wakeFailed = false
     /// When the current stream was asked for (shown as elapsed time while connecting).
     private(set) var startedAt = Date()
     /// True while a console is being woken for Remote Play; the engine's idle
@@ -505,7 +507,7 @@ final class AppModel: ObservableObject {
         engine?.send(["cmd": "power", "consoleId": console.id, "on": true])
         let targetId = streaming?.id
         wakeTask = Task { [weak self] in
-            let deadline = Date().addingTimeInterval(45)
+            let deadline = Date().addingTimeInterval(60)
             var awake = false
             while Date() < deadline {
                 try? await Task.sleep(for: .seconds(3))
@@ -518,19 +520,38 @@ final class AppModel: ObservableObject {
             }
             guard let self, !Task.isCancelled, self.streaming?.id == targetId else { return }
             self.waking.remove(console.id)
+            guard awake else {
+                // Remote Play can't start on a console that never came online: the
+                // service would wait minutes and then report "never registered".
+                self.wakingForStream = false
+                self.wakeFailed = true
+                self.lifecycle = "failed"
+                self.status = ""
+                self.streamError = "\(console.name) didn't wake up. Check it's set to Sleep (Settings → General → Power options, not Energy saving) with Remote features on, and that it's connected to the internet."
+                return
+            }
             // Give the console a moment to register with the streaming service.
-            self.status = awake ? "\(console.name) is awake. Starting Remote Play…" : "Still waking \(console.name). Trying to connect…"
-            try? await Task.sleep(for: .seconds(awake ? 4 : 1))
+            self.status = "\(console.name) is awake. Starting Remote Play…"
+            try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, self.streaming?.id == targetId else { return }
             if let productId {
-                if awake {
-                    self.engine?.send(["cmd": "launch", "consoleId": console.id, "productId": productId])
-                } else {
-                    self.pendingLaunch = (console.id, productId)
-                }
+                self.engine?.send(["cmd": "launch", "consoleId": console.id, "productId": productId])
             }
             self.wakingForStream = false
             self.engine?.send(["cmd": "startHome", "serverId": console.id, "name": console.name])
+        }
+    }
+
+    /// Starts Remote Play without waiting for the console to report On (when the
+    /// power state is wrong or slow to update).
+    func connectAnyway(_ target: StreamTarget) {
+        guard case .console(let c, let g) = target else { return }
+        if streaming != nil { stop() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            begin(.console(c, g))
+            if let g { engine?.send(["cmd": "launch", "consoleId": c.id, "productId": g.productId]) }
+            engine?.send(["cmd": "startHome", "serverId": c.id, "name": c.name])
         }
     }
 
@@ -626,6 +647,7 @@ final class AppModel: ObservableObject {
         struggling = false
         strugglingDismissed = false
         startedAt = Date()
+        wakeFailed = false
         registerRetried = false
         wakeTask?.cancel()
         wakingForStream = false

@@ -2,6 +2,13 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.4.3
+
+- **Says when your Xbox doesn't wake up.** If the console still isn't on a minute after
+  NexusOS wakes it, you now get that straight away, with what to check on the console,
+  instead of several minutes on *Connecting* followed by *Server never registered*.
+  *Connect anyway* tries Remote Play without waiting; *Reconnect* wakes it again.
+
 ## 0.4.2
 
 - **Share connection log.** When a stream fails, *Share log* sends a record of what

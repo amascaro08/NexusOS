@@ -234,6 +234,10 @@ struct StreamScreen: View {
                         }
                         .buttonStyle(.nexus(.primary))
                     }
+                    if model.wakeFailed {
+                        Button("Connect anyway") { model.connectAnyway(target) }
+                            .buttonStyle(.nexus(.glass, compact: true))
+                    }
                     ShareLogButton(title: "Share log")
                         .font(.footnote)
                         .tint(.secondary)
