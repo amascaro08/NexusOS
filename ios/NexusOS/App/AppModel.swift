@@ -3,6 +3,7 @@
 
 import AVFoundation
 import Network
+import GameController
 import Photos
 import SwiftUI
 import UIKit
@@ -282,6 +283,9 @@ final class AppModel: ObservableObject {
     private var registerRetried = false
     /// The latest sanitised log copy, ready to share.
     @Published var exportedLog: URL?
+    /// The stream in the system's floating Picture in Picture window.
+    lazy var pip = StreamPiP(layer: renderer.layer)
+    @Published private(set) var inPiP = false
     /// Per network: whether Remote Play connected using IPv4 and IPv6 from the start
     /// (true) or IPv4 first (false). Reused so later connections there are quick.
     private var iceStrategy: [String: Bool] =
@@ -362,6 +366,14 @@ final class AppModel: ObservableObject {
         // Demo mode (design work, CI screenshots) never talks to Xbox.
         self.engine = Demo.on ? nil : engine
         renderer.onNeedsKeyframe = { [weak engine] in engine?.send(["cmd": "videoRecovery"]) }
+        pip.onRestore = { [weak self] in
+            DispatchQueue.main.async { self?.minimized = false }
+        }
+        pip.onActiveChange = { [weak self] active in
+            DispatchQueue.main.async { self?.pipChanged(active) }
+        }
+        // Controllers keep working while the game plays in Picture in Picture.
+        GCController.shouldMonitorBackgroundEvents = true
         controllers.engine = self.engine
         applyPrefs()
         if Demo.on {
@@ -604,6 +616,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Picture in Picture shows the display layer, so sharpening (a separate Metal
+    /// layer) is paused while it's up.
+    private func pipChanged(_ active: Bool) {
+        inPiP = active
+        renderer.setPicture(sharpness: active ? 0 : Float(prefs.sharpness), fill: prefs.fillScreen)
+    }
+
+    /// Moves the stream into the floating window now.
+    func startPiP() { pip.start() }
+
     /// Asks the engine for a copy of its log with private details removed; the copy
     /// arrives as `exportedLog`.
     func exportLog() {
@@ -734,6 +756,8 @@ final class AppModel: ObservableObject {
         achievementTask?.cancel()
         achievementWatch = nil
         pendingLaunch = nil
+        pip.setAutomatic(false)
+        pip.stop()
         wakeTask?.cancel()
         wakeTask = nil
         wakingForStream = false
@@ -1056,6 +1080,7 @@ final class AppModel: ObservableObject {
             streamAttempt = max(1, event.int("attempt"))
             if lifecycle == "connected", previous != "connected" {
                 rememberStrategy()
+                pip.setAutomatic(true)
                 if let launch = pendingLaunch {
                     pendingLaunch = nil
                     engine?.send(["cmd": "launch", "consoleId": launch.consoleId, "productId": launch.productId])

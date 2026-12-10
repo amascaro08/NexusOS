@@ -196,6 +196,5 @@ engine flips it.
 
 - Microsoft's official per-game touch layouts (only available to Microsoft's apps)
 - Party chat and game invites (friends playing the same game are shown, read-only)
-- System Picture in Picture outside the app (the mini player works inside it)
-- Testing the 0.3 and 0.4 features on real devices (sharpening, console launch and
-  the dead zones are new and untested on hardware)
+- Testing on real devices: sharpening, the dead zones, Picture in Picture over other
+  apps and reconnecting when the network changes are untested on hardware

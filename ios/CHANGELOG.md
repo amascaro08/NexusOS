@@ -2,6 +2,21 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.5.0
+
+- **Starting a game on your Xbox works.** *Play on* now sends the start command once
+  Remote Play is up (sent earlier, the console could drop it and stay on its home
+  screen), and if the Xbox refuses it you're told why.
+- **Fast connections everywhere.** NexusOS remembers which way of connecting worked on
+  each network and uses it first next time. Wi-Fi away from home (a friend's, a hotel)
+  now tries IPv6 straight away instead of after a 30-second IPv4 attempt.
+- **Keep playing when you leave the house.** When the phone moves from Wi-Fi to mobile
+  data (or between networks) mid-game, the stream reconnects straight away on the new
+  network instead of freezing.
+- **Picture in Picture over other apps.** Leave the app mid-game and the stream keeps
+  playing in a floating window (sound and controller included), or tap *Float* in the
+  stream menu. Tap the window's button to come back. Sharpening pauses while it floats.
+
 ## 0.4.3
 
 - **Says when your Xbox doesn't wake up.** If the console still isn't on a minute after

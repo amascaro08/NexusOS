@@ -547,6 +547,12 @@ struct QuickMenu: View {
                             dismiss()
                             model.minimized = true
                         }
+                        if model.pip.isSupported {
+                            actionButton("Float", "pip") {
+                                dismiss()
+                                Task { try? await Task.sleep(for: .milliseconds(350)); model.startPiP() }
+                            }
+                        }
                         actionButton("End", "xmark.circle.fill", destructive: true) {
                             dismiss()
                             onEnd()
