@@ -321,6 +321,7 @@ pub struct WebRtcTransport {
     events_tx: Sender<TransportEvent>,
     events_rx: Receiver<TransportEvent>,
     ice_servers: Mutex<Vec<RTCIceServer>>,
+    dual_stack: std::sync::atomic::AtomicBool,
 }
 impl Default for WebRtcTransport {
     fn default() -> Self {
@@ -345,6 +346,7 @@ impl WebRtcTransport {
                 urls: vec!["stun:stun.l.google.com:19302".into()],
                 ..Default::default()
             }]),
+            dual_stack: std::sync::atomic::AtomicBool::new(false),
         })
     }
     pub fn set_configurable_media_sink(&self, mut sink: Box<dyn ConfigurableMediaSink>) {
@@ -402,6 +404,10 @@ impl Transport for WebRtcTransport {
     fn events(&self) -> Receiver<TransportEvent> {
         self.events_rx.clone()
     }
+    fn set_dual_stack(&self, enabled: bool) {
+        self.dual_stack
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
     fn configure_stun_servers(&self, servers: &[String]) {
         let mut urls: Vec<String> = servers
             .iter()
@@ -446,15 +452,32 @@ impl Transport for WebRtcTransport {
             events: self.events_tx.clone(),
         });
         let servers = self.ice_servers.lock().clone();
+        let dual_stack = self.dual_stack.load(std::sync::atomic::Ordering::Relaxed);
         let config = config.clone();
         let slot = self.session.clone();
         let result = self.worker.call(async move {
-            let peer = PeerConnectionBuilder::new().with_media_engine(media_engine(&config)?)
-                .with_interceptor_registry(rtc::interceptor::Registry::new().with(rtc::interceptor::Slot::ReceiverReport, ReportObserver::new(shared.reports.clone())))
-                .with_configuration(RTCConfigurationBuilder::default().with_ice_servers(servers).build())
-                .with_handler(Arc::new(Handler(shared.clone())))
-                .with_data_channel_send_buffer_limit(256 * 1024)
-                .with_udp_addrs(vec!["0.0.0.0:0"]).build().await.map_err(other)?;
+            let build = |addrs: Vec<&'static str>| -> Result<_> {
+                Ok(PeerConnectionBuilder::new().with_media_engine(media_engine(&config)?)
+                    .with_interceptor_registry(rtc::interceptor::Registry::new().with(rtc::interceptor::Slot::ReceiverReport, ReportObserver::new(shared.reports.clone())))
+                    .with_configuration(RTCConfigurationBuilder::default().with_ice_servers(servers.clone()).build())
+                    .with_handler(Arc::new(Handler(shared.clone())))
+                    .with_data_channel_send_buffer_limit(256 * 1024)
+                    .with_udp_addrs(addrs))
+            };
+            let peer = if dual_stack {
+                match build(vec!["0.0.0.0:0", "[::]:0"])?.build().await {
+                    Ok(peer) => {
+                        tracing::info!(target: LOG, "Gathering IPv4 and IPv6 candidates");
+                        peer
+                    }
+                    Err(error) => {
+                        tracing::warn!(target: LOG, %error, "IPv6 unavailable; IPv4 only");
+                        build(vec!["0.0.0.0:0"])?.build().await.map_err(other)?
+                    }
+                }
+            } else {
+                build(vec!["0.0.0.0:0"])?.build().await.map_err(other)?
+            };
             let peer: Arc<dyn PeerConnection> = Arc::new(peer);
             let (outgoing, mut outgoing_rx) = mpsc::channel::<Outgoing>(SEND_CAPACITY);
             let (feedback, mut feedback_rx) = mpsc::channel::<Feedback>(SEND_CAPACITY);
@@ -801,6 +824,21 @@ mod tests {
             transport.ice_servers.lock()[0].urls,
             ["stun:stun.l.google.com:19302"]
         );
+    }
+
+    #[test]
+    fn dual_stack_offer_builds_and_can_be_turned_off_again() {
+        let transport = transport();
+        transport.set_dual_stack(true);
+        let offer = transport
+            .create_offer(&StreamingConfig::defaults())
+            .expect("offer with IPv4 and IPv6 sockets");
+        assert!(offer.sdp.contains("m=video"));
+        transport.set_dual_stack(false);
+        transport
+            .create_offer(&StreamingConfig::defaults())
+            .expect("IPv4-only offer");
+        transport.close();
     }
 
     #[test]

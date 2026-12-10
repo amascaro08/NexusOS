@@ -1121,6 +1121,11 @@ impl Shared {
             config
         };
 
+        // The Remote Play retry also offers IPv6: some networks (mobile data especially)
+        // only reach home over it. The first attempt stays IPv4-only, which is what
+        // works at home (offering both there once picked a pair that carried no media).
+        let dual_stack = kind == StreamKind::Home && self.state.lock().browser_ice_retry;
+        self.transport.set_dual_stack(dual_stack);
         let offered = {
             let _peer = self.peer_lifecycle.lock();
             if self.cancelled() {
@@ -3364,6 +3369,15 @@ mod tests {
             assert_eq!(o.attempt(), MAX_ATTEMPTS);
             assert_eq!(posts[0]["messageType"], "iceCandidate");
             assert_eq!(posts[0]["candidate"].as_array().unwrap().len(), 2);
+            // Only the Remote Play retry gathers IPv6 as well.
+            let dual: Vec<bool> = fake
+                .offer_dual_stack()
+                .into_iter()
+                .rev()
+                .take(2)
+                .rev()
+                .collect();
+            assert_eq!(dual, [false, kind == StreamKind::Home]);
             if kind == StreamKind::Home {
                 let candidates = posts[1]["candidates"].as_array().unwrap();
                 assert_eq!(candidates.len(), 3);

@@ -111,6 +111,11 @@ pub trait Transport: Send + Sync {
     /// Set per-session STUN before creating the peer; empty resets the baseline.
     fn configure_stun_servers(&self, _servers: &[String]) {}
 
+    /// Also gather IPv6 candidates for the next peer (IPv4 only otherwise). Used for the
+    /// Remote Play retry after an IPv4-only attempt found no path, e.g. on mobile
+    /// networks that reach home mainly over IPv6.
+    fn set_dual_stack(&self, _enabled: bool) {}
+
     fn create_offer(&self, config: &StreamingConfig) -> Result<SessionDescription>;
     fn set_local_description(&self, description: &SessionDescription) -> Result<()>;
     fn set_remote_description(&self, description: &SessionDescription) -> Result<()>;

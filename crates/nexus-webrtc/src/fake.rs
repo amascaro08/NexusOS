@@ -119,6 +119,8 @@ struct Script {
     offers_created: usize,
     stun_servers: Vec<String>,
     offer_stun_servers: Vec<Vec<String>>,
+    dual_stack: bool,
+    offer_dual_stack: Vec<bool>,
     runtime_stats: Vec<(DataChannelKind, DataChannelRuntimeStats)>,
 }
 
@@ -367,6 +369,11 @@ impl FakeTransport {
 }
 
 impl FakeTransport {
+    /// Whether each offer was created with IPv6 gathering on.
+    pub fn offer_dual_stack(&self) -> Vec<bool> {
+        self.script.lock().offer_dual_stack.clone()
+    }
+
     pub fn offer_stun_servers(&self) -> Vec<Vec<String>> {
         self.script.lock().offer_stun_servers.clone()
     }
@@ -393,6 +400,10 @@ impl Transport for FakeTransport {
         self.events_rx.clone()
     }
 
+    fn set_dual_stack(&self, enabled: bool) {
+        self.script.lock().dual_stack = enabled;
+    }
+
     fn configure_stun_servers(&self, servers: &[String]) {
         self.script.lock().stun_servers = servers.to_vec();
     }
@@ -402,6 +413,8 @@ impl Transport for FakeTransport {
         script.offers_created += 1;
         let servers = script.stun_servers.clone();
         script.offer_stun_servers.push(servers);
+        let dual = script.dual_stack;
+        script.offer_dual_stack.push(dual);
         if let Some(message) = &script.offer_error {
             return Err(Error::Other(message.clone()));
         }

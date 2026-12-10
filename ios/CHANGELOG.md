@@ -8,6 +8,9 @@ The in-app updater shows the section for each version. Newest first.
   happened (also in Settings → About). Sign-in tokens, account and console ids,
   e-mail and IP addresses are removed first.
 - The connecting screen shows how long it has been waiting.
+- **Remote Play away from home: IPv6 on the retry.** If the first attempt can't find a
+  route to your Xbox, the automatic second attempt also tries IPv6, which many mobile
+  networks use. Connecting at home works as before.
 
 ## 0.4.1
 

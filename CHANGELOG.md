@@ -2,6 +2,15 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- **Remote Play retry also tries IPv6.** When the first Remote Play attempt finds no
+  network path, the automatic second attempt now opens an IPv6 socket alongside IPv4,
+  so networks that reach home mainly over IPv6 (mobile data especially) can connect.
+  The first attempt is unchanged and stays IPv4-only: offering both on every attempt
+  once let the console pick a path that carried no picture (0.1.13/0.1.14). If IPv6
+  can't be opened, the retry falls back to IPv4 only.
+
 ## 0.9.3 — 2026-12-06
 
 Remote Play options from a review of what other Xbox streaming clients tune. Every
