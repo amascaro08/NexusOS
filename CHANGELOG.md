@@ -2,7 +2,11 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.9.4 — 2026-12-10
+
+Remote Play away from home, from testing the shared engine on an iPhone over mobile
+data: the IPv4-only first attempt never found a path, and the same session connected
+in under a second once IPv6 was offered.
 
 - **Remote Play retry also tries IPv6.** When the first Remote Play attempt finds no
   network path, the automatic second attempt now opens an IPv6 socket alongside IPv4,
@@ -15,6 +19,29 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   a STUN server that never answers on another local address.
 - Engine option (used by the iPhone/iPad app on mobile data): start Remote Play with
   every address family and fall back to IPv4-first on the retry.
+- **Console commands report refusals.** Turning the console on (or off) now reads the
+  Xbox's reply: if it refuses (for example remote features are off), you see the reason
+  instead of a silent success.
+
+### Test on the ROG Ally
+
+1. At home on Wi-Fi, start Remote Play a few times: it should connect on the first
+   attempt as before, a few seconds sooner. Saved logs may show `sending the candidates
+   found so far`.
+2. Away from home (phone hotspot): start Remote Play. If the first attempt finds no
+   path, the second should log `Gathering IPv4 and IPv6 candidates` and connect. Report
+   whether a picture appears and how long it took.
+3. With the console asleep, press *Turn on*: it wakes as before, or you now see why it
+   was refused.
+
+### Risks and rollback
+
+The first attempt is unchanged, so home Remote Play should behave as in 0.9.3. The
+retry now offers IPv6 too; if a retry connects but shows no picture, report it with
+saved logs. Candidate gathering stops early only once a public address is known; a
+network that needs the slower STUN answer would show fewer candidates in the log.
+Roll back with Settings → Updates → alternate build → v0.9.3, the retained previous
+AppImage, or `~/.local/bin/nexusos-recovery previous`.
 
 ## 0.9.3 — 2026-12-06
 
