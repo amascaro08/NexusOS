@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.0",
+          "buildVersion": "9",
+          "date": "2026-12-12",
+          "localizedDescription": "- **Connects faster.** The phone now finds its network addresses while Microsoft and\n  your Xbox set up the session, instead of afterwards, and stops looking half a second\n  after it finds its public address instead of three seconds. The sign-in pass for the\n  connection is fetched alongside the start too. Expect a few seconds less every time.\n- **Gives up on a dead end sooner.** If the first way of connecting hasn't found a path\n  to your Xbox after 8 seconds, NexusOS moves straight on to the other way (IPv4 or\n  IPv6) instead of waiting 30 seconds. A working path connects in under a second.\n- **Back to 1080p.** Tapping *lower quality* when the connection struggled used to\n  switch you to 720p for good. It now lasts for that game only, and the next one starts\n  at your usual quality. If you were stuck on 720p, you're moved back to 1080p once.\n- **Wake my Xbox when NexusOS opens** (Settings → Picture & connection, off by default).\n  A sleeping console is already on by the time you've picked a game.\n- **Gets ready on the game page.** Opening a game that's installed on your Xbox now does\n  the early connection check that *My Xbox* already did.\n- **Step-by-step timing in the connection log.** Each attempt now logs how long every\n  step took, so a shared log shows exactly where a slow start spent its time.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.0/NexusOS-iOS-v0.6.0.ipa",
+          "size": 6492053,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.5.0",
           "buildVersion": "8",
           "date": "2026-12-10",
