@@ -298,6 +298,8 @@ final class AppModel: ObservableObject {
     private var streamNetwork = ""
     private var streamDualFirst = false
     private var streamAttempt = 1
+    /// Whether the attempt in progress offers IPv6 as well (engine-reported).
+    private var streamDualNow = false
     private var networkChangeTask: Task<Void, Never>?
     /// The console never reported On after a wake request for this stream.
     @Published var wakeFailed = false
@@ -598,8 +600,8 @@ final class AppModel: ObservableObject {
 
     private func rememberStrategy() {
         guard !streamNetwork.isEmpty, case .console? = streaming else { return }
-        // The engine's retry flips the strategy, so attempt 2 means the other one won.
-        let winner = streamAttempt <= 1 ? streamDualFirst : !streamDualFirst
+        // The strategy the connecting attempt used (a retry may have switched it).
+        let winner = streamDualNow
         guard iceStrategy[streamNetwork] != winner else { return }
         iceStrategy[streamNetwork] = winner
         UserDefaults.standard.set(iceStrategy, forKey: "iceStrategy")
@@ -1127,6 +1129,13 @@ final class AppModel: ObservableObject {
                 return
             }
             streamAttempt = max(1, event.int("attempt"))
+            streamDualNow = event.bool("dualStack")
+            if event.bool("highProfileRefused"), prefs.highProfile {
+                // The console couldn't use it; don't lose a first attempt to it every time.
+                prefs.highProfile = false
+                show(Toast(icon: "film", title: "High-quality profile turned off",
+                           detail: "Your Xbox couldn't use it. Standard quality connects first time."), seconds: 5)
+            }
             if lifecycle == "connected", previous != "connected" {
                 rememberStrategy()
                 pip.setAutomatic(true)

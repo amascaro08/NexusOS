@@ -571,6 +571,8 @@ impl Inner {
                 "inputActive": self.controller.input_active(),
                 "titleName": self.controller.title_name(),
                 "attempt": self.controller.orchestrator().attempt(),
+                "dualStack": self.controller.orchestrator().dual_stack(),
+                "highProfileRefused": self.controller.orchestrator().high_profile_refused(),
             });
             if status != last_status {
                 self.host.event(&status);

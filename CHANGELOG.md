@@ -2,6 +2,34 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.9.6 — 2026-12-12
+
+Fixes from an iPhone log over mobile data with 0.9.5's engine.
+
+- **The Remote Play retry switches address strategy only after a real path failure.**
+  It used to switch after any failure during the WebRTC stage. When the console's
+  answer to a High-profile offer could not be applied (`conflicting ice-ufrag`), the
+  retry then dropped IPv6 and could never connect over mobile data. Now the strategy
+  changes only when candidates from both sides were applied and no path confirmed.
+- **A console whose answer to the High profile can't be applied is remembered** (until
+  NexusOS restarts): later starts to it offer the standard profile from the first
+  attempt instead of losing that attempt each time.
+
+### Test on the ROG Ally
+
+1. With *High-quality video profile* on (Settings → Streaming → Remote Play), start
+   Remote Play twice. If the first start logs `using the standard profile for it from
+   now on`, the second start should connect on its first attempt.
+2. Away from home (phone hotspot): start Remote Play; it should connect as in 0.9.5.
+
+### Risks and rollback
+
+A failure before the path check (for example an answer that can't be applied) now
+retries with the same address strategy; a network where that answer failure was
+really a path problem would retry the same way once. Roll back with Settings →
+Updates → alternate build → v0.9.5, the retained previous AppImage, or
+`~/.local/bin/nexusos-recovery previous`.
+
 ## 0.9.5 — 2026-12-12
 
 Faster Remote Play starts, from timing each connection step in logs from the iPhone app

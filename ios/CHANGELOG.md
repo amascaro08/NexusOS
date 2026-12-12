@@ -2,6 +2,21 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.1
+
+- **Fixes Remote Play on mobile data failing after a first attempt that went wrong.**
+  When the first attempt failed for a reason unrelated to the network (your Xbox sent
+  back a reply that couldn't be used), NexusOS still switched to its other way of
+  connecting for the second attempt. On mobile data that meant IPv4 only, which can't
+  reach home, so the second attempt timed out too. Now only a real network failure
+  switches the way of connecting.
+- **High-quality profile turns itself off if your Xbox can't use it.** In your log the
+  Xbox's reply to the High-quality video profile was unusable every time, costing the
+  first attempt (about 15 seconds). NexusOS now notices, tells you, switches the
+  setting off and starts with the standard profile next time.
+- Remembering the way of connecting that worked on each network now records the one
+  actually used, even when the second attempt didn't switch.
+
 ## 0.6.0
 
 - **Connects faster.** The phone now finds its network addresses while Microsoft and

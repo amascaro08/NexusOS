@@ -301,6 +301,14 @@ struct State {
     high_profile_fallback: bool,
     /// NexusOS: result of the last pre-start check that no session is active.
     prewarm: Option<Prewarm>,
+    /// NexusOS: this attempt reached the wait for a network path (candidates from both
+    /// sides applied). Only a failure from there on says the address strategy is wrong.
+    path_checked: bool,
+    /// NexusOS: this attempt's answer could not be applied.
+    answer_rejected: bool,
+    /// NexusOS: consoles whose answer to a High-profile offer could not be applied;
+    /// later connects to them offer the standard profile from the first attempt.
+    high_profile_refused: std::collections::HashSet<String>,
 
     tasks: Tasks,
     startup: Tracker,
@@ -342,6 +350,9 @@ impl State {
             browser_ice_retry: false,
             high_profile_fallback: false,
             prewarm: None,
+            path_checked: false,
+            answer_rejected: false,
+            high_profile_refused: Default::default(),
             tasks: Tasks::default(),
             startup: Tracker::default(),
         }
@@ -434,14 +445,23 @@ impl Shared {
         }
         if retrying {
             if state.kind == StreamKind::Home
-                && state.lifecycle == StreamLifecycleState::ConnectingWebRTC
+                && state.path_checked
                 && self.transport.connection_state() != PeerConnectionState::Connected
             {
                 // Try the other strategy: all families after IPv4-first, or the
-                // IPv4-first baseline after an all-families start.
+                // IPv4-first baseline after an all-families start. Only when no path
+                // was found: a failure before that (a rejected answer, say) says
+                // nothing about which addresses work, so the strategy stays.
                 state.browser_ice_retry = !state.config.dual_stack_first;
+            } else if state.kind == StreamKind::Home {
+                tracing::info!(target: LOG, "Failure before the path check; keeping the address strategy for the retry");
             }
             if state.kind == StreamKind::Home && !state.config.h264_profile_level_id.is_empty() {
+                if state.answer_rejected && !state.high_profile_fallback {
+                    tracing::info!(target: LOG, "The console's answer to the High profile offer was unusable; using the standard profile for it from now on");
+                    let target = state.target_id.clone();
+                    state.high_profile_refused.insert(target);
+                }
                 state.high_profile_fallback = true;
             }
             tracing::warn!(
@@ -837,6 +857,8 @@ impl Shared {
     /// `resetForConnect`.
     fn reset_for_connect(self: &Arc<Self>, state: &mut State) {
         state.cancelled = false;
+        state.path_checked = false;
+        state.answer_rejected = false;
         state.failure_cleaned = false;
         state.last_error = StreamError::default();
         state.disconnect_intent = DisconnectIntent::Reconnectable;
@@ -1313,6 +1335,7 @@ impl Shared {
         if !candidates_first
             && let Err(error) = self.transport.set_remote_description(&remote_description)
         {
+            self.state.lock().answer_rejected = true;
             self.fail_now(StreamErrorCode::WebRtc, error.to_string());
             return;
         }
@@ -1354,6 +1377,7 @@ impl Shared {
         if candidates_first
             && let Err(error) = self.transport.set_remote_description(&remote_description)
         {
+            self.state.lock().answer_rejected = true;
             self.fail_now(StreamErrorCode::WebRtc, error.to_string());
             return;
         }
@@ -1362,7 +1386,8 @@ impl Shared {
 
         // Wait for the peer connection to report connected.
         let wait = {
-            let state = self.state.lock();
+            let mut state = self.state.lock();
+            state.path_checked = true;
             if kind == StreamKind::Home && state.attempt < state.max_attempts {
                 FIRST_ATTEMPT_CONNECT_TIMEOUT
             } else {
@@ -1645,7 +1670,7 @@ impl SignalingOrchestrator {
             if state.browser_ice_retry {
                 tracing::info!(target: LOG, "Remote Play starts with IPv4 and IPv6 (no home network)");
             }
-            state.high_profile_fallback = false;
+            state.high_profile_fallback = state.high_profile_refused.contains(target_id);
             state.startup.clear();
         }
         self.shared.start_attempt();
@@ -1704,6 +1729,17 @@ impl SignalingOrchestrator {
     }
 
     /// `m_attempt`: the number of the attempt in progress (or last run).
+    /// NexusOS: whether the current connect offers IPv6 as well as IPv4.
+    pub fn dual_stack(&self) -> bool {
+        self.shared.state.lock().browser_ice_retry
+    }
+
+    /// NexusOS: whether this console could not use a High-profile offer.
+    pub fn high_profile_refused(&self) -> bool {
+        let state = self.shared.state.lock();
+        state.high_profile_refused.contains(&state.target_id)
+    }
+
     pub fn attempt(&self) -> u32 {
         self.shared.state.lock().attempt
     }
@@ -2968,6 +3004,54 @@ mod tests {
         o.disconnect(DisconnectIntent::UserInitiated);
         o.connect_stream(StreamKind::Home, "console", "");
         assert!(!o.shared.state.lock().high_profile_fallback);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rejected_high_profile_answer_keeps_the_strategy_and_is_remembered() {
+        let fake = Arc::new(FakeTransport::new());
+        let o = orchestrator(&fake);
+        {
+            let mut state = o.shared.state.lock();
+            state.kind = StreamKind::Home;
+            state.target_id = "console".into();
+            state.attempt = 1;
+            state.config.dual_stack_first = true;
+            state.browser_ice_retry = true;
+            state.lifecycle = StreamLifecycleState::ConnectingWebRTC;
+            state.config.h264_profile_level_id =
+                nexus_proto::streaming_config::H264_HIGH_PROFILE_LEVEL_ID.into();
+            state.answer_rejected = true;
+            o.shared.fail(
+                &mut state,
+                StreamErrorCode::WebRtc,
+                "conflicting ice-ufrag values",
+            );
+            // Mobile data stays on IPv4 + IPv6: the failure said nothing about paths.
+            assert!(state.browser_ice_retry);
+            assert!(state.high_profile_fallback);
+        }
+        o.disconnect(DisconnectIntent::UserInitiated);
+        o.connect_stream(StreamKind::Home, "console", "");
+        assert!(o.shared.state.lock().high_profile_fallback);
+        assert!(o.high_profile_refused());
+        o.disconnect(DisconnectIntent::UserInitiated);
+        o.connect_stream(StreamKind::Home, "other", "");
+        assert!(!o.shared.state.lock().high_profile_fallback);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_path_failure_switches_the_strategy_for_the_retry() {
+        let fake = Arc::new(FakeTransport::new());
+        let o = orchestrator(&fake);
+        let mut state = o.shared.state.lock();
+        state.kind = StreamKind::Home;
+        state.attempt = 1;
+        state.config.dual_stack_first = true;
+        state.browser_ice_retry = true;
+        state.path_checked = true;
+        o.shared
+            .fail(&mut state, StreamErrorCode::WebRtc, "no path");
+        assert!(!state.browser_ice_retry);
     }
 
     #[test]
