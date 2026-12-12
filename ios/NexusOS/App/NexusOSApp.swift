@@ -23,7 +23,12 @@ struct NexusOSApp: App {
                 .environmentObject(model.touchLayouts)
                 .environmentObject(updater)
                 .onChange(of: phase, initial: true) { _, now in
-                    if now == .active { updater.checkIfDue() }
+                    if now == .active {
+                        updater.checkIfDue()
+                        model.appBecameActive()
+                    } else if now == .background {
+                        model.appWentToBackground()
+                    }
                 }
                 .tint(Theme.accentBright)
                 .preferredColorScheme(.dark)

@@ -119,6 +119,12 @@ pub const PROVISIONED_TIMEOUT: Duration = Duration::from_millis(60_000);
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 /// The `for (i < 300) delay(100)` wait for the peer connection to report connected.
 pub const CONNECT_WAIT_TIMEOUT: Duration = Duration::from_millis(300 * 100);
+/// NexusOS: the same wait on a Remote Play attempt that still has a retry left. A
+/// working path confirms in under a second, so a first attempt that has found none
+/// after this long gives way to the retry, which tries the other address strategy.
+pub const FIRST_ATTEMPT_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// NexusOS: how long the `/connect` step waits for a sign-in pass still being fetched.
+pub const USER_TOKEN_WAIT: Duration = Duration::from_secs(20);
 /// The poll step of that wait.
 pub const CONNECT_WAIT_STEP: Duration = Duration::from_millis(100);
 /// Capacity of the [`OrchestratorEvent`] broadcast channel.
@@ -281,6 +287,11 @@ struct State {
     kind: StreamKind,
     target_id: String,
     user_token: String,
+    /// NexusOS: the `/connect` sign-in pass when it is fetched alongside the start.
+    user_token_source: Option<watch::Receiver<Option<String>>>,
+    /// NexusOS: STUN servers from the last Remote Play session's traversal hints, used
+    /// by the next offer, which is gathered before this session's hints arrive.
+    home_stun_servers: Vec<String>,
     attempt: u32,
     max_attempts: u32,
     failure_cleaned: bool,
@@ -323,6 +334,8 @@ impl State {
             kind: StreamKind::Cloud,
             target_id: String::new(),
             user_token: String::new(),
+            user_token_source: None,
+            home_stun_servers: Vec::new(),
             attempt: 0,
             max_attempts: MAX_ATTEMPTS,
             failure_cleaned: false,
@@ -363,6 +376,9 @@ struct Shared {
     peer_state: watch::Sender<PeerConnectionState>,
     /// Serialize peer creation/closure, always before taking the state lock.
     peer_lifecycle: Mutex<()>,
+    /// NexusOS: held for a whole offer (create + local description + gathering), so a
+    /// retry's offer never interleaves with a previous attempt's still-running one.
+    offer_gate: Mutex<()>,
     /// Woken whenever a channel deadline may have changed.
     timers_changed: Notify,
     clock_start: tokio::time::Instant,
@@ -413,6 +429,9 @@ impl Shared {
             },
             tokio::time::Instant::now(),
         );
+        if let Some(attempt) = state.startup.current() {
+            tracing::info!(target: LOG, "Connection timing (attempt {}, failed): {}", attempt.number, attempt.summary());
+        }
         if retrying {
             if state.kind == StreamKind::Home
                 && state.lifecycle == StreamLifecycleState::ConnectingWebRTC
@@ -894,6 +913,21 @@ impl Shared {
             self.fail(&mut state, code, message);
         }
         self.finish_failed_attempt();
+        self.close_orphan_offer();
+    }
+
+    /// NexusOS: the offer is made alongside the session start, so a start that failed
+    /// before it had a session may still have a peer gathering; close it.
+    fn close_orphan_offer(&self) {
+        let _peer = self.peer_lifecycle.lock();
+        {
+            let mut state = self.state.lock();
+            if state.lifecycle != StreamLifecycleState::Failed || state.session.is_some() {
+                return;
+            }
+            state.cancelled = true;
+        }
+        self.transport.close();
     }
 
     /// Release terminal failure resources without replacing the error with Disconnected.
@@ -949,6 +983,100 @@ impl Shared {
         self.set_lifecycle(&mut state, lifecycle);
     }
 
+    /// NexusOS: creates this attempt's offer and gathers its candidates on a blocking
+    /// thread, so it overlaps the session start. `None` when the attempt was cancelled
+    /// or superseded before the offer was made.
+    fn spawn_offer(
+        self: &Arc<Self>,
+        kind: StreamKind,
+    ) -> JoinHandle<Option<std::result::Result<String, String>>> {
+        let (attempt, config, dual_stack, stun) = {
+            let state = self.state.lock();
+            let mut config = state.config.clone();
+            if state.high_profile_fallback && !config.h264_profile_level_id.is_empty() {
+                tracing::info!(target: LOG, "Retrying with the standard H.264 profile");
+                config.h264_profile_level_id.clear();
+            }
+            // The Remote Play retry also offers IPv6 (or the first attempt, where IPv6
+            // is known or likely to be the way home, such as on mobile data).
+            let dual_stack = kind == StreamKind::Home && state.browser_ice_retry;
+            let stun = if kind == StreamKind::Home {
+                state.home_stun_servers.clone()
+            } else {
+                Vec::new()
+            };
+            (state.attempt, config, dual_stack, stun)
+        };
+        let shared = Arc::clone(self);
+        self.runtime.spawn_blocking(move || {
+            let _offer = shared.offer_gate.lock();
+            let started = std::time::Instant::now();
+            let native = shared.transport.rtcp_sender().is_some();
+            let offered = {
+                let _peer = shared.peer_lifecycle.lock();
+                {
+                    let state = shared.state.lock();
+                    if state.cancelled || state.attempt != attempt {
+                        return None;
+                    }
+                }
+                shared.transport.configure_stun_servers(&stun);
+                shared.transport.set_dual_stack(dual_stack);
+                shared.transport.create_offer(&config)
+            };
+            let offer = match offered {
+                Ok(offer) => offer,
+                Err(error) => return Some(Err(error.to_string())),
+            };
+            let processed = process_local_sdp(&offer.sdp, &options_from_config(&config, native));
+            if config.log_local_sdp_offer {
+                tracing::info!(target: LOG, "{}", format_sdp_for_logging(&processed, true));
+            }
+            {
+                let state = shared.state.lock();
+                if state.cancelled || state.attempt != attempt {
+                    return None;
+                }
+            }
+            if let Err(error) = shared.transport.set_local_description(&SessionDescription {
+                kind: "offer".to_owned(),
+                sdp: processed.clone(),
+            }) {
+                return Some(Err(error.to_string()));
+            }
+            tracing::info!(
+                target: LOG,
+                "Offer and local candidates ready in {} ms (alongside session start)",
+                started.elapsed().as_millis()
+            );
+            Some(Ok(processed))
+        })
+    }
+
+    /// NexusOS: the sign-in pass fetched alongside the start, once it arrives. Empty
+    /// when there is none or it took longer than [`USER_TOKEN_WAIT`].
+    async fn wait_for_user_token(&self) -> String {
+        let source = self.state.lock().user_token_source.clone();
+        let Some(mut source) = source else {
+            return String::new();
+        };
+        let token = tokio::time::timeout(USER_TOKEN_WAIT, async {
+            source
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|value| value.clone())
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+        if !token.is_empty() {
+            self.state.lock().user_token = token.clone();
+        }
+        token
+    }
+
     /// The asynchronous remainder of `runConnect`.
     async fn run_connect(
         self: Arc<Self>,
@@ -968,6 +1096,9 @@ impl Shared {
                     "Connection setup observation; not first displayed picture");
             }
         };
+        // NexusOS: the offer (and candidate gathering) does not depend on the session,
+        // so it runs while the session starts and the console gets ready.
+        let early_offer = self.spawn_offer(kind);
         // The service allows one session per account; clear any left behind. NexusOS:
         // bounded, so a slow network can't hold the start at this best-effort step
         // until the HTTP timeout (the service answers a real conflict at start).
@@ -1063,6 +1194,14 @@ impl Shared {
                 }
                 Ok(SessionState::ReadyToConnect) => {
                     self.set_lifecycle_now(StreamLifecycleState::ReadyToConnect);
+                    let msa_user_token = if msa_user_token.is_empty() {
+                        self.wait_for_user_token().await
+                    } else {
+                        msa_user_token.clone()
+                    };
+                    if self.cancelled() {
+                        return;
+                    }
                     if msa_user_token.is_empty() {
                         self.fail_now(
                             StreamErrorCode::Authentication,
@@ -1106,56 +1245,25 @@ impl Shared {
         if self.cancelled() {
             return;
         }
-        self.transport
-            .configure_stun_servers(&traversal.stun_servers);
         tracing::info!(target: LOG, stun_servers = traversal.stun_servers.len(), console_endpoints = traversal.console_endpoints.len(), "Session traversal hints applied");
         timing(Stage::Provisioned);
         self.set_lifecycle_now(StreamLifecycleState::ConnectingWebRTC);
 
-        let native = self.transport.rtcp_sender().is_some();
-        let config = {
-            let state = self.state.lock();
-            let mut config = state.config.clone();
-            if state.high_profile_fallback && !config.h264_profile_level_id.is_empty() {
-                tracing::info!(target: LOG, "Retrying with the standard H.264 profile");
-                config.h264_profile_level_id.clear();
-            }
-            config
-        };
-
-        // The Remote Play retry also offers IPv6: some networks (mobile data especially)
-        // only reach home over it. The first attempt stays IPv4-only, which is what
-        // works at home (offering both there once picked a pair that carried no media).
-        let dual_stack = kind == StreamKind::Home && self.state.lock().browser_ice_retry;
-        self.transport.set_dual_stack(dual_stack);
-        let offered = {
-            let _peer = self.peer_lifecycle.lock();
-            if self.cancelled() {
-                return;
-            }
-            self.transport.create_offer(&config)
-        };
-        let offer = match offered {
-            Ok(offer) => offer,
-            Err(error) => {
-                self.fail_now(StreamErrorCode::WebRtc, error.to_string());
-                return;
-            }
-        };
-
-        let processed_sdp = process_local_sdp(&offer.sdp, &options_from_config(&config, native));
-        if config.log_local_sdp_offer {
-            tracing::info!(target: LOG, "{}", format_sdp_for_logging(&processed_sdp, true));
+        if kind == StreamKind::Home {
+            self.state.lock().home_stun_servers = traversal.stun_servers.clone();
         }
-
-        if let Err(error) = self.transport.set_local_description(&SessionDescription {
-            kind: "offer".to_owned(),
-            sdp: processed_sdp.clone(),
-        }) {
-            self.fail_now(StreamErrorCode::WebRtc, error.to_string());
+        let processed_sdp = match early_offer.await {
+            Ok(Some(Ok(sdp))) => sdp,
+            Ok(Some(Err(message))) => {
+                self.fail_now(StreamErrorCode::WebRtc, message);
+                return;
+            }
+            // Cancelled or superseded before the offer was made.
+            Ok(None) | Err(_) => return,
+        };
+        if self.cancelled() {
             return;
         }
-
         timing(Stage::LocalCandidates);
         let answer_sdp = match session.exchange_sdp(&processed_sdp).await {
             Ok(answer) => answer,
@@ -1253,7 +1361,15 @@ impl Shared {
         session.start_keepalive(KEEPALIVE_INTERVAL);
 
         // Wait for the peer connection to report connected.
-        let deadline = tokio::time::Instant::now() + CONNECT_WAIT_TIMEOUT;
+        let wait = {
+            let state = self.state.lock();
+            if kind == StreamKind::Home && state.attempt < state.max_attempts {
+                FIRST_ATTEMPT_CONNECT_TIMEOUT
+            } else {
+                CONNECT_WAIT_TIMEOUT
+            }
+        };
+        let deadline = tokio::time::Instant::now() + wait;
         let mut peer_state = self.peer_state.subscribe();
         let connected = loop {
             if self.cancelled() {
@@ -1292,12 +1408,15 @@ impl Shared {
             }
         };
         if !connected {
-            self.fail_now(StreamErrorCode::WebRtc, "Could not establish the streaming network connection within 30 seconds. The console session started, but no network path was confirmed. Try reconnecting; connection logs can help identify the failed stage.");
+            self.fail_now(StreamErrorCode::WebRtc, format!("Could not establish the streaming network connection within {} seconds. The console session started, but no network path was confirmed. Try reconnecting; connection logs can help identify the failed stage.", wait.as_secs()));
             return;
         }
         timing(Stage::PeerConnected);
 
         let mut state = self.state.lock();
+        if let Some(attempt) = state.startup.current() {
+            tracing::info!(target: LOG, "Connection timing (attempt {}, connected): {}", attempt.number, attempt.summary());
+        }
         if state.cancelled || state.failure_cleaned {
             return;
         }
@@ -1389,6 +1508,7 @@ impl SignalingOrchestrator {
             state: Mutex::new(State::new()),
             peer_state: watch::Sender::new(PeerConnectionState::New),
             peer_lifecycle: Mutex::new(()),
+            offer_gate: Mutex::new(()),
             timers_changed: Notify::new(),
             clock_start: tokio::time::Instant::now(),
         });
@@ -1475,6 +1595,27 @@ impl SignalingOrchestrator {
     /// `connectStream`: begins the startup sequence. Progress is reported through
     /// [`OrchestratorEvent::Lifecycle`]. Ignored while a connection is in progress.
     pub fn connect_stream(&self, kind: StreamKind, target_id: &str, msa_user_token: &str) {
+        self.connect_stream_inner(kind, target_id, msa_user_token, None);
+    }
+
+    /// NexusOS: [`Self::connect_stream`] while the `/connect` sign-in pass is still
+    /// being fetched; the start waits for it only if the console asks for that step.
+    pub fn connect_stream_with_token_source(
+        &self,
+        kind: StreamKind,
+        target_id: &str,
+        token: watch::Receiver<Option<String>>,
+    ) {
+        self.connect_stream_inner(kind, target_id, "", Some(token));
+    }
+
+    fn connect_stream_inner(
+        &self,
+        kind: StreamKind,
+        target_id: &str,
+        msa_user_token: &str,
+        token_source: Option<watch::Receiver<Option<String>>>,
+    ) {
         {
             let mut state = self.shared.state.lock();
             if matches!(
@@ -1496,6 +1637,7 @@ impl SignalingOrchestrator {
             state.kind = kind;
             state.target_id = target_id.to_owned();
             state.user_token = msa_user_token.to_owned();
+            state.user_token_source = token_source;
             state.attempt = 0;
             // On networks with no home LAN path (mobile data) start with every address
             // family; the retry then falls back to the IPv4-first baseline.
@@ -2162,10 +2304,11 @@ impl StreamController {
         // Console sessions can also report `ReadyToConnect`, which needs the `/connect`
         // step with an MSA user token (as the reference clients do). Fetch it first; if
         // that fails, still try: many consoles go straight to `Provisioned`.
+        // NexusOS: the session starts at once; the pass is fetched alongside it and is
+        // only waited for if the console asks for the `/connect` step.
         let auth = self.auth.clone();
         let shared_state = Arc::clone(&self.state);
-        let orchestrator = Arc::clone(&self.orchestrator);
-        let server_id = server_id.to_owned();
+        let (token_tx, token_rx) = watch::channel(None::<String>);
         let task = self.runtime.spawn(async move {
             let token = match auth {
                 Some(auth) => match auth.fetch_lpt_for_cloud_connect().await {
@@ -2181,10 +2324,15 @@ impl StreamController {
                 let mut state = shared_state.lock();
                 let outcome = if token.is_empty() { crate::startup::PreparationOutcome::WithoutOptionalToken }
                     else { crate::startup::PreparationOutcome::Ready };
-                if !state.active || !state.preparation.finish(preparation_token, outcome, Instant::now()) { return; }
+                if !state.active { return; }
+                state.preparation.finish(preparation_token, outcome, Instant::now());
             }
-            orchestrator.connect_stream(StreamKind::Home, &server_id, &token);
+            let _ = token_tx.send(Some(token));
         });
+        drop(state);
+        self.orchestrator
+            .connect_stream_with_token_source(StreamKind::Home, server_id, token_rx);
+        let mut state = self.state.lock();
         replace_task(&mut state.lpt_task, Some(task));
     }
 
@@ -2549,6 +2697,12 @@ mod tests {
     }
 
     /// `QTRY_COMPARE` over virtual time: lets the 1 s stats timer fire.
+    /// The offer is made alongside the session start, so a stopped start may have
+    /// made one; it must have been closed again.
+    async fn no_peer_left(fake: &FakeTransport) -> bool {
+        try_until(|| fake.offers_created() == 0 || fake.close_count() > 0).await
+    }
+
     async fn try_until(mut condition: impl FnMut() -> bool) -> bool {
         for _ in 0..10 {
             if condition() {
@@ -3066,7 +3220,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn home_traversal_applies_before_offer_and_supplements_original_candidates() {
+    async fn home_traversal_stun_reaches_the_next_offer_and_supplements_original_candidates() {
         let http = Arc::new(FakeHttp::new());
         enqueue_happy_session(&http);
         http.enqueue_json("/configuration", r#"{"serverDetails":{"stunServerAddresses":["stun:example.test:3478"],"ipV4Address":"192.0.2.45","ipV4Port":9002}}"#, 200);
@@ -3082,14 +3236,18 @@ mod tests {
         let mut events = o.subscribe();
         o.connect_stream(StreamKind::Home, "console", "");
         wait_for_lifecycle(&mut events, StreamLifecycleState::Connected).await;
-        assert_eq!(
-            fake.offer_stun_servers(),
-            [vec!["stun:example.test:3478".to_owned()]]
-        );
+        // The first offer is made before this session's hints arrive.
+        assert_eq!(fake.offer_stun_servers(), [Vec::<String>::new()]);
         let candidates = fake.remote_candidates();
         assert_eq!(candidates.len(), 2);
         assert!(candidates[0].candidate.contains("10.0.0.1"));
         assert!(candidates[1].candidate.contains("192.0.2.45 9002"));
+        o.disconnect(DisconnectIntent::UserInitiated);
+        enqueue_happy_session(&http);
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        let mut again = o.subscribe();
+        o.connect_stream(StreamKind::Home, "console", "");
+        wait_for_lifecycle(&mut again, StreamLifecycleState::Connected).await;
         o.disconnect(DisconnectIntent::UserInitiated);
         enqueue_happy_session(&http);
         fake.set_connection_state_silently(PeerConnectionState::Connected);
@@ -3099,6 +3257,7 @@ mod tests {
         assert_eq!(
             fake.offer_stun_servers(),
             [
+                Vec::<String>::new(),
                 vec!["stun:example.test:3478".to_owned()],
                 Vec::<String>::new()
             ]
@@ -3108,7 +3267,7 @@ mod tests {
                 .iter()
                 .filter(|r| r.url.ends_with("/configuration"))
                 .count(),
-            1
+            2
         );
     }
 
@@ -3167,7 +3326,7 @@ mod tests {
         o.disconnect(DisconnectIntent::UserInitiated);
         tokio::time::advance(Duration::from_secs(3)).await;
         tokio::task::yield_now().await;
-        assert_eq!(fake.offers_created(), 0);
+        assert!(no_peer_left(&fake).await);
         assert_eq!(o.lifecycle(), StreamLifecycleState::Disconnected);
         let attempt = o.startup_history().attempts[0].unwrap();
         assert_eq!(attempt.outcome, Outcome::Stopped);
@@ -3640,6 +3799,65 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn home_first_attempt_gives_way_after_eight_seconds_and_the_retry_gets_thirty() {
+        let http = Arc::new(FakeHttp::new());
+        enqueue_happy_session(&http);
+        enqueue_happy_session(&http);
+        let fake = Arc::new(FakeTransport::new());
+        let o = SignalingOrchestrator::new(None, None, fake as Arc<dyn Transport>).unwrap();
+        o.set_home_api(Some(api_with(&http)));
+        let mut events = o.subscribe();
+        o.connect_stream(StreamKind::Home, "console", "");
+        wait_for_lifecycle(&mut events, StreamLifecycleState::Failed).await;
+        let attempts: Vec<_> = o.startup_history().attempts.into_iter().flatten().collect();
+        assert_eq!(attempts.len(), 2);
+        let waited = |a: &crate::startup::Attempt| {
+            a.ended_ms.unwrap() - a.stages_ms[Stage::CandidatesExchanged as usize].unwrap()
+        };
+        assert!((8_000..9_000).contains(&waited(&attempts[0])), "{:?}", attempts[0]);
+        assert!((30_000..31_000).contains(&waited(&attempts[1])), "{:?}", attempts[1]);
+        assert!(o.last_error().message.contains("within 30 seconds"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connect_step_waits_for_a_sign_in_pass_fetched_alongside_the_start() {
+        let http = Arc::new(FakeHttp::new());
+        http.enqueue_json("/play", PLAY_RESPONSE, 200);
+        http.enqueue_json("/state", r#"{"state":"ReadyToConnect"}"#, 200);
+        http.enqueue_for("POST", "/connect", Reply::new(202, Vec::new()));
+        http.enqueue_json("/state", r#"{"state":"Provisioned"}"#, 200);
+        http.enqueue_for(
+            "POST",
+            "/sdp",
+            Reply::new(200, br#"{"sdp":"ANSWER"}"#.to_vec()),
+        );
+        http.enqueue_for("POST", "/ice", Reply::new(200, Vec::new()));
+        http.enqueue_for(
+            "GET",
+            "/ice",
+            Reply::new(200, ICE_RESPONSE.as_bytes().to_vec()),
+        );
+        let fake = Arc::new(FakeTransport::new());
+        fake.set_connection_state_silently(PeerConnectionState::Connected);
+        let o = SignalingOrchestrator::new(None, None, fake as Arc<dyn Transport>).unwrap();
+        o.set_home_api(Some(api_with(&http)));
+        let mut events = o.subscribe();
+        let (token_tx, token_rx) = watch::channel(None::<String>);
+        o.connect_stream_with_token_source(StreamKind::Home, "console", token_rx);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let _ = token_tx.send(Some("late-pass".to_owned()));
+        });
+        wait_for_lifecycle(&mut events, StreamLifecycleState::Connected).await;
+        let connect = http
+            .requests()
+            .into_iter()
+            .find(|request| request.url.ends_with("/connect"))
+            .expect("connect request");
+        assert!(connect.body_text().contains("late-pass"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn rejected_login_is_not_retried_as_a_network_failure() {
         let http = Arc::new(FakeHttp::new());
         http.enqueue_json("/play", "{}", 401);
@@ -3655,7 +3873,7 @@ mod tests {
             StreamErrorCode::Authentication
         );
         assert_eq!(orchestrator.attempt(), 1);
-        assert_eq!(fake.offers_created(), 0);
+        assert!(no_peer_left(&fake).await);
     }
 
     #[tokio::test(start_paused = true)]
@@ -3708,7 +3926,7 @@ mod tests {
         );
         assert!(seen.contains(&OrchestratorEvent::Error(error)));
         assert_eq!(orchestrator.attempt(), 1);
-        assert_eq!(fake.offers_created(), 0);
+        assert!(no_peer_left(&fake).await);
     }
 
     #[tokio::test(start_paused = true)]

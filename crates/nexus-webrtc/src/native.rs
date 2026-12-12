@@ -51,8 +51,11 @@ use webrtc::peer_connection::{
 use webrtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long candidate gathering may run once a public address has been found.
+/// How long candidate gathering may hold up the offer once any candidate is known.
 const GATHER_ENOUGH: Duration = Duration::from_secs(3);
+/// How long it may run on after the first public (srflx) address arrived.
+const GATHER_AFTER_PUBLIC: Duration = Duration::from_millis(500);
+const GATHER_POLL: Duration = Duration::from_millis(25);
 const SEND_CAPACITY: usize = 64;
 const LOG: &str = "WebRTC";
 type Sink = Arc<Mutex<Option<Box<dyn ConfigurableMediaSink>>>>;
@@ -557,26 +560,35 @@ impl Transport for WebRtcTransport {
                 .map_err(other)?;
             // The signaling API exchanges candidates in a batch, not by trickling.
             // A STUN server that never answers on one local address holds gathering
-            // open for about ten seconds; once a public (srflx) address is known, stop
-            // waiting after GATHER_ENOUGH and send what was found.
-            let done = tokio::time::timeout(GATHER_ENOUGH, async {
-                gathered.wait_for(|done| *done).await.map(|_| ())
-            })
-            .await;
-            match done {
-                Ok(result) => result.map_err(other)?,
-                Err(_) => {
-                    let have_public = session
-                        .shared
-                        .candidates
-                        .lock()
-                        .iter()
-                        .any(|c| c.candidate.contains(" typ srflx"));
-                    if have_public {
-                        tracing::info!(target: LOG, "ICE gathering still running; sending the candidates found so far");
-                    } else {
-                        gathered.wait_for(|done| *done).await.map_err(other)?;
-                    }
+            // open for about ten seconds. Stop waiting GATHER_AFTER_PUBLIC after the
+            // first public (srflx) address, or after GATHER_ENOUGH with any candidate;
+            // gathering goes on, and later candidates still go out with the exchange.
+            let started = tokio::time::Instant::now();
+            let mut first_public: Option<tokio::time::Instant> = None;
+            loop {
+                if *gathered.borrow_and_update() {
+                    break;
+                }
+                let now = tokio::time::Instant::now();
+                let (any, public) = {
+                    let candidates = session.shared.candidates.lock();
+                    (
+                        !candidates.is_empty(),
+                        candidates.iter().any(|c| c.candidate.contains(" typ srflx")),
+                    )
+                };
+                if public && first_public.is_none() {
+                    first_public = Some(now);
+                }
+                if first_public.is_some_and(|at| now - at >= GATHER_AFTER_PUBLIC)
+                    || (any && now - started >= GATHER_ENOUGH)
+                {
+                    tracing::info!(target: LOG, "ICE gathering still running; sending the candidates found so far");
+                    break;
+                }
+                tokio::select! {
+                    changed = gathered.changed() => changed.map_err(other)?,
+                    _ = tokio::time::sleep(GATHER_POLL) => {}
                 }
             }
             Ok(())

@@ -2,6 +2,51 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.9.5 — 2026-12-12
+
+Faster Remote Play starts, from timing each connection step in logs from the iPhone app
+(which uses the same engine).
+
+- **Offer and candidates are prepared alongside the session start.** NexusOS used to wait
+  for the console to accept the session before creating its WebRTC offer and gathering
+  network candidates (about 3 seconds). That now runs while the session starts. The STUN
+  server the service suggests is used from the next Remote Play start on, since this
+  session's suggestion arrives after the offer; Google's STUN server stays the fallback.
+- **Gathering stops sooner.** Half a second after the first public (server-reflexive)
+  address instead of three seconds; with no public address, after three seconds once any
+  candidate is known. Candidates found later still go out with the exchange.
+- **The `/connect` sign-in pass is fetched alongside the start** and only waited for
+  (up to 20 seconds) if the console asks for that step.
+- **A first Remote Play attempt with no path gives way after 8 seconds** (was 30) so the
+  retry, which tries the other address strategy, starts sooner. The retry keeps 30
+  seconds. Cloud streams are unchanged.
+- **One timing line per attempt in the log**: `Connection timing (attempt N, connected):
+  cleanup … · session … · console ready … · offer … · answer … · candidates … ·
+  connected … · total …`.
+- A start that fails before it has a session (for example a rejected sign-in) now also
+  closes the offer prepared alongside it.
+
+### Test on the ROG Ally
+
+1. At home on Wi-Fi, start Remote Play a few times and save logs. It should connect on
+   the first attempt, a few seconds sooner than 0.9.4. Report the `Connection timing`
+   lines.
+2. Away from home (phone hotspot): start Remote Play. If the first attempt finds no
+   path, the log should show it giving up after about 8 seconds and the retry
+   connecting. Report whether a picture appears and the timing lines.
+3. Start Remote Play on a console that needs the `/connect` step (first start after
+   the console woke): it should still connect.
+
+### Risks and rollback
+
+The offer now exists before the console accepts the session, so this session's STUN
+suggestion is only used from the next start; if the first start after launching
+NexusOS fails where later ones work, report it with saved logs. A network whose working
+path takes longer than 8 seconds to confirm now gets the retry instead; report it if a
+first attempt used to connect slowly and now never does. Roll back with Settings →
+Updates → alternate build → v0.9.4, the retained previous AppImage, or
+`~/.local/bin/nexusos-recovery previous`.
+
 ## 0.9.4 — 2026-12-10
 
 Remote Play away from home, from testing the shared engine on an iPhone over mobile

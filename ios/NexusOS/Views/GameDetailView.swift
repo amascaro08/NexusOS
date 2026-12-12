@@ -49,6 +49,7 @@ struct GameDetailView: View {
         .onAppear {
             model.fetchLogo(game)
             model.checkNetwork()
+            if !model.consoles(with: game).isEmpty { model.getReady() }
             layouts.load(for: game)
         }
         .toolbar {

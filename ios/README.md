@@ -197,4 +197,5 @@ engine flips it.
 - Microsoft's official per-game touch layouts (only available to Microsoft's apps)
 - Party chat and game invites (friends playing the same game are shown, read-only)
 - Testing on real devices: sharpening, the dead zones, Picture in Picture over other
-  apps and reconnecting when the network changes are untested on hardware
+  apps, reconnecting when the network changes and waking the Xbox when NexusOS opens
+  are untested on hardware

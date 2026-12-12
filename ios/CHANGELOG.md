@@ -2,6 +2,25 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.0
+
+- **Connects faster.** The phone now finds its network addresses while Microsoft and
+  your Xbox set up the session, instead of afterwards, and stops looking half a second
+  after it finds its public address instead of three seconds. The sign-in pass for the
+  connection is fetched alongside the start too. Expect a few seconds less every time.
+- **Gives up on a dead end sooner.** If the first way of connecting hasn't found a path
+  to your Xbox after 8 seconds, NexusOS moves straight on to the other way (IPv4 or
+  IPv6) instead of waiting 30 seconds. A working path connects in under a second.
+- **Back to 1080p.** Tapping *lower quality* when the connection struggled used to
+  switch you to 720p for good. It now lasts for that game only, and the next one starts
+  at your usual quality. If you were stuck on 720p, you're moved back to 1080p once.
+- **Wake my Xbox when NexusOS opens** (Settings → Picture & connection, off by default).
+  A sleeping console is already on by the time you've picked a game.
+- **Gets ready on the game page.** Opening a game that's installed on your Xbox now does
+  the early connection check that *My Xbox* already did.
+- **Step-by-step timing in the connection log.** Each attempt now logs how long every
+  step took, so a shared log shows exactly where a slow start spent its time.
+
 ## 0.5.0
 
 - **Starting a game on your Xbox works.** *Play on* now sends the start command once

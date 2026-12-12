@@ -62,6 +62,34 @@ pub struct Attempt {
     pub outcome: Outcome,
 }
 
+impl Attempt {
+    /// NexusOS: one log line with each step's own duration and the total, for
+    /// spotting the slow step in a shared log.
+    pub fn summary(&self) -> String {
+        const NAMES: [&str; STAGES] = [
+            "",
+            "cleanup",
+            "session",
+            "console ready",
+            "offer",
+            "answer",
+            "candidates",
+            "connected",
+        ];
+        let mut parts = Vec::new();
+        let mut previous = 0;
+        for (index, name) in NAMES.iter().enumerate().skip(1) {
+            if let Some(ms) = self.stages_ms[index] {
+                parts.push(format!("{name} {:.1}s", ms.saturating_sub(previous) as f64 / 1000.0));
+                previous = ms;
+            }
+        }
+        let total = self.ended_ms.unwrap_or(previous).max(previous);
+        parts.push(format!("total {:.1}s", total as f64 / 1000.0));
+        parts.join(" · ")
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct History {
@@ -106,6 +134,11 @@ impl Tracker {
     }
     pub fn snapshot(&self) -> History {
         self.history
+    }
+    /// NexusOS: the attempt in progress, if any.
+    pub fn current(&self) -> Option<Attempt> {
+        let (_, _, slot) = self.current?;
+        self.history.attempts[slot]
     }
     pub fn mark(&mut self, token: u64, stage: Stage, now: Instant) -> bool {
         let Some((current, start, slot)) = self.current else {

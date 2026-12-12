@@ -182,11 +182,12 @@ struct PictureSettings: View {
             Section {
                 Toggle("Warn when the connection struggles", isOn: $model.prefs.connectionWarnings)
                 Toggle("Get ready when My Xbox is open", isOn: $model.prefs.getReady)
+                Toggle("Wake my Xbox when NexusOS opens", isOn: $model.prefs.wakeOnOpen)
                 Toggle("Faster loss recovery on home Wi-Fi", isOn: $model.prefs.fastLocalRecovery)
             } header: {
                 Text("Connection")
             } footer: {
-                Text("Struggling connections get a one-tap switch to a lighter picture. Getting ready connects to your console early so Remote Play starts sooner.")
+                Text("Struggling connections get a one-tap switch to a lighter picture for that game; the next one starts at your usual quality. Getting ready connects to your console early so Remote Play starts sooner. Waking your Xbox on open means it's ready by the time you pick a game; it needs the console set to Sleep with remote features on.")
             }
         }
         .navigationTitle("Picture & connection")

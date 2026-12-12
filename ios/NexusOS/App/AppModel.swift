@@ -171,6 +171,9 @@ struct StreamPrefs: Codable, Equatable {
     var triggerDeadzone = 0.0
     /// Offer to lower the quality when the connection struggles mid-game.
     var connectionWarnings = true
+    /// Wake consoles that are asleep when NexusOS opens, so they're ready by the time
+    /// a game is picked.
+    var wakeOnOpen = false
 
     init() {}
     init(from decoder: Decoder) throws {
@@ -203,6 +206,7 @@ struct StreamPrefs: Codable, Equatable {
         stickDeadzone = (try? c.decode(Double.self, forKey: .stickDeadzone)) ?? d.stickDeadzone
         triggerDeadzone = (try? c.decode(Double.self, forKey: .triggerDeadzone)) ?? d.triggerDeadzone
         connectionWarnings = (try? c.decode(Bool.self, forKey: .connectionWarnings)) ?? d.connectionWarnings
+        wakeOnOpen = (try? c.decode(Bool.self, forKey: .wakeOnOpen)) ?? d.wakeOnOpen
     }
 
     /// One-tap picture presets for the in-stream menu.
@@ -349,9 +353,16 @@ final class AppModel: ObservableObject {
 
     init() {
         if let data = UserDefaults.standard.data(forKey: "streamPrefs"),
-           let saved = try? JSONDecoder().decode(StreamPrefs.self, from: data) {
+           var saved = try? JSONDecoder().decode(StreamPrefs.self, from: data) {
+            // Before 0.6 "lower quality" during a struggling stream switched to 720p for
+            // good. That switch now lasts one stream; move anyone left on it back once.
+            if !UserDefaults.standard.bool(forKey: "migratedFrom720"), saved.resolution == "p720" {
+                saved.apply(.balanced, wide: false)
+            }
+            UserDefaults.standard.set(true, forKey: "migratedFrom720")
             prefs = saved
         } else {
+            UserDefaults.standard.set(true, forKey: "migratedFrom720")
             var defaults = StreamPrefs()
             if UIDevice.current.userInterfaceIdiom == .pad { defaults.bitrateKbps = 30_000 }
             prefs = defaults
@@ -695,7 +706,7 @@ final class AppModel: ObservableObject {
     /// Starts the last stream again (after a drop, or to apply new picture settings).
     func reconnect(_ target: StreamTarget) {
         dropped = nil
-        if streaming != nil { stop() }
+        if streaming != nil { stop(keepingQuality: true) }
         Task {
             try? await Task.sleep(for: .milliseconds(600))
             switch target {
@@ -747,7 +758,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func stop() {
+    /// Ends the stream. A reconnect keeps a quality lowered for this game.
+    func stop(keepingQuality: Bool = false) {
         guard streaming != nil else { return }
         userStopped = true
         engine?.send(["cmd": "stop"])
@@ -766,6 +778,7 @@ final class AppModel: ObservableObject {
         renderer.reset()
         UIApplication.shared.isIdleTimerDisabled = false
         streaming = nil
+        if !keepingQuality { restoreQuality() }
         // Progress may have changed while playing.
         if auth == .signedIn { engine?.send(["cmd": "titleHistory"]) }
     }
@@ -891,8 +904,43 @@ final class AppModel: ObservableObject {
     /// Switch to the battery-saver picture and restart the stream.
     func lowerQuality() {
         struggling = false
+        // For this stream only: the usual picture comes back with the next one.
+        if qualityBeforeLowering == nil { qualityBeforeLowering = prefs }
         prefs.apply(.saver, wide: false)
         if let target = streaming { reconnect(target) }
+    }
+
+    /// The picture settings to restore once the stream that lowered them ends.
+    private var qualityBeforeLowering: StreamPrefs?
+
+    private func restoreQuality() {
+        guard let before = qualityBeforeLowering else { return }
+        qualityBeforeLowering = nil
+        prefs.resolution = before.resolution
+        prefs.bitrateKbps = before.bitrateKbps
+        prefs.highProfile = before.highProfile
+    }
+
+    /// Wakes consoles that are asleep when NexusOS opens (setting), once per opening.
+    private var wokeOnOpen = false
+
+    func appBecameActive() {
+        wokeOnOpen = false
+        wakeOnOpenIfWanted()
+        getReady()
+    }
+
+    func appWentToBackground() {
+        wokeOnOpen = false
+    }
+
+    private func wakeOnOpenIfWanted() {
+        guard prefs.wakeOnOpen, !wokeOnOpen, auth == .signedIn, streaming == nil, !consoles.isEmpty else { return }
+        wokeOnOpen = true
+        for console in consoles where console.canWake && !waking.contains(console.id) {
+            waking.insert(console.id)
+            engine?.send(["cmd": "power", "consoleId": console.id, "on": true])
+        }
     }
 
     func dismissStruggling() {
@@ -990,6 +1038,7 @@ final class AppModel: ObservableObject {
                         remoteManagement: $0.bool("remoteManagement"))
             }.filter { !$0.id.isEmpty }
             for c in consoles where c.isOn { waking.remove(c.id) }
+            wakeOnOpenIfWanted()
             refreshInstalled()
         case "installedApps":
             guard event.bool("ok") else { break }
