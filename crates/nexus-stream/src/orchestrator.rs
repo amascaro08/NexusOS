@@ -3814,8 +3814,16 @@ mod tests {
         let waited = |a: &crate::startup::Attempt| {
             a.ended_ms.unwrap() - a.stages_ms[Stage::CandidatesExchanged as usize].unwrap()
         };
-        assert!((8_000..9_000).contains(&waited(&attempts[0])), "{:?}", attempts[0]);
-        assert!((30_000..31_000).contains(&waited(&attempts[1])), "{:?}", attempts[1]);
+        assert!(
+            (8_000..9_000).contains(&waited(&attempts[0])),
+            "{:?}",
+            attempts[0]
+        );
+        assert!(
+            (30_000..31_000).contains(&waited(&attempts[1])),
+            "{:?}",
+            attempts[1]
+        );
         assert!(o.last_error().message.contains("within 30 seconds"));
     }
 

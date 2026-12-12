@@ -80,7 +80,10 @@ impl Attempt {
         let mut previous = 0;
         for (index, name) in NAMES.iter().enumerate().skip(1) {
             if let Some(ms) = self.stages_ms[index] {
-                parts.push(format!("{name} {:.1}s", ms.saturating_sub(previous) as f64 / 1000.0));
+                parts.push(format!(
+                    "{name} {:.1}s",
+                    ms.saturating_sub(previous) as f64 / 1000.0
+                ));
                 previous = ms;
             }
         }
