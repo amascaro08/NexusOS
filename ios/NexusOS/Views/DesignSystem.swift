@@ -28,7 +28,14 @@ struct NexusButtonStyle: PrimitiveButtonStyle {
     var padPriority = 0
 
     func makeBody(configuration: Configuration) -> some View {
-        Button(configuration)
+        // A touch plays the soft select sound; the controller's A plays it (with rumble)
+        // in the navigator, so the pad action triggers directly.
+        Button(role: configuration.role) {
+            Feel.shared.select(rumble: false)
+            configuration.trigger()
+        } label: {
+            configuration.label
+        }
             .buttonStyle(NexusButtonLook(kind: kind, compact: compact, fullWidth: fullWidth))
             .padFocusable(radius: compact ? 12 : Metrics.buttonRadius, priority: padPriority) { configuration.trigger() }
     }

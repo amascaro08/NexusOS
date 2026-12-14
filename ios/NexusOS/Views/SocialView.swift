@@ -199,7 +199,7 @@ struct FriendView: View {
                 if !friend.bio.isEmpty {
                     Text(friend.bio).multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal)
                 }
-                if let game = model.game(xboxTitleId: friend.playingTitleId) {
+                if let game = model.playingGame(of: friend) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Playing now").font(.headline)
                         PadLink(value: game, radius: 14) {
@@ -207,13 +207,22 @@ struct FriendView: View {
                                 Art(url: game.posterArt, width: 60).frame(width: 60, height: 90).clipShape(.rect(cornerRadius: 8))
                                 VStack(alignment: .leading) {
                                     Text(game.name).font(.headline)
-                                    Text("Available on Cloud Gaming").font(.subheadline).foregroundStyle(.secondary)
+                                    Text(model.cloudVersion(of: game) != nil ? "Available on Cloud Gaming" : "Installed on your Xbox")
+                                        .font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                             }
                             .padding(12)
                             .background(Theme.card, in: .rect(cornerRadius: 14))
+                        }
+                        if model.joinTarget(for: friend) != nil {
+                            Button { model.join(friend) } label: {
+                                Label("Play together", systemImage: "person.2.fill")
+                            }
+                            .buttonStyle(NexusButtonStyle(kind: .primary, fullWidth: true, padPriority: 1))
+                            Text("Starts \(game.name) for you. Join \(friend.name) from the Xbox guide once it's running.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     .padding(.horizontal)

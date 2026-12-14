@@ -9,7 +9,10 @@ struct HomeView: View {
     @EnvironmentObject private var layouts: TouchLayoutStore
     @EnvironmentObject private var updater: AppUpdater
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var phase
+    @ObservedObject private var palette = PaletteStore.shared
     @Binding var showSettings: Bool
+    @State private var visible = false
 
     private var compact: Bool { sizeClass != .regular }
 
@@ -52,11 +55,11 @@ struct HomeView: View {
                                   games: Array(model.consoleGames.prefix(24)),
                                   width: posterWidth(for: geo.size.width, compact: compact))
                     }
+                    FriendsStrip()
                     if !model.recentGames.isEmpty {
-                        GameShelf(title: "Jump back in", games: Array(model.recentGames.prefix(20)),
+                        GameShelf(title: "Recent cloud games", games: Array(model.recentGames.prefix(20)),
                                   width: posterWidth(for: geo.size.width, compact: compact))
                     }
-                    friendsOnline
                     if !model.favouriteGames.isEmpty {
                         GameShelf(title: "Favourites", games: model.favouriteGames,
                                   width: posterWidth(for: geo.size.width, compact: compact))
@@ -86,21 +89,51 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
         }
-        .background(Theme.background)
+        .background {
+            LivingBackground(palette: palette.current, animate: alive)
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { AccountButton(showSettings: $showSettings) }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable { model.refreshAll() }
+        .onAppear {
+            visible = true
+            model.checkNetwork()
+        }
+        .onDisappear { visible = false }
+        .onChange(of: backgroundArt, initial: true) { _, art in palette.show(art: art) }
+        // Friends' presence stays fresh while Home is on screen.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { return }
+                model.refreshFriends()
+                model.checkNetwork()
+            }
+        }
+    }
+
+    /// The background only moves while you can see it.
+    private var alive: Bool {
+        visible && phase == .active && model.streaming == nil && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    /// The art the background takes its colours from: what you played last.
+    private var backgroundArt: String {
+        if let art = model.jumpBackIn?.art, !art.isEmpty { return art }
+        return model.recentGames.first?.backdropArt ?? ""
     }
 
     // MARK: Hero
 
     @ViewBuilder
     private func hero(width: CGFloat) -> some View {
-        let featured = Array((model.recentGames.isEmpty ? model.games : model.recentGames).prefix(6))
+        let resume = model.jumpBackIn
+        let featured = Array((model.recentGames.isEmpty ? model.games : model.recentGames)
+            .filter { $0.id != resume?.game?.id }.prefix(resume == nil ? 6 : 5))
         let height = compact ? min(520, max(380, width * 1.15)) : min(560, max(400, width * 0.5))
-        if featured.isEmpty {
+        if featured.isEmpty && resume == nil {
             ZStack(alignment: .bottomLeading) {
                 LinearGradient(colors: [Theme.accent.opacity(0.6), Theme.background],
                                startPoint: .top, endPoint: .bottom)
@@ -114,11 +147,15 @@ struct HomeView: View {
             .frame(height: 280)
         } else {
             TabView {
+                if let resume {
+                    ResumeHeroCard(last: resume, compact: compact, greeting: greeting)
+                }
                 ForEach(featured) { game in
-                    HeroCard(game: game, compact: compact, greeting: game == featured.first ? greeting : nil)
+                    HeroCard(game: game, compact: compact,
+                             greeting: resume == nil && game == featured.first ? greeting : nil)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: featured.count > 1 ? .always : .never))
+            .tabViewStyle(.page(indexDisplayMode: featured.count + (resume == nil ? 0 : 1) > 1 ? .always : .never))
             .frame(height: height)
         }
     }
@@ -142,27 +179,6 @@ struct HomeView: View {
             }
         }
     }
-
-    // MARK: Friends
-
-    @ViewBuilder
-    private var friendsOnline: some View {
-        let online = model.onlineFriends
-        if !online.isEmpty {
-            Shelf(title: "Friends online", subtitle: "\(online.count) online") {
-                ForEach(online.prefix(30)) { friend in
-                    PadLink(value: friend) {
-                        VStack(spacing: 6) {
-                            Avatar(url: friend.picture, size: 64, online: true)
-                            Text(friend.name).font(.caption.weight(.medium)).lineLimit(1)
-                            Text(friend.presence).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .frame(width: 92)
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// One featured game: full-bleed art, title, Play and Details.
@@ -181,10 +197,7 @@ struct HeroCard: View {
             Color.clear
                 .overlay { Art(url: compact ? game.posterArt : game.backdropArt, width: compact ? 600 : 1400) }
                 .clipped()
-            LinearGradient(stops: [.init(color: .clear, location: 0.35),
-                                   .init(color: Theme.background.opacity(0.85), location: 0.8),
-                                   .init(color: Theme.background, location: 1)],
-                           startPoint: .top, endPoint: .bottom)
+                .heroFade()
             VStack(alignment: .leading, spacing: 12) {
                 if let greeting {
                     Text(greeting).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accentBright)
@@ -230,8 +243,13 @@ struct MiniConsoleCard: View {
                 .background(Theme.tile, in: .rect(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 2) {
                 Text(console.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(model.waking.contains(console.id) ? "Waking…" : console.powerLabel)
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if console.canPlay || console.canWake {
+                        ConnectionDot(health: model.connectionHealth(console: console), size: 7)
+                    }
+                    Text(model.waking.contains(console.id) ? "Waking…" : console.powerLabel)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             if console.canPlay {

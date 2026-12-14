@@ -177,6 +177,10 @@ struct StreamPrefs: Codable, Equatable {
     /// Wake consoles that are asleep when NexusOS opens, so they're ready by the time
     /// a game is picked.
     var wakeOnOpen = false
+    /// Soft clicks as focus moves and on select/back in the menus.
+    var interfaceSounds = true
+    /// A short chime when NexusOS opens.
+    var startupSound = true
 
     init() {}
     init(from decoder: Decoder) throws {
@@ -211,6 +215,8 @@ struct StreamPrefs: Codable, Equatable {
         triggerDeadzone = (try? c.decode(Double.self, forKey: .triggerDeadzone)) ?? d.triggerDeadzone
         connectionWarnings = (try? c.decode(Bool.self, forKey: .connectionWarnings)) ?? d.connectionWarnings
         wakeOnOpen = (try? c.decode(Bool.self, forKey: .wakeOnOpen)) ?? d.wakeOnOpen
+        interfaceSounds = (try? c.decode(Bool.self, forKey: .interfaceSounds)) ?? d.interfaceSounds
+        startupSound = (try? c.decode(Bool.self, forKey: .startupSound)) ?? d.startupSound
     }
 
     /// One-tap picture presets for the in-stream menu.
@@ -335,6 +341,19 @@ final class AppModel: ObservableObject {
     private var strugglingDismissed = false
     /// A stream that dropped unexpectedly, offered for reconnecting.
     @Published var dropped: (target: StreamTarget, at: Date)?
+    /// What you played last, for Home's Jump back in.
+    @Published var lastPlayed: LastPlayed? {
+        didSet {
+            guard !Demo.on, lastPlayed != oldValue else { return }
+            UserDefaults.standard.set(lastPlayed.flatMap { try? JSONEncoder().encode($0) }, forKey: "lastPlayed")
+        }
+    }
+    /// How past sessions went, per network and console (or the cloud).
+    var sessionHealth: [String: SessionHealth] =
+        (UserDefaults.standard.data(forKey: "sessionHealth"))
+            .flatMap { try? JSONDecoder().decode([String: SessionHealth].self, from: $0) } ?? [:]
+    /// The session being measured: its key, when it started, and its time so far.
+    var session: (key: String, started: Date, seconds: Double, rough: Double, lastStats: Date?)?
     @Published var prefs: StreamPrefs {
         didSet { if prefs != oldValue { savePrefs(previous: oldValue) } }
     }
@@ -374,6 +393,8 @@ final class AppModel: ObservableObject {
             prefs = defaults
         }
         favourites = Set(UserDefaults.standard.stringArray(forKey: "favourites") ?? [])
+        lastPlayed = UserDefaults.standard.data(forKey: "lastPlayed")
+            .flatMap { try? JSONDecoder().decode(LastPlayed.self, from: $0) }
         logos = UserDefaults.standard.dictionary(forKey: "gameLogos") as? [String: String] ?? [:]
         games = Self.loadLibraryCache()
         installed = Self.loadInstalledCache()
@@ -486,6 +507,12 @@ final class AppModel: ObservableObject {
     func refreshSocial() {
         guard auth == .signedIn else { return }
         engine?.send(["cmd": "profile"])
+        engine?.send(["cmd": "friends"])
+    }
+
+    /// Just friends' presence (Home keeps it fresh while it's on screen).
+    func refreshFriends() {
+        guard auth == .signedIn, streaming == nil, UIApplication.shared.applicationState == .active else { return }
         engine?.send(["cmd": "friends"])
     }
 
@@ -748,6 +775,7 @@ final class AppModel: ObservableObject {
         wakingForStream = false
         badSince = nil
         tap(.medium)
+        Feel.shared.gameStarting()
         configureAudioSession()
         renderer.reset()
         stats = StreamStats()
@@ -767,6 +795,7 @@ final class AppModel: ObservableObject {
     /// Ends the stream. A reconnect keeps a quality lowered for this game.
     func stop(keepingQuality: Bool = false) {
         guard streaming != nil else { return }
+        finishSession()
         userStopped = true
         engine?.send(["cmd": "stop"])
         controllers.stop()
@@ -891,7 +920,7 @@ final class AppModel: ObservableObject {
     /// Poor for 6 s in a row → offer a lower quality; fine for 10 s → hide the offer.
     private func watchConnection(lostDelta: Int) {
         guard connected, prefs.connectionWarnings else { return }
-        let bad = stats.rttMs > 110 || stats.jitterMs > 30 || lostDelta > 25 || (stats.fps > 0 && stats.fps < 40)
+        let bad = isRough(lostDelta: lostDelta)
         let now = Date()
         if bad {
             goodSince = nil
@@ -1093,6 +1122,7 @@ final class AppModel: ObservableObject {
                     < ($1.online ? 0 : 1, $1.favorite ? 0 : 1, $1.name.lowercased()) }
         case "titleHistory":
             titleProgress = (event["items"] as? [[String: Any]] ?? []).map(TitleProgress.init)
+            fillLastPlayedGame()
         case "achievements":
             let items = (event["items"] as? [[String: Any]] ?? []).map(Achievement.init)
             achievements[event.str("titleId")] = items
@@ -1150,12 +1180,14 @@ final class AppModel: ObservableObject {
                 }
                 if prefs.hapticFeedback { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                 queueSeconds = 0
+                if let target = streaming { startSession(target) }
                 watchAchievements()
                 checkBatteries()
             }
             // A drop the player didn't ask for: offer to reconnect.
             if ["failed", "disconnected"].contains(lifecycle), previous == "connected", !userStopped,
                let target = streaming {
+                finishSession()
                 dropped = (target, Date())
             }
         case "log":
@@ -1184,6 +1216,7 @@ final class AppModel: ObservableObject {
                 jitterMs: event["jitterMs"] as? Double ?? 0,
                 packetsLost: event.int("packetsLost"))
             watchConnection(lostDelta: stats.packetsLost - lostBefore)
+            measureSession(rough: isRough(lostDelta: stats.packetsLost - lostBefore))
         case "resolution":
             videoSize = CGSize(width: event.int("width"), height: event.int("height"))
         case "error":

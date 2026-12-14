@@ -2,6 +2,26 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## Unreleased
+
+- **Home comes alive.** The background takes its colours from the game you played
+  last and drifts slowly behind everything. It pauses in Low Power Mode, during a game
+  and with Reduce Motion on.
+- **Jump back in.** The first card on Home is what you played last, where you played it
+  and how long ago. Resume starts it again in one press (it's where the controller
+  starts), on the same Xbox or in the cloud, with your Smoothness setting.
+- **Sounds and feel.** Soft clicks as focus moves, a fuller one on select, a lower one
+  on back, a light controller rumble when you press A and a short chime when NexusOS
+  opens. The focus ring now glides between items. Turn the sounds or the chime off in
+  Settings, App; they follow the silent switch and never play during a game.
+- **Friends on Home.** Who's online and what they're playing, with their game's art.
+  When you have their game, A (or a tap) starts it on your Xbox or in the cloud, and
+  you join them from the Xbox guide. X opens their profile. Friend pages get the same
+  Play together button.
+- **Connection check before you play.** A green, amber or red dot on each Xbox, on the
+  Jump back in card and on game pages, from your network now and how your last session
+  on this network went.
+
 ## 0.6.2
 
 - **Smoother picture on Wi-Fi.** Frames used to go on screen the moment they arrived,

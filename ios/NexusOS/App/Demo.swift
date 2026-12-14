@@ -159,6 +159,9 @@ enum Demo {
             "categories": ["Action & adventure"],
         ]), at: 0)
         model.installed = ["demo-x": onConsole, "demo-s": Array(onConsole.prefix(3))]
+        // Last played two hours ago on the Living Room Xbox, so Home leads with Jump back in.
+        model.lastPlayed = LastPlayed(kind: .console, consoleId: "demo-x", consoleName: "Living Room",
+                                      game: onConsole[1], title: onConsole[1].name, at: .now.addingTimeInterval(-7_200))
         let game = model.games[0]
         switch screen {
         case "stream", "menu":

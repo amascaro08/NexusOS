@@ -23,7 +23,7 @@ struct GameDetailView: View {
                     header(width: geo.size.width, compact: compact)
                     VStack(alignment: .leading, spacing: 22) {
                         actions
-                        if model.cloudVersion(of: game) != nil { connectionLine }
+                        connectionLines
                         if !controllers.hasController {
                             inputNote
                         }
@@ -125,24 +125,21 @@ struct GameDetailView: View {
     }
 
     /// The pre-launch check: how the connection to the cloud looks right now.
-    private var connectionLine: some View {
-        let n = model.network
-        let color: Color = switch n.quality {
-        case .good: Theme.accentBright
-        case .fair: .secondary
-        case .poor, .offline: Theme.warn
-        }
-        let icon = n.interface == "Cellular" ? "antenna.radiowaves.left.and.right"
-            : n.interface == "offline" ? "wifi.slash" : "wifi"
-        return HStack(spacing: 6) {
-            Image(systemName: icon)
-            Text(n.summary)
-            if !n.interface.isEmpty, n.interface != "offline" {
-                Text("· \(n.interface)\(n.constrained ? " (Low Data Mode)" : "")").foregroundStyle(.secondary)
+    /// A quick health check for each place you could play this: green, amber or red,
+    /// from the network now and how your last session there went.
+    @ViewBuilder private var connectionLines: some View {
+        let consoles = Array(model.consoles(with: game).filter { $0.canPlay || $0.canWake }.prefix(2))
+        let cloud = model.cloudVersion(of: game) != nil
+        if !consoles.isEmpty || cloud {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(consoles, id: \.id) { console in
+                    ConnectionLabel(health: model.connectionHealth(console: console), place: console.name)
+                }
+                if cloud {
+                    ConnectionLabel(health: model.connectionHealth(console: nil), place: consoles.isEmpty ? nil : "Cloud")
+                }
             }
         }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(color)
     }
 
     /// Which touch layout will appear without a controller.

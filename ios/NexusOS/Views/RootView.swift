@@ -171,6 +171,7 @@ struct MainTabs: View {
             registerPad()
         }
         .onChange(of: sizeClass) { registerPad() }
+        .onChange(of: tab) { Feel.shared.tab() }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()

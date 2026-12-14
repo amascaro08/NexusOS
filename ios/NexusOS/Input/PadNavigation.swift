@@ -370,6 +370,9 @@ final class PadNavigator: ObservableObject {
     private var link: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
     private let ring = PadRingView()
+    private weak var ringAnchor: PadAnchorView?
+    private var ringGliding = false
+    private var ringTime: CFTimeInterval = 0
     private weak var watchedWindow: UIWindow?
     private var pendingMove: (PadDirection, CFTimeInterval)?
     private var lastClaim: CFTimeInterval = 0
@@ -526,6 +529,7 @@ final class PadNavigator: ObservableObject {
             } else if let anchor = focused, let adjust = anchor.adjust, move == .left || move == .right {
                 adjust(move == .left ? -1 : 1)
                 haptic()
+                Feel.shared.focusMoved()
             } else {
                 _ = self.move(move, scope: scope, allowScroll: true)
             }
@@ -542,10 +546,12 @@ final class PadNavigator: ObservableObject {
         }
         if pressed.contains(.a), let anchor = validFocus(scope), let action = anchor.action {
             haptic()
+            Feel.shared.select()
             action()
         }
         if pressed.contains(.x), let anchor = validFocus(scope), let secondary = anchor.secondary {
             haptic()
+            Feel.shared.select(rumble: false)
             secondary()
         }
         if pressed.contains(.b) { back(scope) }
@@ -561,6 +567,7 @@ final class PadNavigator: ObservableObject {
     private func back(_ scope: Scope) {
         if let back = scope.trap?.back ?? scope.back?.back {
             haptic()
+            Feel.shared.back()
             back()
         }
     }
@@ -764,6 +771,7 @@ final class PadNavigator: ObservableObject {
         if let best {
             setFocus(best.0, reveal: true)
             haptic()
+            Feel.shared.focusMoved()
             return true
         }
         // Nothing that way on screen: scroll to bring more in, then try again.
@@ -890,13 +898,37 @@ final class PadNavigator: ObservableObject {
             ring.isHidden = true
             return
         }
+        var snap = ring.isHidden || UIAccessibility.isReduceMotionEnabled
         if ring.superview !== window {
             window.addSubview(ring)
+            snap = true
         } else if window.subviews.last !== ring {
             window.bringSubviewToFront(ring)
         }
-        let f = frame(focused).insetBy(dx: -4, dy: -4)
-        if ring.frame != f { ring.frame = f }
+        let target = frame(focused).insetBy(dx: -4, dy: -4)
+        let now = CACurrentMediaTime()
+        let dt = min(max(now - ringTime, 0), 0.1)
+        ringTime = now
+        if focused !== ringAnchor {
+            // Focus moved: glide the ring across instead of jumping. Once it arrives it
+            // tracks the anchor exactly again, so scrolling never lags behind.
+            ringGliding = ringAnchor != nil && !snap
+            ringAnchor = focused
+        }
+        if snap || !ringGliding {
+            if ring.frame != target { ring.frame = target }
+        } else {
+            let k = CGFloat(1 - exp(-dt * 26))
+            let f = ring.frame
+            let next = CGRect(x: f.minX + (target.minX - f.minX) * k,
+                              y: f.minY + (target.minY - f.minY) * k,
+                              width: f.width + (target.width - f.width) * k,
+                              height: f.height + (target.height - f.height) * k)
+            let close = abs(next.minX - target.minX) < 0.5 && abs(next.minY - target.minY) < 0.5
+                && abs(next.width - target.width) < 0.5 && abs(next.height - target.height) < 0.5
+            ring.frame = close ? target : next
+            if close { ringGliding = false }
+        }
         ring.radius = focused.cornerRadius + 4
         ring.isHidden = false
     }

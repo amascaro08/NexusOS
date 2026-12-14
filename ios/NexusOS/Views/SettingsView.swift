@@ -57,10 +57,18 @@ struct SettingsView: View {
                 Toggle(isOn: $model.prefs.hapticFeedback) {
                     SettingsRow(icon: "iphone.radiowaves.left.and.right", color: .pink, title: "Haptic feedback")
                 }
+                Toggle(isOn: $model.prefs.interfaceSounds) {
+                    SettingsRow(icon: "speaker.wave.2.fill", color: .indigo, title: "Interface sounds")
+                }
+                if model.prefs.interfaceSounds {
+                    Toggle(isOn: $model.prefs.startupSound) {
+                        SettingsRow(icon: "music.note", color: .teal, title: "Startup sound")
+                    }
+                }
             } header: {
                 Text("App")
             } footer: {
-                Text("“Only games I can play” hides cloud games your account can't stream.")
+                Text("“Only games I can play” hides cloud games your account can't stream. Haptic feedback also covers the light controller rumble in menus. Interface sounds follow the silent switch and never play during a game.")
             }
 
             Section {

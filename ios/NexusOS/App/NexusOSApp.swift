@@ -26,6 +26,10 @@ struct NexusOSApp: App {
                     if now == .active {
                         updater.checkIfDue()
                         model.appBecameActive()
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(700))
+                            Feel.shared.startup()
+                        }
                     } else if now == .background {
                         model.appWentToBackground()
                     }
