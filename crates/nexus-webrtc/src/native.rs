@@ -113,6 +113,7 @@ impl Worker {
         let thread = std::thread::Builder::new()
             .name("webrtc".into())
             .spawn(move || {
+                crate::runtime::raise_thread_priority();
                 runtime.block_on(async {
                     tokio::select! {
                         _ = stopped => {}
@@ -501,7 +502,12 @@ impl Transport for WebRtcTransport {
         let slot = self.session.clone();
         let result = self.worker.call(async move {
             let build = |addrs: Vec<&'static str>| -> Result<_> {
-                Ok(PeerConnectionBuilder::new().with_media_engine(media_engine(&config)?)
+                let builder = PeerConnectionBuilder::new();
+                let builder = match crate::runtime::NexusRuntime::shared() {
+                    Some(runtime) => builder.with_runtime(runtime),
+                    None => builder,
+                };
+                Ok(builder.with_media_engine(media_engine(&config)?)
                     .with_interceptor_registry(rtc::interceptor::Registry::new().with(rtc::interceptor::Slot::ReceiverReport, ReportObserver::new(shared.reports.clone())))
                     .with_configuration(RTCConfigurationBuilder::default().with_ice_servers(servers.clone()).build())
                     .with_handler(Arc::new(Handler(shared.clone())))
