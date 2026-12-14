@@ -1806,6 +1806,22 @@ impl SignalingOrchestrator {
         }
     }
 
+    /// Fresh controller input was just queued: send it without waiting for the next
+    /// regular input slot (see `InputChannel::input_ready`).
+    pub fn input_ready(&self) {
+        let moved = {
+            let mut state = self.shared.state.lock();
+            let now = self.shared.now_ms();
+            state
+                .input
+                .as_mut()
+                .is_some_and(|input| input.input_ready(now))
+        };
+        if moved {
+            self.shared.timers_changed.notify_one();
+        }
+    }
+
     /// Feeds a signal from the media pipeline / renderer.
     pub fn signal(&self, signal: RuntimeSignal) {
         match signal {

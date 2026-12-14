@@ -2,8 +2,21 @@
 
 The in-app updater shows the section for each version. Newest first.
 
-## Unreleased
+## 0.6.2
 
+- **Smoother picture on Wi-Fi.** Frames used to go on screen the moment they arrived,
+  so Wi-Fi's uneven delivery (two frames together, then a gap) showed as jitter. A new
+  **Smoothness** setting (Settings, Picture & connection, Motion) evens them out:
+  *Balanced*, the default, adds at most one frame of delay and only as much as the
+  network needs; *Smoothest* allows up to three; *Lowest latency* is the old behaviour.
+- **Calmer recovery from Wi-Fi loss.** When packets go missing, NexusOS asks your Xbox
+  to resend them. It used to ask again every 40 ms, so during a burst of loss the Xbox
+  sent the same packets several times over a link that was already struggling. With
+  Balanced or Smoothest it now waits longer between each repeat, and the stream's
+  bitrate backs off and recovers more gradually instead of jumping straight back to
+  the maximum.
+- **Less input lag.** Controller input used to wait for the next 8 ms send slot; it now
+  goes out as soon as it changes.
 - **Use the app with a controller.** With an Xbox, DualSense or other controller
   connected, the D-pad or left stick moves a green focus ring around the menus, A
   selects and B goes back. LB and RB switch tabs, the Xbox button goes to Home, Menu

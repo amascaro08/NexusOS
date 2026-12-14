@@ -42,6 +42,7 @@ use serde_json::{Value, json};
 
 const LOG: &str = "NexusIOS";
 
+mod pacer;
 mod xbox;
 /// How often the host loop drains engine events and reports status.
 const PUMP_INTERVAL: Duration = Duration::from_millis(33);
@@ -151,15 +152,42 @@ impl CredentialBackend for Keychain {
 
 // ---------------------------------------------------------------------------- media
 
-/// Access units go straight to Swift (`AVSampleBufferDisplayLayer` decodes them with the
-/// hardware decoder and presents them in sync with the display).
-struct SwiftVideo(Host);
+/// Access units go to Swift (`AVSampleBufferDisplayLayer` decodes them with the
+/// hardware decoder and presents them in sync with the display), through the frame
+/// pacer that evens out Wi-Fi arrival jitter (off: straight through, as before).
+struct SwiftVideo(pacer::FramePacing);
 
 impl AuSink for SwiftVideo {
     fn submit(&mut self, au: &[u8], _now_ms: u64) -> SubmitOutcome {
-        self.0.video(au);
+        // Parameter sets alone: no picture time, kept in order with the pictures.
+        self.0.submit(au, None);
         SubmitOutcome::Accepted
     }
+
+    fn submit_observed(
+        &mut self,
+        au: &[u8],
+        _now_ms: u64,
+        source: nexus_proto::video_jitter::AccessUnitTiming,
+    ) -> SubmitOutcome {
+        self.0.submit(au, Some(source.rtp_timestamp));
+        SubmitOutcome::Accepted
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+}
+
+/// Applies the "smoothness" setting: frame pacing plus how the stream recovers from loss.
+/// "off" keeps the stream exactly as it was before pacing existed.
+fn apply_smoothness(settings: &mut StreamSettings, smoothness: pacer::Smoothness) {
+    settings.adaptive_network = smoothness != pacer::Smoothness::Off;
+    settings.recovery_preference = match smoothness {
+        pacer::Smoothness::Smooth => "smooth",
+        _ => "balanced",
+    }
+    .into();
 }
 
 /// The engine's media pipeline as the WebRTC transport's sink.
@@ -213,6 +241,8 @@ struct Inner {
     sign_in: Mutex<Option<tokio::task::JoinHandle<()>>>,
     signed_in: AtomicBool,
     settings: Mutex<StreamSettings>,
+    /// Frame pacing between the pipeline and the Swift display layer.
+    pacing: pacer::FramePacing,
     stop: AtomicBool,
 }
 
@@ -227,6 +257,9 @@ pub struct NexusCore {
 fn default_settings() -> StreamSettings {
     StreamSettings {
         resolution_profile: "p1080".into(),
+        // Matches the frame pacer's default (Balanced); "smoothness" changes both.
+        adaptive_network: true,
+        recovery_preference: "balanced".into(),
         ..StreamSettings::default()
     }
 }
@@ -394,6 +427,14 @@ impl Inner {
                 }
                 if let Some(v) = command.get("locale").and_then(Value::as_str) {
                     s.locale = v.to_owned();
+                }
+                if let Some(smoothness) = command
+                    .get("smoothness")
+                    .and_then(Value::as_str)
+                    .and_then(pacer::Smoothness::parse)
+                {
+                    apply_smoothness(&mut s, smoothness);
+                    self.pacing.set_smoothness(smoothness);
                 }
                 self.controller.set_settings(s.clone());
             }
@@ -657,6 +698,8 @@ impl Inner {
             .input_queue()
             .lock()
             .enqueue_gamepad_frame(frame);
+        // Send it now rather than at the next 8 ms input slot.
+        self.controller.orchestrator().input_ready();
     }
 }
 
@@ -756,9 +799,11 @@ impl NexusCore {
             })
         };
         let (events_tx, pipeline_events) = crossbeam_channel::bounded(64);
+        let pacing = pacer::FramePacing::new(move |au: &[u8]| host.video(au));
+        pacing.set_smoothness(pacer::Smoothness::default());
         let pipeline = NativeMediaPipeline::new(
             transport.rtcp_sender(),
-            SwiftVideo(host),
+            SwiftVideo(pacing.clone()),
             audio_sink,
             events_tx,
         );
@@ -781,6 +826,7 @@ impl NexusCore {
             sign_in: Mutex::new(None),
             signed_in: AtomicBool::new(false),
             settings: Mutex::new(settings),
+            pacing,
             stop: AtomicBool::new(false),
         });
         let pump = {
@@ -804,6 +850,7 @@ impl Drop for NexusCore {
         let _guard = self.runtime.enter();
         self.inner.stop.store(true, Ordering::Release);
         self.inner.controller.stop_streaming();
+        self.inner.pacing.shutdown();
         if let Some(pump) = self.pump.take() {
             let _ = pump.join();
         }

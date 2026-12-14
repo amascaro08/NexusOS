@@ -766,10 +766,19 @@ impl VideoJitterBuffer {
         self.missing
             .retain(|m| now_ms.saturating_sub(m.since_ms) <= m.window.hold_ms);
         self.renack.clear();
+        let backoff = self.recovery.enabled;
         for m in &mut self.missing {
-            if m.nacks < MAX_NACKS_PER_PACKET
-                && now_ms.saturating_sub(m.last_nack_ms) >= m.window.renack_ms
-            {
+            // Adaptive recovery spaces repeats out (interval, then twice it, ...): while
+            // a burst of loss lasts, every repeat makes the sender resend again, and
+            // copies of the same packet then crowd the link that is already struggling.
+            let interval = if backoff {
+                m.window
+                    .renack_ms
+                    .saturating_mul(1 << u32::from(m.nacks.saturating_sub(1)).min(4))
+            } else {
+                m.window.renack_ms
+            };
+            if m.nacks < MAX_NACKS_PER_PACKET && now_ms.saturating_sub(m.last_nack_ms) >= interval {
                 m.last_nack_ms = now_ms;
                 m.nacks += 1;
                 self.renack.push(m.seq);
@@ -1459,6 +1468,29 @@ mod tests {
         // limit is five NACKs in all.
         assert_eq!(repeats, usize::from(MAX_NACKS_PER_PACKET) - 1);
         assert_eq!(buffer.stats().nacks, u32::from(MAX_NACKS_PER_PACKET));
+    }
+
+    #[test]
+    fn adaptive_recovery_spaces_repeated_nacks_out() {
+        let mut buffer = VideoJitterBuffer::new();
+        buffer.set_adaptive_recovery(true);
+        tick(&mut buffer, 1, 0);
+        assert_eq!(tick(&mut buffer, 3, 0), vec![(2, 0)]);
+        let renack = buffer.recovery_window().renack_ms;
+        let mut repeats = Vec::new();
+        for (seq, now_ms) in (4..).zip((5..1000).step_by(5)) {
+            if !tick(&mut buffer, seq, now_ms).is_empty() {
+                repeats.push(now_ms);
+            }
+        }
+        // First repeat after one interval, the next after two more.
+        assert!(!repeats.is_empty());
+        assert!(repeats[0] >= renack && repeats[0] < renack + 5);
+        for pair in repeats.windows(2) {
+            assert!(pair[1] - pair[0] >= 2 * renack, "{repeats:?}");
+        }
+        // Fewer copies than the fixed-interval policy asks for.
+        assert!(repeats.len() < usize::from(MAX_NACKS_PER_PACKET) - 1);
     }
 
     #[test]

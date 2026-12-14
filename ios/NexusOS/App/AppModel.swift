@@ -145,6 +145,9 @@ struct StreamPrefs: Codable, Equatable {
     var bitrateKbps = 0
     var highProfile = false
     var fastLocalRecovery = false
+    /// Frame pacing and loss recovery: "off" (lowest latency, as before 0.6.2),
+    /// "balanced" (default) or "smooth".
+    var smoothness = "balanced"
     var showStats = false
     var getReady = true
     var hapticFeedback = true
@@ -184,6 +187,7 @@ struct StreamPrefs: Codable, Equatable {
         bitrateKbps = (try? c.decode(Int.self, forKey: .bitrateKbps)) ?? d.bitrateKbps
         highProfile = (try? c.decode(Bool.self, forKey: .highProfile)) ?? d.highProfile
         fastLocalRecovery = (try? c.decode(Bool.self, forKey: .fastLocalRecovery)) ?? d.fastLocalRecovery
+        smoothness = (try? c.decode(String.self, forKey: .smoothness)) ?? d.smoothness
         showStats = (try? c.decode(Bool.self, forKey: .showStats)) ?? d.showStats
         getReady = (try? c.decode(Bool.self, forKey: .getReady)) ?? d.getReady
         hapticFeedback = (try? c.decode(Bool.self, forKey: .hapticFeedback)) ?? d.hapticFeedback
@@ -801,6 +805,7 @@ final class AppModel: ObservableObject {
             "bitrateKbps": prefs.bitrateKbps,
             "highProfile": prefs.highProfile,
             "fastLocalRecovery": prefs.fastLocalRecovery,
+            "smoothness": prefs.smoothness,
         ])
     }
 

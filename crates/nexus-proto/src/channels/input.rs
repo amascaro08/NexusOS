@@ -60,6 +60,9 @@ impl InputChannel {
     pub const PROTOCOL_NAME: &'static str = "1.0";
     /// Loop cadence in milliseconds (125 Hz).
     pub const LOOP_INTERVAL_MS: u64 = 8;
+    /// The closest an early flush ([`input_ready`](Self::input_ready)) comes to the
+    /// previous one, so a stream of changes never sends faster than 250 Hz.
+    pub const MIN_EARLY_GAP_MS: u64 = 4;
     /// Intervals longer than this reset the cadence window (controller idle).
     const ACTIVE_WINDOW_MAX_INTERVAL_MS: u64 = 750;
     /// Size of the rolling interval window used for the Hz/jitter telemetry.
@@ -241,6 +244,29 @@ impl InputChannel {
         self.last_send_ms = None;
     }
 
+    /// Fresh controller input is queued: bring the next flush forward so it leaves now
+    /// instead of waiting for the next 8 ms slot, but never closer than
+    /// [`MIN_EARLY_GAP_MS`](Self::MIN_EARLY_GAP_MS) after the previous flush. The
+    /// fixed-rate grid then continues from the early flush. Returns true when the
+    /// deadline moved (the caller wakes its timer).
+    pub fn input_ready(&mut self, now_ms: u64) -> bool {
+        if !self.running {
+            return false;
+        }
+        let Some(due) = self.next_tick_due_ms else {
+            return false;
+        };
+        let earliest = self
+            .last_send_ms
+            .map_or(now_ms, |last| now_ms.max(last + Self::MIN_EARLY_GAP_MS));
+        if earliest < due {
+            self.next_tick_due_ms = Some(earliest);
+            true
+        } else {
+            false
+        }
+    }
+
     /// When [`tick`](Self::tick) next has work, or `None` while stopped.
     pub fn next_tick_due_ms(&self) -> Option<u64> {
         self.next_tick_due_ms
@@ -417,6 +443,35 @@ mod tests {
         // A long stall restarts the grid from now (no burst of catch-up ticks).
         channel.tick(&mut queue, 100);
         assert_eq!(channel.next_tick_due_ms(), Some(108));
+    }
+
+    #[test]
+    fn fresh_input_brings_the_next_flush_forward() {
+        let mut queue = FakeQueue::default();
+        let mut channel = InputChannel::new();
+        // Nothing to bring forward before the channel opens.
+        assert!(!channel.input_ready(0));
+        channel.on_open(&mut queue, 0);
+        channel.on_send_result(true);
+        channel.tick(&mut queue, 8);
+        assert_eq!(channel.next_tick_due_ms(), Some(16));
+        // Input 1 ms after a flush waits for the minimum gap, then goes early.
+        assert!(channel.input_ready(9));
+        assert_eq!(channel.next_tick_due_ms(), Some(12));
+        queue.arm();
+        let actions = channel.tick(&mut queue, 12);
+        assert!(!actions.is_empty(), "the early flush sends the new input");
+        // The grid continues from the early flush.
+        assert_eq!(channel.next_tick_due_ms(), Some(20));
+        channel.on_send_result(true);
+        // Input well after the last flush goes at once.
+        channel.tick(&mut queue, 20);
+        assert!(channel.input_ready(25));
+        assert_eq!(channel.next_tick_due_ms(), Some(25));
+        // Input once the next slot is already due changes nothing.
+        channel.tick(&mut queue, 25);
+        assert!(!channel.input_ready(33));
+        assert_eq!(channel.next_tick_due_ms(), Some(33));
     }
 
     #[test]

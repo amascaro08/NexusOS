@@ -217,6 +217,19 @@ struct PictureSettings: View {
             } footer: {
                 Text("Struggling connections get a one-tap switch to a lighter picture for that game; the next one starts at your usual quality. Getting ready connects to your console early so Remote Play starts sooner. Waking your Xbox on open means it's ready by the time you pick a game; it needs the console set to Sleep with remote features on.")
             }
+
+            Section {
+                Picker("Smoothness", selection: $model.prefs.smoothness) {
+                    Text("Lowest latency").tag("off")
+                    Text("Balanced").tag("balanced")
+                    Text("Smoothest").tag("smooth")
+                }
+                .padPicker($model.prefs.smoothness, ["off", "balanced", "smooth"])
+            } header: {
+                Text("Motion")
+            } footer: {
+                Text("Wi-Fi delivers frames unevenly, which shows as jitter. Balanced evens them out with up to one frame of delay; Smoothest allows up to three, and is gentler on a busy network. Lowest latency shows every frame the moment it arrives. Changes to how the stream recovers from loss apply from the next game.")
+            }
         }
         .navigationTitle("Picture & connection")
         .padDismissable()
