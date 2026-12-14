@@ -243,13 +243,20 @@ struct MiniConsoleCard: View {
                 .background(Theme.tile, in: .rect(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 2) {
                 Text(console.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                HStack(spacing: 6) {
-                    if console.canPlay || console.canWake {
-                        ConnectionDot(health: model.connectionHealth(console: console), size: 7)
-                    }
+                HStack(spacing: 5) {
                     Text(model.waking.contains(console.id) ? "Waking…" : console.powerLabel)
-                        .font(.caption).foregroundStyle(.secondary)
+                    if console.canPlay || console.canWake {
+                        let health = model.connectionHealth(console: console)
+                        if let word = health.level.word {
+                            Text("·")
+                            ConnectionDot(health: health, size: 6)
+                            Text(word)
+                        }
+                    }
                 }
+                .font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             }
             Spacer(minLength: 8)
             if console.canPlay {

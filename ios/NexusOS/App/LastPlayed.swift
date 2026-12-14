@@ -50,6 +50,16 @@ struct ConnectionHealth: Equatable {
     enum Level: Int, Comparable {
         case unknown, good, fair, poor
         static func < (a: Level, b: Level) -> Bool { a.rawValue < b.rawValue }
+
+        /// A word for small labels ("Good connection"), nil while unknown.
+        var word: String? {
+            switch self {
+            case .unknown: nil
+            case .good: "Good connection"
+            case .fair: "Fair connection"
+            case .poor: "Weak connection"
+            }
+        }
     }
 
     var level: Level
