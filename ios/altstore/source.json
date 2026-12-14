@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.5",
+          "buildVersion": "14",
+          "date": "2026-12-14",
+          "localizedDescription": "- **Touch controls made for GTA VI.** A layout built from the game's own control list:\n  a move stick that runs when pushed to the edge, a pad to look, and fire, aim, jump,\n  cover and weapon wheel where your thumbs rest. It loads by itself when you start\n  GTA VI from its game page; from the Xbox's Home screen, pick it once in the quick menu.\n- **Driving mode.** Tap Y to get in a car and the layout switches to pedals, a\n  handbrake and a horn on the stick. Tap Y again to get out and it switches back. If it\n  guesses wrong, tap the walk or wheel badge at the top to switch it yourself.\n- **Cloud games can switch your touch layout.** Games made for Xbox touch now tell\n  NexusOS which of their layouts to show as you play. The log notes each switch as\n  `Touch layout hint from the game`.\n- The driving controls can't be moved in the layout editor yet. B and X show plain\n  letters, because GTA VI's published controls don't say which one reloads.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.5/NexusOS-iOS-v0.6.5.ipa",
+          "size": 6796192,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.4",
           "buildVersion": "13",
           "date": "2026-12-14",
