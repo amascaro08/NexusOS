@@ -67,7 +67,7 @@ struct ResumeHeroCard: View {
                 Text(last.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 HStack(spacing: 8) {
                     ConnectionDot(health: health)
-                    Text("\(health.text) · \(model.prefs.smoothnessLabel)")
+                    Text("\(health.text) · \(model.prefs.smoothnessLabel)\(model.prefs.frameRate == 30 ? " · 30 fps" : "")")
                         .lineLimit(1)
                 }
                 .font(.footnote.weight(.medium))

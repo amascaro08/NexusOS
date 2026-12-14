@@ -27,7 +27,7 @@ pub enum Smoothness {
     /// Up to about one frame of cushion.
     #[default]
     Balanced,
-    /// Up to about three frames of cushion.
+    /// Enough cushion to ride out short Wi-Fi pauses (up to about 120 ms).
     Smooth,
 }
 
@@ -54,7 +54,33 @@ impl Smoothness {
         match self {
             Self::Off => 0.0,
             Self::Balanced => 17.0,
-            Self::Smooth => 50.0,
+            Self::Smooth => 120.0,
+        }
+    }
+
+    /// Recent arrivals (frames) the cushion is measured over.
+    fn window(self) -> usize {
+        match self {
+            Self::Smooth => SMOOTH_WINDOW,
+            _ => WINDOW,
+        }
+    }
+
+    /// The share of those arrivals the cushion covers. Smoothest covers all of them,
+    /// because a pause once a second is only about one frame in sixty.
+    fn quantile(self) -> f64 {
+        match self {
+            Self::Smooth => 1.0,
+            _ => CUSHION_QUANTILE,
+        }
+    }
+
+    /// More frames than this waiting means the schedule is wrong: release them all.
+    /// Smoothest holds up to a tenth of a second of pictures on purpose.
+    fn max_queued(self) -> usize {
+        match self {
+            Self::Smooth => 12,
+            _ => MAX_QUEUED,
         }
     }
 }
@@ -63,6 +89,10 @@ impl Smoothness {
 const TICKS_PER_MS: f64 = 90.0;
 /// Arrival history kept for the base delay and the cushion (about two seconds at 60 fps).
 const WINDOW: usize = 120;
+/// Smoothest's history: about five seconds, so pauses a second or more apart all count.
+const SMOOTH_WINDOW: usize = 300;
+/// An arrival gap this long between pictures counts as a pause in the summary.
+const PAUSE_MS: f64 = 50.0;
 /// Samples needed before the cushion is trusted; until then frames go straight through.
 const WARMUP: usize = 12;
 /// A timestamp jump or an arrival pause beyond these starts the timing afresh.
@@ -94,6 +124,13 @@ pub struct Pacer<T> {
     pub added_ms_sum: f64,
     pub added_ms_max: f64,
     pub flushed: u64,
+    /// Arrival pauses longer than [`PAUSE_MS`] since the last summary, the longest,
+    /// and the time between the first and the last (for how regular they are).
+    pub pauses: u64,
+    pub pause_max_ms: f64,
+    pause_first_ms: Option<f64>,
+    pause_last_ms: f64,
+    last_seen_ms: Option<f64>,
 }
 
 impl<T> Default for Pacer<T> {
@@ -103,14 +140,19 @@ impl<T> Default for Pacer<T> {
             last_rtp: None,
             media_ms: 0.0,
             last_arrival_ms: None,
-            offsets: VecDeque::with_capacity(WINDOW),
-            scratch: Vec::with_capacity(WINDOW),
+            offsets: VecDeque::with_capacity(SMOOTH_WINDOW),
+            scratch: Vec::with_capacity(SMOOTH_WINDOW),
             queue: VecDeque::new(),
             last_due_ms: f64::MIN,
             paced: 0,
             added_ms_sum: 0.0,
             added_ms_max: 0.0,
             flushed: 0,
+            pauses: 0,
+            pause_max_ms: 0.0,
+            pause_first_ms: None,
+            pause_last_ms: 0.0,
+            last_seen_ms: None,
         }
     }
 }
@@ -158,6 +200,9 @@ impl<T> Pacer<T> {
     /// data with no picture timing (parameter sets on their own), which keeps its place
     /// in line but is otherwise due at once.
     pub fn push(&mut self, now_ms: f64, rtp: Option<u32>, value: T) {
+        if rtp.is_some() {
+            self.note_arrival(now_ms);
+        }
         let due_ms = match (self.smoothness, rtp) {
             (Smoothness::Off, _) | (_, None) => now_ms,
             (smoothness, Some(rtp)) => self.schedule(now_ms, rtp, smoothness),
@@ -172,7 +217,7 @@ impl<T> Pacer<T> {
             self.added_ms_max = self.added_ms_max.max(added);
         }
         self.queue.push_back(Item { due_ms, value });
-        if self.queue.len() > MAX_QUEUED {
+        if self.queue.len() > self.smoothness.max_queued() {
             // Something is off (a stall, a clock jump): never let pictures pile up.
             self.flushed += 1;
             for item in &mut self.queue {
@@ -181,6 +226,38 @@ impl<T> Pacer<T> {
             self.last_due_ms = now_ms;
             self.restart_timing();
         }
+    }
+
+    fn note_arrival(&mut self, now_ms: f64) {
+        if let Some(last) = self.last_seen_ms {
+            let gap = now_ms - last;
+            if gap > PAUSE_MS && gap <= IDLE_RESET_MS {
+                self.pauses += 1;
+                self.pause_max_ms = self.pause_max_ms.max(gap);
+                self.pause_first_ms.get_or_insert(now_ms);
+                self.pause_last_ms = now_ms;
+            }
+        }
+        self.last_seen_ms = Some(now_ms);
+    }
+
+    /// Average time between arrival pauses since the last summary, when there were two
+    /// or more (about 1000 means once a second).
+    pub fn pause_every_ms(&self) -> Option<f64> {
+        let first = self.pause_first_ms?;
+        (self.pauses >= 2).then(|| (self.pause_last_ms - first) / (self.pauses - 1) as f64)
+    }
+
+    /// Clears the counters the summary reports.
+    pub fn clear_summary(&mut self) {
+        self.paced = 0;
+        self.added_ms_sum = 0.0;
+        self.added_ms_max = 0.0;
+        self.flushed = 0;
+        self.pauses = 0;
+        self.pause_max_ms = 0.0;
+        self.pause_first_ms = None;
+        self.pause_last_ms = 0.0;
     }
 
     fn schedule(&mut self, now_ms: f64, rtp: u32, smoothness: Smoothness) -> f64 {
@@ -205,7 +282,7 @@ impl<T> Pacer<T> {
         self.last_arrival_ms = Some(now_ms);
 
         let offset = now_ms - self.media_ms;
-        if self.offsets.len() == WINDOW {
+        while self.offsets.len() >= smoothness.window() {
             self.offsets.pop_front();
         }
         self.offsets.push_back(offset);
@@ -219,7 +296,7 @@ impl<T> Pacer<T> {
         self.scratch.clear();
         self.scratch.extend(self.offsets.iter().map(|o| o - base));
         self.scratch.sort_by(f64::total_cmp);
-        let index = ((self.scratch.len() - 1) as f64 * CUSHION_QUANTILE).round() as usize;
+        let index = ((self.scratch.len() - 1) as f64 * smoothness.quantile()).round() as usize;
         let cushion = self.scratch[index].clamp(0.0, smoothness.max_cushion_ms());
         let due = self.media_ms + base + cushion;
         // Late (or the cushion shrank): show it now. Never hold beyond the setting's cap.
@@ -274,7 +351,32 @@ struct State {
     stop: bool,
     spare: Vec<Vec<u8>>,
     last_summary_ms: f64,
+    /// Pictures since the last summary, and how many were far smaller than usual. A
+    /// 30 fps game in a 60 fps stream shows up as about half small (repeated) frames.
+    frames: u64,
+    small_frames: u64,
+    size_avg: f64,
 }
+
+impl State {
+    fn note_size(&mut self, len: usize) {
+        let len = len as f64;
+        self.frames += 1;
+        if self.size_avg > 0.0 && len < self.size_avg * SMALL_FRAME_SHARE {
+            self.small_frames += 1;
+        } else {
+            // Track the size of ordinary pictures only, so repeats don't drag it down.
+            self.size_avg = if self.size_avg == 0.0 {
+                len
+            } else {
+                self.size_avg + (len - self.size_avg) / 32.0
+            };
+        }
+    }
+}
+
+/// A picture under this share of the usual size counts as a small (likely repeated) one.
+const SMALL_FRAME_SHARE: f64 = 0.15;
 
 /// Pacing summary in the log at most this often.
 const SUMMARY_EVERY_MS: f64 = 10_000.0;
@@ -291,6 +393,9 @@ impl FramePacing {
                     stop: false,
                     spare: Vec::new(),
                     last_summary_ms: 0.0,
+                    frames: 0,
+                    small_frames: 0,
+                    size_avg: 0.0,
                 }),
                 wake: Condvar::new(),
                 deliver: Box::new(deliver),
@@ -318,6 +423,9 @@ impl FramePacing {
         let mut state = self.shared.state.lock();
         if state.stop {
             return;
+        }
+        if rtp.is_some() {
+            state.note_size(au.len());
         }
         if state.pacer.smoothness() == Smoothness::Off
             && state.pacer.queued() == 0
@@ -399,8 +507,10 @@ fn run(shared: &Shared) {
         }
         if now - state.last_summary_ms >= SUMMARY_EVERY_MS {
             state.last_summary_ms = now;
+            let state = &mut *state;
             let pacer = &mut state.pacer;
-            if pacer.paced > 0 || pacer.flushed > 0 {
+            if pacer.paced > 0 || pacer.flushed > 0 || pacer.pauses > 0 {
+                let every = pacer.pause_every_ms().map_or(0.0, f64::round);
                 tracing::info!(
                     target: "Video",
                     smoothness = pacer.smoothness().id(),
@@ -408,13 +518,17 @@ fn run(shared: &Shared) {
                     added_avg_ms = format_args!("{:.1}", pacer.added_ms_sum / pacer.paced.max(1) as f64),
                     added_max_ms = format_args!("{:.1}", pacer.added_ms_max),
                     backlog_flushes = pacer.flushed,
+                    arrival_pauses = pacer.pauses,
+                    pause_max_ms = format_args!("{:.0}", pacer.pause_max_ms),
+                    pause_every_ms = every,
+                    small_frames = state.small_frames,
+                    frames = state.frames,
                     "frame pacing summary"
                 );
-                pacer.paced = 0;
-                pacer.added_ms_sum = 0.0;
-                pacer.added_ms_max = 0.0;
-                pacer.flushed = 0;
+                pacer.clear_summary();
             }
+            state.small_frames = 0;
+            state.frames = 0;
         }
         match state.pacer.next_due_ms() {
             Some(due) => {
@@ -503,6 +617,114 @@ mod tests {
         assert!(p.added_ms_max <= Smoothness::Balanced.max_cushion_ms() + 0.01);
     }
 
+    /// Runs `arrivals` (time, frame) through a pacer on a 0.25 ms clock and returns the
+    /// release times in order.
+    fn simulate(p: &mut Pacer<u32>, mut arrivals: Vec<(f64, u32)>, until: f64) -> Vec<(f64, u32)> {
+        arrivals.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = Vec::new();
+        let mut t = 0.0;
+        let mut next = 0;
+        while t < until {
+            while next < arrivals.len() && arrivals[next].0 <= t {
+                let (_, i) = arrivals[next];
+                p.push(t, Some(i * FRAME_TICKS), i);
+                next += 1;
+            }
+            while let Some(v) = p.pop_due(t) {
+                out.push((t, v));
+            }
+            t += 0.25;
+        }
+        out
+    }
+
+    /// 60 fps where the network stops for 100 ms once a second, then delivers what it
+    /// held all at once (what the 0.6.2 log shows on the iPad).
+    fn pause_every_second(frames: u32) -> Vec<(f64, u32)> {
+        (0..frames)
+            .map(|i| {
+                let ideal = f64::from(i) * 1000.0 / 60.0 + 3.0;
+                let in_second = ideal % 1000.0;
+                let second = (ideal / 1000.0).floor() * 1000.0;
+                // Frames due in [500, 600) of each second all arrive at 600.
+                if (500.0..600.0).contains(&in_second) {
+                    (second + 600.0, i)
+                } else {
+                    (ideal, i)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn smoothest_rides_out_a_pause_once_a_second() {
+        let mut p = Pacer::default();
+        p.set_smoothness(Smoothness::Smooth);
+        let out = simulate(&mut p, pause_every_second(600), 10_500.0);
+        assert_eq!(
+            out.iter().map(|o| o.1).collect::<Vec<_>>(),
+            (0..600).collect::<Vec<_>>()
+        );
+        // Once a pause has been seen (after the first second) motion stays even.
+        let settled: Vec<&(f64, u32)> = out.iter().filter(|o| o.0 > 1700.0).collect();
+        for w in settled.windows(2) {
+            let gap = w[1].0 - w[0].0;
+            assert!((gap - 16.67).abs() < 2.0, "uneven gap {gap} at {}", w[1].0);
+        }
+        assert!(p.added_ms_max <= Smoothness::Smooth.max_cushion_ms() + 0.01);
+    }
+
+    #[test]
+    fn balanced_cannot_hide_a_long_pause_but_counts_it() {
+        let mut p = Pacer::default();
+        let out = simulate(&mut p, pause_every_second(600), 10_500.0);
+        let longest = out
+            .windows(2)
+            .filter(|w| w[0].0 > 1700.0)
+            .map(|w| w[1].0 - w[0].0)
+            .fold(0.0, f64::max);
+        assert!(
+            longest > 60.0,
+            "balanced should still show the pause ({longest})"
+        );
+        // Nine full pauses after the first second, about a second apart.
+        assert!(p.pauses >= 9, "pauses {}", p.pauses);
+        assert!(p.pause_max_ms >= 95.0);
+        let every = p.pause_every_ms().unwrap();
+        assert!((every - 1000.0).abs() < 20.0, "pause every {every}");
+        p.clear_summary();
+        assert_eq!(p.pauses, 0);
+        assert_eq!(p.pause_every_ms(), None);
+    }
+
+    #[test]
+    fn repeated_frames_are_counted_as_small() {
+        let mut state = State {
+            pacer: Pacer::default(),
+            delivering: false,
+            thread_started: false,
+            stop: false,
+            spare: Vec::new(),
+            last_summary_ms: 0.0,
+            frames: 0,
+            small_frames: 0,
+            size_avg: 0.0,
+        };
+        // A 30 fps game in a 60 fps stream: a real picture, then a tiny repeat.
+        for i in 0..120 {
+            state.note_size(if i % 2 == 0 { 40_000 } else { 300 });
+        }
+        assert_eq!(state.frames, 120);
+        assert_eq!(state.small_frames, 60);
+        // Ordinary size variation is not mistaken for repeats.
+        state.frames = 0;
+        state.small_frames = 0;
+        for i in 0..120 {
+            state.note_size(30_000 + (i % 7) * 4_000);
+        }
+        assert_eq!(state.small_frames, 0);
+    }
+
     #[test]
     fn a_late_frame_goes_straight_through_and_holds_nothing_back() {
         let mut p = Pacer::default();
@@ -544,14 +766,15 @@ mod tests {
             p.push(now, Some(i * FRAME_TICKS), i);
             while p.pop_due(now + 200.0).is_some() {}
         }
-        // Nobody drains for a while: five more frames pile up.
+        // Nobody drains for a while: more frames pile up than Smoothest ever holds.
         let now = 2000.0;
-        for i in 40..45u32 {
+        let extra = Smoothness::Smooth.max_queued() as u32 + 1;
+        for i in 40..40 + extra {
             p.push(now, Some(i * FRAME_TICKS), i);
         }
         assert_eq!(p.flushed, 1);
         let released: Vec<u32> = std::iter::from_fn(|| p.pop_due(now)).collect();
-        assert_eq!(released, vec![40, 41, 42, 43, 44]);
+        assert_eq!(released, (40..40 + extra).collect::<Vec<_>>());
     }
 
     #[test]

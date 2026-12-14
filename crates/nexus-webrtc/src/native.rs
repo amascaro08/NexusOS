@@ -66,6 +66,42 @@ struct Worker {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
+/// How often the stall probe wakes, and how late a wake-up must be to count.
+const PROBE_EVERY: Duration = Duration::from_millis(50);
+const PROBE_LATE: Duration = Duration::from_millis(40);
+const PROBE_REPORT: Duration = Duration::from_secs(10);
+
+/// Every packet, data channel and timer of a session runs on this one thread, so
+/// anything that holds it up delays video arrival exactly like a network pause would.
+/// This notes when the thread itself was held up, so a log tells the two apart.
+async fn stall_probe() {
+    let mut stalls = 0u32;
+    let mut longest = Duration::ZERO;
+    let mut since = std::time::Instant::now();
+    loop {
+        let asked = std::time::Instant::now();
+        tokio::time::sleep(PROBE_EVERY).await;
+        let late = asked.elapsed().saturating_sub(PROBE_EVERY);
+        if late > PROBE_LATE {
+            stalls += 1;
+            longest = longest.max(late);
+        }
+        if since.elapsed() >= PROBE_REPORT {
+            if stalls > 0 {
+                tracing::info!(
+                    target: LOG,
+                    stalls,
+                    longest_ms = longest.as_millis() as u64,
+                    "network thread was held up"
+                );
+            }
+            stalls = 0;
+            longest = Duration::ZERO;
+            since = std::time::Instant::now();
+        }
+    }
+}
+
 impl Worker {
     fn new() -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -78,7 +114,10 @@ impl Worker {
             .name("webrtc".into())
             .spawn(move || {
                 runtime.block_on(async {
-                    let _ = stopped.await;
+                    tokio::select! {
+                        _ = stopped => {}
+                        () = stall_probe() => {}
+                    }
                 });
                 runtime.shutdown_timeout(Duration::from_secs(2));
             })

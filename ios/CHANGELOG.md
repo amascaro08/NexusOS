@@ -2,7 +2,7 @@
 
 The in-app updater shows the section for each version. Newest first.
 
-## Unreleased
+## 0.6.3
 
 - **Home comes alive.** The background takes its colours from the game you played
   last and drifts slowly behind everything. It pauses in Low Power Mode, during a game
@@ -21,6 +21,17 @@ The in-app updater shows the section for each version. Newest first.
 - **Connection check before you play.** A green, amber or red dot on each Xbox, on the
   Jump back in card and on game pages, from your network now and how your last session
   on this network went.
+- **Smoothest now hides short Wi-Fi pauses.** Some Wi-Fi networks stop delivering for
+  about a tenth of a second at a time, often once a second, which shows as a regular
+  hitch that a frame of cushion can't cover. *Smoothest* now holds back enough
+  (up to about 120 ms) to play straight through those pauses, at the cost of slower
+  response. *Balanced* is unchanged.
+- **30 fps option.** Settings, Picture & connection, Motion has a **Frame rate** choice.
+  For a game that runs at 30 fps, asking the Xbox for 30 looks the same and halves what
+  the Wi-Fi has to carry. Applies from the next game.
+- **Clearer logs for jitter.** The log now notes how often video stopped arriving and
+  for how long, how many frames were repeats (a 30 fps game in a 60 fps stream), and
+  whether NexusOS itself held anything up, so the cause of a hitch is easier to tell.
 
 ## 0.6.2
 

@@ -422,6 +422,10 @@ impl Inner {
                 if let Some(v) = command.get("dualStackFirst").and_then(Value::as_bool) {
                     s.home_dual_stack_first = v;
                 }
+                if let Some(v) = command.get("frameRate").and_then(Value::as_u64) {
+                    // The console fixes the rate when a stream starts: 30 or 60.
+                    s.preferred_frame_rate = if v <= 30 { 30 } else { 60 };
+                }
                 if let Some(v) = command.get("hud").and_then(Value::as_bool) {
                     s.hud_enabled = v;
                 }
