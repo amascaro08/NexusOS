@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.2",
+          "buildVersion": "11",
+          "date": "2026-12-14",
+          "localizedDescription": "- **Smoother picture on Wi-Fi.** Frames used to go on screen the moment they arrived,\n  so Wi-Fi's uneven delivery (two frames together, then a gap) showed as jitter. A new\n  **Smoothness** setting (Settings, Picture & connection, Motion) evens them out:\n  *Balanced*, the default, adds at most one frame of delay and only as much as the\n  network needs; *Smoothest* allows up to three; *Lowest latency* is the old behaviour.\n- **Calmer recovery from Wi-Fi loss.** When packets go missing, NexusOS asks your Xbox\n  to resend them. It used to ask again every 40 ms, so during a burst of loss the Xbox\n  sent the same packets several times over a link that was already struggling. With\n  Balanced or Smoothest it now waits longer between each repeat, and the stream's\n  bitrate backs off and recovers more gradually instead of jumping straight back to\n  the maximum.\n- **Less input lag.** Controller input used to wait for the next 8 ms send slot; it now\n  goes out as soon as it changes.\n- **Use the app with a controller.** With an Xbox, DualSense or other controller\n  connected, the D-pad or left stick moves a green focus ring around the menus, A\n  selects and B goes back. LB and RB switch tabs, the Xbox button goes to Home, Menu\n  opens Settings, X adds the focused game to your favourites and Y opens Search.\n  Pickers and sliders change with left and right. Touching the screen hides the ring.\n- **Quick menu from the controller while playing.** Press View and Menu together to\n  open the quick menu and again to close it. The game gets no input while the menu\n  (or the mini player) has the controller.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.2/NexusOS-iOS-v0.6.2.ipa",
+          "size": 6637699,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.1",
           "buildVersion": "10",
           "date": "2026-12-12",
