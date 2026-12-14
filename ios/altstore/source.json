@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.4",
+          "buildVersion": "13",
+          "date": "2026-12-14",
+          "localizedDescription": "- **Game Mode.** NexusOS now tells iPadOS and iOS that it's a game, so Game Mode can\n  turn on while you play full screen. It cuts background work and lowers Bluetooth\n  controller latency.\n- **Video traffic marked as interactive video.** The stream's network sockets now ask\n  iOS for the interactive-video class (as Moonlight does), and the threads that handle\n  packets run at the highest priority. The aim is to stop the iPad's Wi-Fi from taking\n  the regular ~100 ms naps seen in 0.6.2 and 0.6.3 logs. The log says\n  `video sockets marked as interactive video` when it took effect.\n- **Frame rate note.** An Xbox at home can ignore the 30 fps request and keep sending\n  60; the setting now says so.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.4/NexusOS-iOS-v0.6.4.ipa",
+          "size": 6774093,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.3",
           "buildVersion": "12",
           "date": "2026-12-14",
