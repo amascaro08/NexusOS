@@ -2,6 +2,14 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.4
+
+- **Game Mode.** NexusOS now tells iPadOS and iOS that it's a game, so Game Mode can
+  turn on while you play full screen. It cuts background work and lowers Bluetooth
+  controller latency.
+- **Frame rate note.** An Xbox at home can ignore the 30 fps request and keep sending
+  60; the setting now says so.
+
 ## 0.6.3
 
 - **Home comes alive.** The background takes its colours from the game you played
