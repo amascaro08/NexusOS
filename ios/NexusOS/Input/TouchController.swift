@@ -21,6 +21,8 @@ struct TouchController: UIViewRepresentable {
     var dedicated = false
     var editing = false
     var selected: String?
+    /// The latest layout hint from the game (Xbox touch layout switching).
+    var hint: TouchHint?
     var onSelect: (String?) -> Void = { _ in }
     var onEdit: (TouchLayout) -> Void = { _ in }
 
@@ -44,6 +46,7 @@ struct TouchController: UIViewRepresentable {
         view.editing = editing
         view.selected = selected
         view.layout = layout
+        if let hint { view.apply(hint) }
     }
 }
 
@@ -212,6 +215,7 @@ final class TouchPadView: UIView {
 
     var onSelect: (String?) -> Void = { _ in }
     var onEdit: (TouchLayout) -> Void = { _ in }
+    private var lastHint = -1
     var layout: TouchLayout = .standard { didSet { if layout != oldValue { rebuild(oldValue) } } }
     var controlAlpha: CGFloat = 0.55 { didSet { if controlAlpha != oldValue { applyAlpha() } } }
     var userScale: CGFloat = 1 { didSet { if userScale != oldValue { setNeedsLayout() } } }
@@ -250,6 +254,7 @@ final class TouchPadView: UIView {
         if old?.id != layout.id {
             releaseAll()
             toggledLayers = []
+            lastHint = -1
         }
         let ids = Set(layout.controls.map(\.id))
         for (id, v) in views where !ids.contains(id) {
@@ -438,11 +443,12 @@ final class TouchPadView: UIView {
             case .dpad:
                 engageDpad(c, at: p)
             case .button:
-                // Roll across the face buttons without lifting.
+                // Roll across the face buttons without lifting. Rolling onto a button
+                // presses it but doesn't switch modes.
                 if c.isFace, !c.spec.toggle, let other = control(at: p), other !== c, other.isFace {
                     release(c)
                     owners[id] = other
-                    press(other)
+                    press(other, switching: false)
                 }
             }
         }
@@ -507,7 +513,10 @@ final class TouchPadView: UIView {
         recompute()
     }
 
-    private func press(_ c: PadControl) {
+    private func press(_ c: PadControl, switching: Bool = true) {
+        if switching, let flips = c.spec.flips, !flips.isEmpty {
+            switchModes(flips)
+        }
         let isTrigger = c.spec.actions.contains { $0.hasSuffix("Trigger") }
         if c.spec.toggle {
             // A toggle latches until tapped again (layers and buttons alike).
@@ -530,6 +539,36 @@ final class TouchPadView: UIView {
         c.pressed = true
         hold(c, actions: true)
         buzz(isTrigger ? medium : light)
+    }
+
+    // MARK: Modes
+
+    /// Turns each mode on, or off when it is on. Modes exclude each other: turning one
+    /// on turns the others off.
+    private func switchModes(_ flips: [String]) {
+        for mode in flips {
+            if toggledLayers.remove(mode) == nil {
+                toggledLayers.subtract(layout.modes)
+                toggledLayers.insert(mode)
+            }
+        }
+        refreshVisible()
+        buzz(medium)
+    }
+
+    /// A layout hint from the game: the mode it names (by name or by the layout's
+    /// `hints`), or the base layout for its default or a layout this one has no mode
+    /// for. Asking to hide is ignored; the player decides whether controls show.
+    func apply(_ hint: TouchHint) {
+        guard hint.seq != lastHint, !editing else { return }
+        lastHint = hint.seq
+        let modes = layout.modes
+        guard !modes.isEmpty, hint.action != .hide else { return }
+        let target = hint.action == .show ? layout.mode(forHint: hint.layoutId) : nil
+        let next = toggledLayers.subtracting(modes).union(target.map { [$0] } ?? [])
+        guard next != toggledLayers else { return }
+        toggledLayers = next
+        refreshVisible()
     }
 
     /// A quick tap on a stick: its actions pulse (L3/R3 by default; TAK tap actions

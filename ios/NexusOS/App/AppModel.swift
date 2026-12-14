@@ -331,6 +331,10 @@ final class AppModel: ObservableObject {
     @Published var videoSize: CGSize = .zero
     /// Estimated wait in the cloud queue (seconds), while waiting.
     @Published var queueSeconds = 0
+    /// The game's latest touch layout hint (only sent while touch input is reported on).
+    @Published var touchHint: TouchHint?
+    private var touchHintSeq = 0
+    private var touchInputReported = false
     /// The player is shrunk to a corner while browsing.
     @Published var minimized = false
     /// An external display (or AirPlay) is showing the stream.
@@ -865,6 +869,15 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Tells the game whether on-screen touch controls are in use. On only while the
+    /// layout has modes a game can switch: some games built for touch change their own
+    /// interface when told touch is on, which would be wrong for any other layout.
+    func reportTouchInput(_ enabled: Bool) {
+        guard enabled != touchInputReported else { return }
+        touchInputReported = enabled
+        engine?.send(["cmd": "touchInput", "enabled": enabled])
+    }
+
     /// Saves a still of the stream to Photos.
     func screenshot() {
         renderer.capture { [weak self] image in
@@ -1200,7 +1213,13 @@ final class AppModel: ObservableObject {
             } else {
                 exportedLog = nil
             }
+        case "touchHint":
+            touchHintSeq += 1
+            touchHint = TouchHint(seq: touchHintSeq,
+                                  action: TouchHint.Action(rawValue: event.str("action")) ?? .default,
+                                  layoutId: event.str("layoutId"))
         case "streamEnded":
+            touchHint = nil
             renderer.reset()
             rumble.stopAll()
         case "rumble":

@@ -144,8 +144,9 @@ struct GameDetailView: View {
 
     /// Which touch layout will appear without a controller.
     private var inputNote: some View {
-        let layout = layouts.active(for: "game.\(game.id)")
+        let layout = layouts.active(for: "game.\(game.id)", game: game)
         let text: String = switch layout.source {
+        case .researched: "A touch layout made for this game will appear. It switches as you play, like on foot and driving."
         case .community: "Touch layout made for this game\(layout.author.isEmpty ? "" : " by \(layout.author)") will appear."
         case .custom: "Your own touch layout for this game will appear."
         case .builtin: game.touchReady

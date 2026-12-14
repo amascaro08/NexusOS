@@ -43,6 +43,9 @@ pub struct MessageChannel {
     has_sent_dimensions: bool,
     last_sent_dimensions: StreamDimensions,
     id_state: u64,
+    /// NexusOS: whether the client reports on-screen touch input. Games built for
+    /// touch only send layout hints (`/streaming/touchcontrols/...`) while it is on.
+    touch_input_enabled: bool,
 }
 
 impl Default for MessageChannel {
@@ -73,6 +76,9 @@ impl MessageChannel {
         "/streaming/sessionLifetimeManagement/serverInitiatedDisconnect";
     pub const TARGET_SHOW_MESSAGE_DIALOG: &'static str =
         "/streaming/systemUi/messages/ShowMessageDialog";
+    /// NexusOS: prefix of the touch layout hints a game sends while it streams
+    /// (`showlayoutv2`, `showtitledefault`, `hide`).
+    pub const TARGET_TOUCH_CONTROLS_PREFIX: &'static str = "/streaming/touchcontrols/";
 
     const KIND: DataChannelKind = DataChannelKind::Message;
 
@@ -90,6 +96,7 @@ impl MessageChannel {
             has_sent_dimensions: false,
             last_sent_dimensions: StreamDimensions::default(),
             id_state: entropy_seed(),
+            touch_input_enabled: false,
         }
     }
 
@@ -114,6 +121,29 @@ impl MessageChannel {
         self.capability_height = height;
         self.capability_bitrate_kbps = max_bitrate_kbps;
         self.capability_fps = fps;
+    }
+
+    /// NexusOS: reports whether on-screen touch input is in use. Before the handshake
+    /// completes this only sets what the initial configuration says; afterwards a
+    /// change is sent straight away.
+    pub fn set_touch_input_enabled(&mut self, enabled: bool) -> Vec<ChannelAction> {
+        let mut actions = Vec::new();
+        if self.touch_input_enabled == enabled {
+            return actions;
+        }
+        self.touch_input_enabled = enabled;
+        if self.handshake_completed {
+            self.push_generated_message(
+                Self::TARGET_TOUCH_INPUT_ENABLED_CHANGED,
+                &json!({"touchInputEnabled": enabled}),
+                &mut actions,
+            );
+        }
+        actions
+    }
+
+    pub fn touch_input_enabled(&self) -> bool {
+        self.touch_input_enabled
     }
 
     /// `onChannelOpen`: sends the Handshake once per lifecycle.
@@ -224,7 +254,7 @@ impl MessageChannel {
         );
         self.push_generated_message(
             Self::TARGET_TOUCH_INPUT_ENABLED_CHANGED,
-            &json!({"touchInputEnabled": false}),
+            &json!({"touchInputEnabled": self.touch_input_enabled}),
             actions,
         );
         // Rich capability block: without it the service falls back to minimal
@@ -374,6 +404,45 @@ fn entropy_seed() -> u64 {
 }
 
 /// `object.value(key).toString()`: "" for a missing or non-string value.
+/// NexusOS: a touch layout hint from the game (`XGameStreamingShowTouchControlLayout`
+/// and friends), read from a `/streaming/touchcontrols/...` message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TouchControlsHint {
+    /// Show the game's layout with this id (for example "Driving").
+    Show(String),
+    /// Show the game's default layout.
+    Default,
+    /// The game asked for the touch controls to be hidden.
+    Hide,
+}
+
+impl TouchControlsHint {
+    /// Parses a message channel envelope. `None` for any other target.
+    pub fn parse(target: &str, payload: &str) -> Option<Self> {
+        let command = target.strip_prefix(MessageChannel::TARGET_TOUCH_CONTROLS_PREFIX)?;
+        match command.to_ascii_lowercase().as_str() {
+            "hide" => Some(Self::Hide),
+            "showtitledefault" => Some(Self::Default),
+            c if c.starts_with("showlayout") => {
+                let envelope: Value = serde_json::from_str(payload).ok()?;
+                let content = envelope.get("content")?;
+                // The content is JSON in a string; accept an object too.
+                let content = match content {
+                    Value::String(text) => serde_json::from_str::<Value>(text).ok()?,
+                    other => other.clone(),
+                };
+                let id = json_string(&content, "layoutId").trim();
+                if id.is_empty() {
+                    Some(Self::Default)
+                } else {
+                    Some(Self::Show(id.to_owned()))
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 fn json_string<'a>(object: &'a Value, key: &str) -> &'a str {
     object.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -841,6 +910,54 @@ mod tests {
                 r#"{"content":"","cv":"","id":"4","type":"TransactionComplete"}"#,
                 r#"{"content":"","cv":"","id":"5","type":"TransactionComplete"}"#,
             ]
+        );
+    }
+
+    #[test]
+    fn touch_input_enabled_goes_in_the_initial_config_and_later_changes() {
+        let mut channel = MessageChannel::default().with_seed(1);
+        // Before the handshake: nothing is sent, the initial config carries it.
+        assert!(channel.set_touch_input_enabled(true).is_empty());
+        channel.on_channel_open();
+        let actions = channel.on_text_message(r#"{"type":"HandshakeAck"}"#);
+        assert!(
+            texts(&actions)
+                .iter()
+                .any(|t| t.contains(r#"{\"touchInputEnabled\":true}"#)
+                    && t.contains("touchinputenabledchanged"))
+        );
+        // After it: a change is sent once, a repeat is not.
+        let off = channel.set_touch_input_enabled(false);
+        assert_eq!(off.len(), 1);
+        assert!(texts(&off)[0].contains(r#"{\"touchInputEnabled\":false}"#));
+        assert!(channel.set_touch_input_enabled(false).is_empty());
+        assert!(!channel.touch_input_enabled());
+    }
+
+    #[test]
+    fn touch_controls_hints_parse() {
+        let show = r#"{"content":"{\"layoutId\":\"Driving\"}","target":"/streaming/touchcontrols/showlayoutv2","type":"Message"}"#;
+        assert_eq!(
+            TouchControlsHint::parse("/streaming/touchcontrols/showlayoutv2", show),
+            Some(TouchControlsHint::Show("Driving".to_owned()))
+        );
+        let empty = r#"{"content":"{\"layoutId\":\"\"}","target":"/streaming/touchcontrols/showlayoutv2","type":"Message"}"#;
+        assert_eq!(
+            TouchControlsHint::parse("/streaming/touchcontrols/showlayoutv2", empty),
+            Some(TouchControlsHint::Default)
+        );
+        assert_eq!(
+            TouchControlsHint::parse("/streaming/touchcontrols/showtitledefault", "{}"),
+            Some(TouchControlsHint::Default)
+        );
+        assert_eq!(
+            TouchControlsHint::parse("/streaming/touchcontrols/hide", ""),
+            Some(TouchControlsHint::Hide)
+        );
+        assert_eq!(TouchControlsHint::parse("/streaming/titleinfo", "{}"), None);
+        assert_eq!(
+            TouchControlsHint::parse("/streaming/touchcontrols/showlayoutv2", "not json"),
+            None
         );
     }
 }

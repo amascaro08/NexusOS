@@ -40,20 +40,24 @@ final class TouchLayoutStore: ObservableObject {
 
     func hasCommunityLayout(_ game: Game) -> Bool { communityProducts.contains(game.productId) }
 
-    /// Everything offered for a game: presets, community, custom.
-    func available(for key: String) -> [TouchLayout] {
+    /// Everything offered for a game: presets, layouts researched for it, community,
+    /// custom. On a console stream the game isn't known, so every researched layout
+    /// is offered.
+    func available(for key: String, game: Game? = nil) -> [TouchLayout] {
         var list = TouchLayout.builtins
+        list += TouchLayout.researched.filter { key == "console" || $0.isMade(for: game) }
         list += layouts[key, default: []]
         if let custom = custom(for: key) { list.append(custom) }
         return list
     }
 
-    /// The layout in use: the player's choice, else their custom layout, else the
-    /// game's community layout, else Standard.
-    func active(for key: String) -> TouchLayout {
-        let list = available(for: key)
+    /// The layout in use: the player's choice, else their custom layout, else one
+    /// researched for the game, else the game's community layout, else Standard.
+    func active(for key: String, game: Game? = nil) -> TouchLayout {
+        let list = available(for: key, game: game)
         if let id = choices[key], let chosen = list.first(where: { $0.id == id }) { return chosen }
         return list.first { $0.source == .custom }
+            ?? list.first { $0.source == .researched && $0.isMade(for: game) }
             ?? list.first { $0.source == .community }
             ?? .standard
     }

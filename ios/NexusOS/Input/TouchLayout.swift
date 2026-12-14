@@ -43,6 +43,11 @@ struct TouchControl: Codable, Hashable, Identifiable {
     /// Controls in an active layer replace base controls in the same slot.
     var slot: String?
     var hidden = false
+    /// Modes this control switches on or off when tapped, on top of what it presses.
+    /// A mode is a layer that stays on until switched again: the button that gets into
+    /// a car also switches the layout to driving. A control with no actions only
+    /// switches (the mode badge, for when the layout guessed wrong).
+    var flips: [String]?
 }
 
 /// Tilt aiming read from the gyroscope.
@@ -54,7 +59,7 @@ struct GyroSpec: Codable, Hashable {
 }
 
 struct TouchLayout: Codable, Hashable, Identifiable {
-    enum Source: String, Codable { case builtin, community, custom }
+    enum Source: String, Codable { case builtin, researched, community, custom }
 
     var id: String
     var name: String
@@ -65,6 +70,37 @@ struct TouchLayout: Codable, Hashable, Identifiable {
     var gyro: GyroSpec?
     /// Gyro switched on by a layer.
     var layerGyro: [String: GyroSpec] = [:]
+    /// Games a researched layout is made for (names as the catalog shows them).
+    var games: [String]?
+    /// Layout ids a game sends while streaming (Xbox touch layout hints), mapped to
+    /// this layout's modes. Ids that match a mode's name need no entry.
+    var hints: [String: String]?
+
+    /// Every mode the layout's controls switch.
+    var modes: Set<String> { Set(controls.flatMap { $0.flips ?? [] }) }
+
+    /// The mode a game's layout hint asks for: `nil` for none of this layout's modes.
+    func mode(forHint layoutId: String) -> String? {
+        if let mapped = hints?.first(where: { $0.key.caseInsensitiveCompare(layoutId) == .orderedSame }) {
+            return mapped.value
+        }
+        return modes.first { $0.caseInsensitiveCompare(layoutId) == .orderedSame }
+    }
+
+    /// Whether a researched layout is made for this game.
+    func isMade(for game: Game?) -> Bool {
+        guard let name = game?.name, let games else { return false }
+        return games.contains { name.localizedCaseInsensitiveContains($0) }
+    }
+}
+
+/// What a game asked of the touch controls while streaming. `seq` changes with every
+/// hint, so the same hint twice still applies twice.
+struct TouchHint: Equatable {
+    enum Action: String { case show, `default`, hide }
+    var seq = 0
+    var action: Action
+    var layoutId: String
 }
 
 // MARK: - Action vocabulary
@@ -227,6 +263,81 @@ extension TouchLayout {
     ] + systemButtons)
 
     static let builtins = [standard, racing, shooter]
+
+    // MARK: Researched layouts
+
+    /// Layouts made for one game from its control scheme, with modes that switch as
+    /// play changes (on foot, driving).
+    static let researched = [gtaVI]
+
+    private static func on(_ layer: String, _ slot: String, _ c: TouchControl) -> TouchControl {
+        var c = c
+        c.id = "\(layer).\(c.id)"
+        c.layer = layer
+        c.slot = slot
+        return c
+    }
+
+    private static func slotted(_ slot: String, _ c: TouchControl) -> TouchControl {
+        var c = c
+        c.slot = slot
+        return c
+    }
+
+    private static func flipping(_ c: TouchControl, _ modes: [String]) -> TouchControl {
+        var c = c
+        c.flips = modes
+        return c
+    }
+
+    /// Grand Theft Auto VI, from the game's Default control scheme for Xbox (on foot:
+    /// LB weapon wheel, LT aim, RT fire, A jump, RB cover, clicking the left stick runs,
+    /// Y interacts or gets in; in a vehicle: RT accelerate, LT brake, A handbrake, Y gets
+    /// out, clicking the left stick is the horn). Y switches to driving and back; the
+    /// badge at the top shows the mode and switches it when the layout guessed wrong.
+    /// Reload isn't in the published scheme, so B and X keep their letters.
+    static let gtaVI: TouchLayout = {
+        var run = stick("leftJoystick", .bottomLeft, 100, -120, 140)
+        run.actions = ["leftThumb"]      // push to the rim to run
+        run.actionThreshold = 0.95
+        var walk = TouchControl(id: "mode", kind: .button, anchor: .topCenter, x: 0, y: 34, size: 44,
+                                icon: "walk")
+        walk.flips = ["driving"]
+        var steer = walk
+        steer.icon = "steering"
+        let look = TouchControl(id: "look", kind: .touchpad, anchor: .bottomRight, x: -230, y: -150,
+                                size: 230, aspect: 0.85, output: "rightJoystick", sensitivity: 1, icon: "look")
+        var driveLook = look
+        driveLook.x = -300; driveLook.y = -200; driveLook.size = 150; driveLook.aspect = 0.8
+        let controls: [TouchControl] = [
+            // On foot
+            slotted("ls", run),
+            slotted("look", look),
+            slotted("rt", button("rightTrigger", .bottomRight, -64, -200, 74, icon: "fire")),
+            slotted("lt", button("leftTrigger", .bottomLeft, 230, -210, 64, icon: "aim")),
+            slotted("a", button("gamepadA", .bottomRight, -64, -96, 60, icon: "jump")),
+            slotted("b", button("gamepadB", .bottomRight, -132, -46, 54)),
+            button("gamepadX", .bottomRight, -130, -290, 52),
+            flipping(button("gamepadY", .bottomRight, -54, -296, 56, icon: "enterCar"), ["driving"]),
+            button("leftBumper", .bottomLeft, 236, -112, 60, icon: "weaponSelect"),
+            button("rightBumper", .topRight, -60, 40, 92, aspect: 0.45, icon: "crouch"),
+            TouchControl(id: "dpad", kind: .dpad, anchor: .topLeft, x: 210, y: 70, size: 96),
+            slotted("mode", walk),
+            // Driving
+            on("driving", "ls", stick("leftJoystick", .bottomLeft, 100, -120, 150)),
+            on("driving", "look", driveLook),
+            on("driving", "rt", button("rightTrigger", .bottomRight, -70, -110, 100, aspect: 1.5, icon: "gasPedal")),
+            on("driving", "lt", button("leftTrigger", .bottomRight, -185, -90, 92, aspect: 1.1, icon: "brakePedal")),
+            on("driving", "a", button("gamepadA", .bottomRight, -185, -185, 56, icon: "handbrake2")),
+            on("driving", "b", button("gamepadB", .bottomRight, -300, -62, 48)),
+            on("driving", "mode", steer),
+        ] + systemButtons
+        var layout = TouchLayout(id: "researched.gta6", name: "GTA VI: on foot and driving", author: "NexusOS",
+                                 source: .researched, controls: controls)
+        layout.games = ["Grand Theft Auto VI", "GTA VI"]
+        layout.hints = ["Driving": "driving", "Vehicle": "driving", "Car": "driving"]
+        return layout
+    }()
 }
 
 // MARK: - Touch Adaptation Kit (community layouts)

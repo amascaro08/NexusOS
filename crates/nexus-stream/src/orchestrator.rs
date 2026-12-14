@@ -39,7 +39,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use nexus_proto::channels::chat::ChatChannel;
 use nexus_proto::channels::control::{ChannelAction, ControlChannel};
 use nexus_proto::channels::input::InputChannel;
-use nexus_proto::channels::message::MessageChannel;
+use nexus_proto::channels::message::{MessageChannel, TouchControlsHint};
 use nexus_proto::input::packet::VibrationReport;
 use nexus_proto::input::queue::InputQueue;
 use nexus_proto::models::{IceCandidatePayload, StreamDimensions};
@@ -164,6 +164,9 @@ pub enum OrchestratorEvent {
     FailedMediaStopped,
     /// The `setVibrationHandler` callback.
     Vibration(VibrationReport),
+    /// NexusOS: the game asked for a touch layout (only sent while touch input is
+    /// reported on).
+    TouchControls(TouchControlsHint),
 }
 
 /// Signals the host feeds from the media pipeline / renderer.
@@ -265,6 +268,8 @@ struct State {
     input: Option<InputChannel>,
     message: Option<MessageChannel>,
     chat: Option<ChatChannel>,
+    /// NexusOS: whether on-screen touch input is reported to the game.
+    touch_input_enabled: bool,
 
     lifecycle: StreamLifecycleState,
     last_error: StreamError,
@@ -324,6 +329,7 @@ impl State {
             input: None,
             message: None,
             chat: None,
+            touch_input_enabled: false,
             lifecycle: StreamLifecycleState::Idle,
             last_error: StreamError::default(),
             disconnect_intent: DisconnectIntent::Reconnectable,
@@ -523,6 +529,7 @@ impl Shared {
             height: profile.height,
         })
         .with_seed(random_seed());
+        let _ = message.set_touch_input_enabled(state.touch_input_enabled);
         message.configure_device_capabilities(
             profile.width,
             profile.height,
@@ -673,8 +680,13 @@ impl Shared {
                     tracing::info!(target: LOG, "Server initiated disconnect");
                     self.emit(OrchestratorEvent::ServerInitiatedDisconnect);
                 }
-                ChannelAction::ProtocolMessage { target, .. } => {
-                    tracing::debug!(target: LOG, "Protocol message: {target}");
+                ChannelAction::ProtocolMessage { target, payload } => {
+                    if let Some(hint) = TouchControlsHint::parse(&target, &payload) {
+                        tracing::info!(target: LOG, "Touch layout hint from the game: {hint:?}");
+                        self.emit(OrchestratorEvent::TouchControls(hint));
+                    } else {
+                        tracing::debug!(target: LOG, "Protocol message: {target}");
+                    }
                 }
                 ChannelAction::MessageReceived { text } => {
                     tracing::trace!(target: LOG, "Message channel rx: {text}");
@@ -1795,6 +1807,17 @@ impl SignalingOrchestrator {
         }
     }
 
+    /// NexusOS: reports whether on-screen touch controls are in use, so games built
+    /// for touch send their layout hints. Kept across reconnects.
+    pub fn set_touch_input_enabled(&self, enabled: bool) {
+        let mut state = self.shared.state.lock();
+        state.touch_input_enabled = enabled;
+        if let Some(message) = state.message.as_mut() {
+            let actions = message.set_touch_input_enabled(enabled);
+            self.shared.execute(&mut state, actions);
+        }
+    }
+
     /// `setDiagnosticsPollingEnabled`.
     pub fn set_diagnostics_polling_enabled(&self, enabled: bool) {
         let mut state = self.shared.state.lock();
@@ -2301,7 +2324,9 @@ impl StreamController {
                 }
             }
             OrchestratorEvent::ServerInitiatedDisconnect => self.stop_streaming(),
-            OrchestratorEvent::VideoTrackAvailable | OrchestratorEvent::Vibration(_) => {}
+            OrchestratorEvent::VideoTrackAvailable
+            | OrchestratorEvent::Vibration(_)
+            | OrchestratorEvent::TouchControls(_) => {}
         }
     }
 

@@ -1626,7 +1626,8 @@ impl HostCore {
             | OrchestratorEvent::StatsChanged(_)
             | OrchestratorEvent::Error(_)
             | OrchestratorEvent::ServerInitiatedDisconnect
-            | OrchestratorEvent::FailedMediaStopped => {}
+            | OrchestratorEvent::FailedMediaStopped
+            | OrchestratorEvent::TouchControls(_) => {}
         }
     }
 

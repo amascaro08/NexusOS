@@ -21,6 +21,7 @@ use std::time::Duration;
 use crossbeam_channel::Receiver;
 use nexus_media::AudioOutput;
 use nexus_proto::auth_types::StreamTokens;
+use nexus_proto::channels::message::TouchControlsHint;
 use nexus_proto::input::models::{GamepadButtons, GamepadInputFrame, Vec2};
 use nexus_proto::streaming_config::StreamingConfig;
 use nexus_proto::streaming_types::StreamingStatsSnapshot;
@@ -401,6 +402,15 @@ impl Inner {
                 };
                 self.host.event(&event);
             }
+            "touchInput" => {
+                let enabled = command
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.controller
+                    .orchestrator()
+                    .set_touch_input_enabled(enabled);
+            }
             "videoRecovery" => self
                 .controller
                 .orchestrator()
@@ -656,6 +666,16 @@ impl Inner {
             OrchestratorEvent::WaitingForResources(seconds) => self
                 .host
                 .event(&json!({ "type": "queue", "seconds": seconds })),
+            OrchestratorEvent::TouchControls(hint) => {
+                let (action, layout) = match hint {
+                    TouchControlsHint::Show(id) => ("show", id.as_str()),
+                    TouchControlsHint::Default => ("default", ""),
+                    TouchControlsHint::Hide => ("hide", ""),
+                };
+                self.host.event(&json!({
+                    "type": "touchHint", "action": action, "layoutId": layout,
+                }));
+            }
             _ => {}
         }
     }

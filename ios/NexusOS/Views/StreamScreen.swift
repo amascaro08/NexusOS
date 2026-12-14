@@ -42,7 +42,7 @@ struct StreamScreen: View {
     @State private var selectedControl: String?
 
     private var layoutKey: String { TouchLayoutStore.key(for: target) }
-    private var layout: TouchLayout { draft ?? layouts.active(for: layoutKey) }
+    private var layout: TouchLayout { draft ?? layouts.active(for: layoutKey, game: target.game) }
 
     private var showTouch: Bool {
         if draft != nil { return true }
@@ -96,6 +96,7 @@ struct StreamScreen: View {
             controllers.touch.active = false
             controllers.touch.reset()
             preferLandscape(false)
+            model.reportTouchInput(false)
         }
         .onChange(of: showTouch) { _, on in
             controllers.touch.active = on && draft == nil
@@ -103,6 +104,10 @@ struct StreamScreen: View {
         }
         .onChange(of: draft == nil) { _, playing in
             controllers.touch.active = playing && showTouch
+        }
+        .onChange(of: showTouch && !layout.modes.isEmpty, initial: true) { _, on in
+            // Games built for touch only send their layout hints while touch is on.
+            model.reportTouchInput(on)
         }
         .onChange(of: showMenu || confirmEnd, initial: true) { _, overlay in
             // The controller drives the menu; the game gets nothing meanwhile.
@@ -199,6 +204,7 @@ struct StreamScreen: View {
                         dedicated: dedicated,
                         editing: draft != nil,
                         selected: selectedControl,
+                        hint: model.touchHint,
                         onSelect: { selectedControl = $0 },
                         onEdit: { draft = $0 })
     }
@@ -375,7 +381,7 @@ struct StreamScreen: View {
     private func startEditing() {
         showMenu = false
         selectedControl = nil
-        draft = layouts.active(for: layoutKey)
+        draft = layouts.active(for: layoutKey, game: target.game)
     }
 
     private var selectedIndex: Int? {
@@ -698,14 +704,14 @@ struct QuickMenu: View {
     }
 
     @ViewBuilder private var touchSection: some View {
-        let active = layouts.active(for: key)
+        let active = layouts.active(for: key, game: game)
         Section {
             Toggle("Touch controls", isOn: Binding(get: { !touchHidden && model.prefs.touchControls != .off },
                                                    set: { on in
                                                        touchHidden = !on
                                                        if on, model.prefs.touchControls == .off { model.prefs.touchControls = .always }
                                                    }))
-            ForEach(layouts.available(for: key)) { layout in
+            ForEach(layouts.available(for: key, game: game)) { layout in
                 Button {
                     choose(layout)
                 } label: {
@@ -737,7 +743,7 @@ struct QuickMenu: View {
         } header: {
             Text("Touch controls")
         } footer: {
-            if game?.touchReady == true && !layouts.available(for: key).contains(where: { $0.source == .community }) {
+            if game?.touchReady == true && !layouts.available(for: key, game: game).contains(where: { $0.source == .community }) {
                 Text("Xbox lists this game as touch-ready, but its official layout only works in Microsoft's apps. Pick a preset or make your own.")
             }
         }
@@ -751,6 +757,7 @@ struct QuickMenu: View {
     private func sourceText(_ layout: TouchLayout) -> String {
         switch layout.source {
         case .builtin: "NexusOS preset"
+        case .researched: "Made for this game by NexusOS, switches as you play"
         case .custom: "Your layout"
         case .community: layout.author.isEmpty ? "Made for this game (Better xCloud community)"
             : "Made for this game by \(layout.author) (Better xCloud community)"
