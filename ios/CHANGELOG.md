@@ -2,6 +2,21 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.5
+
+- **Touch controls made for GTA VI.** A layout built from the game's own control list:
+  a move stick that runs when pushed to the edge, a pad to look, and fire, aim, jump,
+  cover and weapon wheel where your thumbs rest. It loads by itself when you start
+  GTA VI from its game page; from the Xbox's Home screen, pick it once in the quick menu.
+- **Driving mode.** Tap Y to get in a car and the layout switches to pedals, a
+  handbrake and a horn on the stick. Tap Y again to get out and it switches back. If it
+  guesses wrong, tap the walk or wheel badge at the top to switch it yourself.
+- **Cloud games can switch your touch layout.** Games made for Xbox touch now tell
+  NexusOS which of their layouts to show as you play. The log notes each switch as
+  `Touch layout hint from the game`.
+- The driving controls can't be moved in the layout editor yet. B and X show plain
+  letters, because GTA VI's published controls don't say which one reloads.
+
 ## 0.6.4
 
 - **Game Mode.** NexusOS now tells iPadOS and iOS that it's a game, so Game Mode can
