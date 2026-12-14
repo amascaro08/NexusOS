@@ -191,7 +191,7 @@ struct UpdateCard: View {
                 Spacer()
                 if showDismiss {
                     Button("Later") { updater.skip() }
-                        .buttonStyle(.borderless)
+                        .padButtonStyle(.borderless, radius: 8)
                 }
             }
             if !release.notes.isEmpty {
@@ -222,10 +222,13 @@ struct AnyButtonStyle: PrimitiveButtonStyle {
     let prominent: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        if prominent {
-            Button(configuration).buttonStyle(.borderedProminent)
-        } else {
-            Button(configuration).buttonStyle(.bordered)
+        Group {
+            if prominent {
+                Button(configuration).buttonStyle(.borderedProminent)
+            } else {
+                Button(configuration).buttonStyle(.bordered)
+            }
         }
+        .padFocusable(radius: 10) { configuration.trigger() }
     }
 }

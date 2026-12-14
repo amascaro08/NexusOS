@@ -45,8 +45,7 @@ struct CloudView: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 40), spacing: 12)],
                                   alignment: .leading, spacing: 18) {
                             ForEach(shown) { game in
-                                NavigationLink(value: game) { PosterCard(game: game, width: width) }
-                                    .buttonStyle(.plain)
+                                PosterLink(game: game, width: width)
                             }
                         }
                         .padding(.horizontal)
@@ -136,7 +135,7 @@ struct SearchView: View {
                                     .frame(maxWidth: .infinity, minHeight: 56)
                                     .background(Theme.tile, in: .rect(cornerRadius: 12))
                             }
-                            .buttonStyle(.plain)
+                            .padButtonStyle(.plain)
                         }
                     }
                 }
@@ -146,8 +145,7 @@ struct SearchView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 12)], spacing: 18) {
                     ForEach(results) { game in
-                        NavigationLink(value: game) { PosterCard(game: game, width: width) }
-                            .buttonStyle(.plain)
+                        PosterLink(game: game, width: width)
                     }
                 }
                 .padding()

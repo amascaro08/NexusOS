@@ -17,12 +17,27 @@ enum Metrics {
 }
 
 /// The app's buttons: a green primary, a quiet secondary, glass for over art or
-/// video, and a red destructive one. Pressing scales them down a touch.
-struct NexusButtonStyle: ButtonStyle {
+/// video, and a red destructive one. Pressing scales them down a touch. They can be
+/// reached with a game controller.
+struct NexusButtonStyle: PrimitiveButtonStyle {
     enum Kind { case primary, secondary, glass, destructive }
     var kind: Kind = .primary
     var compact = false
     var fullWidth = false
+    /// Picked first when a screen opens with the controller (e.g. Cancel on a pop-up).
+    var padPriority = 0
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration)
+            .buttonStyle(NexusButtonLook(kind: kind, compact: compact, fullWidth: fullWidth))
+            .padFocusable(radius: compact ? 12 : Metrics.buttonRadius, priority: padPriority) { configuration.trigger() }
+    }
+}
+
+private struct NexusButtonLook: ButtonStyle {
+    let kind: NexusButtonStyle.Kind
+    let compact: Bool
+    let fullWidth: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         NexusButtonBody(configuration: configuration, kind: kind, compact: compact, fullWidth: fullWidth)
@@ -90,7 +105,7 @@ struct TightLabelStyle: LabelStyle {
     }
 }
 
-extension ButtonStyle where Self == NexusButtonStyle {
+extension PrimitiveButtonStyle where Self == NexusButtonStyle {
     static func nexus(_ kind: NexusButtonStyle.Kind, compact: Bool = false, fullWidth: Bool = false) -> NexusButtonStyle {
         NexusButtonStyle(kind: kind, compact: compact, fullWidth: fullWidth)
     }
@@ -112,13 +127,24 @@ struct IconButton: View {
                 .overlay(Circle().strokeBorder(.white.opacity(0.12)))
                 .contentShape(.circle)
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(PressableStyle(radius: Metrics.tapTarget / 2))
         .accessibilityLabel(label)
     }
 }
 
-/// Just the press animation, for custom-drawn buttons and cards.
-struct PressableStyle: ButtonStyle {
+/// Just the press animation, for custom-drawn buttons and cards (reachable with a
+/// game controller; `radius` shapes the focus ring).
+struct PressableStyle: PrimitiveButtonStyle {
+    var radius: CGFloat = 12
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration)
+            .buttonStyle(PressableLook())
+            .padFocusable(radius: radius) { configuration.trigger() }
+    }
+}
+
+private struct PressableLook: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
@@ -181,6 +207,7 @@ struct SectionHeader: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.accentBright)
                     .frame(minHeight: Metrics.tapTarget)
+                    .padFocusable(radius: 8, action: trailing.1)
             }
         }
     }
@@ -215,6 +242,7 @@ struct ShareLogButton: View {
                     .buttonStyle(.nexus(style))
             } else {
                 Button(action: request) { Label(title, systemImage: "doc.text") }
+                    .padFocusable(radius: 8, action: request)
             }
         }
         .onChange(of: model.exportedLog) { _, url in
@@ -223,7 +251,7 @@ struct ShareLogButton: View {
             item = SharedFile(url: url)
         }
         .sheet(item: $item) { file in
-            ActivitySheet(items: [file.url]).ignoresSafeArea()
+            ActivitySheet(items: [file.url]).ignoresSafeArea().padDismissable()
         }
     }
 

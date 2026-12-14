@@ -82,12 +82,17 @@ struct StreamScreen: View {
         .defersSystemGestures(on: .all)
         .onAppear {
             if Demo.on && Demo.screen == "menu" { showMenu = true }
+            // View + Menu on a controller opens and closes the quick menu.
+            let menu = $showMenu
+            controllers.onGuide = { menu.wrappedValue.toggle() }
             showChrome()
             controllers.touch.active = showTouch
             preferLandscape(true)
             if let g = target.game { layouts.load(for: g) }
         }
         .onDisappear {
+            controllers.onGuide = nil
+            PadNavigator.shared.streamOverlay = false
             controllers.touch.active = false
             controllers.touch.reset()
             preferLandscape(false)
@@ -99,12 +104,16 @@ struct StreamScreen: View {
         .onChange(of: draft == nil) { _, playing in
             controllers.touch.active = playing && showTouch
         }
-        .confirmationDialog("End the stream?", isPresented: $confirmEnd) {
-            Button("End stream", role: .destructive) { model.stop() }
+        .onChange(of: showMenu || confirmEnd, initial: true) { _, overlay in
+            // The controller drives the menu; the game gets nothing meanwhile.
+            PadNavigator.shared.streamOverlay = overlay
         }
+        .padConfirm("End the stream?", isPresented: $confirmEnd, actionTitle: "End stream") { model.stop() }
         .sheet(isPresented: $showMenu) {
             QuickMenu(target: target, touchHidden: $touchHidden, fold: fold,
                       onEditLayout: { startEditing() }, onEnd: { confirmEnd = true })
+                .toggleStyle(PadToggleStyle())
+                .padDismissable()
                 .environmentObject(model)
                 .environmentObject(controllers)
                 .environmentObject(layouts)
@@ -574,12 +583,13 @@ struct QuickMenu: View {
                 Section {
                     Picker("Picture", selection: Binding(
                         get: { model.prefs.quality },
-                        set: { model.prefs.apply($0, wide: UIDevice.current.userInterfaceIdiom == .pad || sizeClass == .regular) })) {
+                        set: { setQuality($0) })) {
                         ForEach(StreamPrefs.Quality.allCases) { q in
                             VStack(alignment: .leading) {
                                 Text(q.label)
                                 Text(q.detail).font(.caption).foregroundStyle(.secondary)
                             }
+                            .padFocusable(radius: 8) { setQuality(q) }
                             .tag(q)
                         }
                     }
@@ -592,14 +602,13 @@ struct QuickMenu: View {
                         Text("Strong").tag(0.75)
                         Text("Maximum").tag(1.0)
                     }
+                    .padPicker($model.prefs.sharpness, [0.0, 0.25, 0.5, 0.75, 1.0])
                     Toggle("Fill the screen", isOn: $model.prefs.fillScreen)
                     if let startedQuality, startedQuality != model.prefs.quality {
-                        Button {
-                            dismiss()
-                            model.reconnect(target)
-                        } label: {
+                        Button(action: restart) {
                             Label("Restart the stream to apply", systemImage: "arrow.clockwise")
                         }
+                        .padFocusable(radius: 10, action: restart)
                     }
                 } header: {
                     Text("Picture")
@@ -615,14 +624,17 @@ struct QuickMenu: View {
                     Picker("Gyro", selection: $model.prefs.gyroMode) {
                         ForEach(GyroMode.allCases) { Text($0.label).tag($0) }
                     }
+                    .padPicker($model.prefs.gyroMode, GyroMode.allCases)
                     if model.prefs.gyroMode != .off {
                         LabeledContent("Gyro speed") {
                             Slider(value: $model.prefs.gyroSensitivity, in: 0.3...3).frame(maxWidth: 200)
                         }
+                        .padSlider($model.prefs.gyroSensitivity, in: 0.3...3)
                         if model.prefs.gyroMode == .steer {
                             Button { controllers.recenterGyro() } label: {
                                 Label("Recenter steering", systemImage: "scope")
                             }
+                            .padFocusable(radius: 10) { controllers.recenterGyro() }
                         } else {
                             Toggle("Invert horizontal gyro", isOn: $model.prefs.invertGyroX)
                             Toggle("Invert vertical gyro", isOn: $model.prefs.invertGyroY)
@@ -661,6 +673,15 @@ struct QuickMenu: View {
         }
     }
 
+    private func setQuality(_ q: StreamPrefs.Quality) {
+        model.prefs.apply(q, wide: UIDevice.current.userInterfaceIdiom == .pad || sizeClass == .regular)
+    }
+
+    private func restart() {
+        dismiss()
+        model.reconnect(target)
+    }
+
     private func actionButton(_ title: String, _ icon: String, destructive: Bool = false,
                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -673,7 +694,7 @@ struct QuickMenu: View {
             .foregroundStyle(destructive ? Color.red : Color.primary)
             .background(Theme.card, in: .rect(cornerRadius: 14))
         }
-        .buttonStyle(.plain)
+        .padButtonStyle(.plain, radius: 14)
     }
 
     @ViewBuilder private var touchSection: some View {
@@ -686,8 +707,7 @@ struct QuickMenu: View {
                                                    }))
             ForEach(layouts.available(for: key)) { layout in
                 Button {
-                    layouts.choose(layout, for: key)
-                    touchHidden = false
+                    choose(layout)
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -700,16 +720,20 @@ struct QuickMenu: View {
                         }
                     }
                 }
+                .padFocusable(radius: 10) { choose(layout) }
             }
             Button { onEditLayout() } label: {
                 Label("Edit layout for this game", systemImage: "square.and.pencil")
             }
+            .padFocusable(radius: 10) { onEditLayout() }
             LabeledContent("Opacity") {
                 Slider(value: $model.prefs.touchOpacity, in: 0.2...1).frame(maxWidth: 200)
             }
+            .padSlider($model.prefs.touchOpacity, in: 0.2...1)
             LabeledContent("Look speed") {
                 Slider(value: $model.prefs.lookSensitivity, in: 0.3...3).frame(maxWidth: 200)
             }
+            .padSlider($model.prefs.lookSensitivity, in: 0.3...3)
         } header: {
             Text("Touch controls")
         } footer: {
@@ -717,6 +741,11 @@ struct QuickMenu: View {
                 Text("Xbox lists this game as touch-ready, but its official layout only works in Microsoft's apps. Pick a preset or make your own.")
             }
         }
+    }
+
+    private func choose(_ layout: TouchLayout) {
+        layouts.choose(layout, for: key)
+        touchHidden = false
     }
 
     private func sourceText(_ layout: TouchLayout) -> String {

@@ -131,20 +131,23 @@ struct MainTabs: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @SceneStorage("tab") private var tab = "home"
     @State private var showSettings = false
+    /// Each tab's pushed pages (so a controller can open them, and the Xbox button can
+    /// go back to the top).
+    @State private var paths: [String: NavigationPath] = [:]
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house.fill", value: "home") {
-                section { HomeView(showSettings: $showSettings) }
+                section("home") { HomeView(showSettings: $showSettings) }
             }
             Tab("Cloud Gaming", systemImage: "cloud.fill", value: "cloud") {
-                section { CloudView(showSettings: $showSettings) }
+                section("cloud") { CloudView(showSettings: $showSettings) }
             }
             Tab("My Xbox", systemImage: "xbox.logo", value: "xbox") {
-                section { MyXboxView(showSettings: $showSettings) }
+                section("xbox") { MyXboxView(showSettings: $showSettings) }
             }
             Tab("Social", systemImage: "person.2.fill", value: "social") {
-                section { SocialView(showSettings: $showSettings) }
+                section("social") { SocialView(showSettings: $showSettings) }
             }
             // iPad's sidebar has room for Settings; on iPhone it opens from your avatar
             // (a sixth tab would push Social into "More").
@@ -155,16 +158,19 @@ struct MainTabs: View {
                 .defaultVisibility(.hidden, for: .tabBar)
             }
             Tab(value: "search", role: .search) {
-                section { SearchView() }
+                section("search") { SearchView() }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .toggleStyle(PadToggleStyle())
         .onAppear {
             if Demo.on {
                 if let t = Demo.tab { tab = t }
                 if Demo.screen == "settings" { showSettings = true }
             }
+            registerPad()
         }
+        .onChange(of: sizeClass) { registerPad() }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()
@@ -174,6 +180,8 @@ struct MainTabs: View {
                         }
                     }
             }
+            .toggleStyle(PadToggleStyle())
+            .padDismissable()
             .environmentObject(model)
             .environmentObject(model.controllers)
             .environmentObject(model.touchLayouts)
@@ -182,12 +190,37 @@ struct MainTabs: View {
         }
     }
 
-    private func section<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack {
+    private func section<Content: View>(_ key: String, @ViewBuilder _ content: () -> Content) -> some View {
+        let path = Binding(get: { paths[key] ?? NavigationPath() }, set: { paths[key] = $0 })
+        return NavigationStack(path: path) {
             content()
-                .navigationDestination(for: Game.self) { GameDetailView(game: $0) }
-                .navigationDestination(for: TitleProgress.self) { AchievementsView(title: $0) }
-                .navigationDestination(for: Friend.self) { FriendView(friend: $0) }
+                .navigationDestination(for: Game.self) { GameDetailView(game: $0).padDismissable() }
+                .navigationDestination(for: TitleProgress.self) { AchievementsView(title: $0).padDismissable() }
+                .navigationDestination(for: Friend.self) { FriendView(friend: $0).padDismissable() }
         }
+        .environment(\.padPush) { value in
+            switch value.base {
+            case let game as Game: path.wrappedValue.append(game)
+            case let title as TitleProgress: path.wrappedValue.append(title)
+            case let friend as Friend: path.wrappedValue.append(friend)
+            default: break
+            }
+        }
+    }
+
+    /// Tells the controller navigation about the tabs, Settings and the way home.
+    private func registerPad() {
+        let tab = $tab
+        let showSettings = $showSettings
+        let paths = $paths
+        let regular = sizeClass == .regular
+        PadNavigator.shared.shell = PadShell(
+            tabs: ["home", "cloud", "xbox", "social"] + (regular ? ["settings"] : []),
+            tab: tab,
+            openSettings: {
+                if regular { tab.wrappedValue = "settings" } else { showSettings.wrappedValue = true }
+            },
+            closeSheets: { showSettings.wrappedValue = false },
+            popToRoot: { paths.wrappedValue[tab.wrappedValue] = NavigationPath() })
     }
 }

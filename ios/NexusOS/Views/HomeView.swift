@@ -151,7 +151,7 @@ struct HomeView: View {
         if !online.isEmpty {
             Shelf(title: "Friends online", subtitle: "\(online.count) online") {
                 ForEach(online.prefix(30)) { friend in
-                    NavigationLink(value: friend) {
+                    PadLink(value: friend) {
                         VStack(spacing: 6) {
                             Avatar(url: friend.picture, size: 64, online: true)
                             Text(friend.name).font(.caption.weight(.medium)).lineLimit(1)
@@ -159,7 +159,6 @@ struct HomeView: View {
                         }
                         .frame(width: 92)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -169,6 +168,7 @@ struct HomeView: View {
 /// One featured game: full-bleed art, title, Play and Details.
 struct HeroCard: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.padPush) private var push
     @EnvironmentObject private var layouts: TouchLayoutStore
     let game: Game
     let compact: Bool
@@ -199,7 +199,7 @@ struct HeroCard: View {
                         Label("Play", systemImage: "play.fill").frame(minWidth: 96)
                     }
                     .buttonStyle(.nexus(.primary))
-                    NavigationLink(value: game) {
+                    Button { push(game) } label: {
                         Label("Details", systemImage: "info.circle")
                     }
                     .buttonStyle(.nexus(.glass))

@@ -2,6 +2,17 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## Unreleased
+
+- **Use the app with a controller.** With an Xbox, DualSense or other controller
+  connected, the D-pad or left stick moves a green focus ring around the menus, A
+  selects and B goes back. LB and RB switch tabs, the Xbox button goes to Home, Menu
+  opens Settings, X adds the focused game to your favourites and Y opens Search.
+  Pickers and sliders change with left and right. Touching the screen hides the ring.
+- **Quick menu from the controller while playing.** Press View and Menu together to
+  open the quick menu and again to close it. The game gets no input while the menu
+  (or the mini player) has the controller.
+
 ## 0.6.1
 
 - **Fixes Remote Play on mobile data failing after a first attempt that went wrong.**
