@@ -225,10 +225,15 @@ struct PictureSettings: View {
                     Text("Smoothest").tag("smooth")
                 }
                 .padPicker($model.prefs.smoothness, ["off", "balanced", "smooth"])
+                Picker("Frame rate", selection: $model.prefs.frameRate) {
+                    Text("60 fps").tag(60)
+                    Text("30 fps").tag(30)
+                }
+                .padPicker($model.prefs.frameRate, [60, 30])
             } header: {
                 Text("Motion")
             } footer: {
-                Text("Wi-Fi delivers frames unevenly, which shows as jitter. Balanced evens them out with up to one frame of delay; Smoothest allows up to three, and is gentler on a busy network. Lowest latency shows every frame the moment it arrives. Changes to how the stream recovers from loss apply from the next game.")
+                Text("Wi-Fi delivers frames unevenly, which shows as jitter. Balanced evens them out with up to one frame of delay. Smoothest holds back up to about a tenth of a second, enough to hide the short pauses some Wi-Fi networks make, at the cost of slower response. Lowest latency shows every frame the moment it arrives. For a game that runs at 30 fps, 30 fps looks the same and halves what the Wi-Fi has to carry. Frame rate and loss recovery changes apply from the next game.")
             }
         }
         .navigationTitle("Picture & connection")
