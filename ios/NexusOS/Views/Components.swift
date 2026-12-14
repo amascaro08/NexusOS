@@ -108,8 +108,7 @@ struct GameShelf: View {
     var body: some View {
         Shelf(title: title, subtitle: subtitle) {
             ForEach(games) { game in
-                NavigationLink(value: game) { PosterCard(game: game, width: width) }
-                    .buttonStyle(.plain)
+                PosterLink(game: game, width: width)
             }
         }
     }
@@ -156,7 +155,7 @@ struct Chip: View {
             .foregroundStyle(selected ? .white : .primary)
             .contentShape(.capsule)
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(PressableStyle(radius: 19))
         .hoverEffect(.highlight)
     }
 }
@@ -197,6 +196,27 @@ struct AccountButton: View {
             }
         }
         .accessibilityLabel("Account and settings")
+        .padFocusable(radius: 18) { showSettings = true }
+    }
+}
+
+/// A poster that opens the game. With a controller, X adds it to or removes it from
+/// your favourites.
+struct PosterLink: View {
+    @EnvironmentObject private var model: AppModel
+    let game: Game
+    var width: CGFloat = 132
+
+    var body: some View {
+        PadLink(value: game, secondary: { favourite() }) { PosterCard(game: game, width: width) }
+    }
+
+    private func favourite() {
+        let adding = !model.isFavourite(game)
+        model.toggleFavourite(game)
+        model.show(Toast(icon: adding ? "heart.fill" : "heart.slash",
+                         title: adding ? "Added to favourites" : "Removed from favourites",
+                         detail: game.name))
     }
 }
 

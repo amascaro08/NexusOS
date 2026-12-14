@@ -29,8 +29,7 @@ struct GameDetailView: View {
                         }
                         friendsPlaying
                         if let progress {
-                            NavigationLink(value: progress) { progressCard(progress) }
-                                .buttonStyle(.plain)
+                            PadLink(value: progress, radius: 16) { progressCard(progress) }
                         }
                         if !game.features.isEmpty { features }
                         if !game.gallery.isEmpty { gallery(compact: compact) }
@@ -169,13 +168,12 @@ struct GameDetailView: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 14) {
                         ForEach(playing) { f in
-                            NavigationLink(value: f) {
+                            PadLink(value: f) {
                                 VStack(spacing: 6) {
                                     Avatar(url: f.picture, size: 48)
                                     Text(f.name).font(.caption).lineLimit(1).frame(width: 72)
                                 }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -246,6 +244,7 @@ struct GameDetailView: View {
                     .lineLimit(expanded ? nil : 5)
                 Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
                     .font(.subheadline.weight(.semibold))
+                    .padButtonStyle(.automatic, radius: 8)
             }
             if !game.developer.isEmpty {
                 LabeledContent("Developer", value: game.developer).font(.subheadline)

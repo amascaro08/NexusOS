@@ -52,13 +52,14 @@ struct SignInView: View {
                     Label("Copy code and open microsoft.com/link", systemImage: "safari")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .padButtonStyle(.borderedProminent)
                 .controlSize(.large)
                 if copied {
                     Text("Code copied. Come back here after signing in; NexusOS continues on its own.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Button("Cancel", role: .cancel) { model.cancelSignIn() }
+                    .padButtonStyle(.automatic, radius: 8)
             case .working:
                 HStack(spacing: 12) {
                     ProgressView()
@@ -71,7 +72,7 @@ struct SignInView: View {
                     Label("Sign in with Microsoft", systemImage: "person.crop.circle.badge.checkmark")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .padButtonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 Text("You sign in on Microsoft's own page. NexusOS never sees your password; your sign-in stays in this device's Keychain.")

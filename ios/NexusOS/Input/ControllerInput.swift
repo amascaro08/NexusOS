@@ -92,6 +92,11 @@ final class ControllerInput: ObservableObject {
     private var lastSample: CFTimeInterval = 0
     private var remapTable: [(PadButtons, PadButtons)] = []
     private var remapSource: [String: String] = [:]
+    /// View + Menu together on a controller (opens the quick menu while playing).
+    var onGuide: (() -> Void)?
+    private var guideHeld = false
+    /// After the menus had the controller, the game gets nothing until it's let go.
+    private var holdUntilRest = false
 
     var names: [String] { pads.map(\.name) }
     var hasController: Bool { !pads.isEmpty }
@@ -195,7 +200,7 @@ final class ControllerInput: ObservableObject {
         ("dPadLeft", "D-pad left", .dpadLeft), ("dPadRight", "D-pad right", .dpadRight),
     ]
 
-    private func remapped(_ b: PadButtons) -> PadButtons {
+    func remapped(_ b: PadButtons) -> PadButtons {
         if remapSource != tuning.remap {
             remapSource = tuning.remap
             let bits = Dictionary(uniqueKeysWithValues: Self.remappable.map { ($0.0, $0.2) })
@@ -238,6 +243,25 @@ final class ControllerInput: ObservableObject {
                            rightTrigger: touch.rightTrigger)
             return
         }
+        // While the menus have the controller (the quick menu, or browsing with the
+        // mini player), the game gets a resting controller.
+        let paused = PadNavigator.shared.pausesGame
+        if paused {
+            holdUntilRest = true
+        } else if holdUntilRest, pads.allSatisfy(atRest) {
+            holdUntilRest = false
+        }
+        let chord = pads.contains { $0.buttonMenu.isPressed && $0.buttonOptions?.isPressed == true }
+        if chord, !guideHeld, !PadNavigator.shared.pausesGame, PadNavigator.shared.gameOwnsController {
+            DispatchQueue.main.async { [weak self] in self?.onGuide?() }
+        }
+        guideHeld = chord
+        if holdUntilRest {
+            for index in pads.prefix(4).indices {
+                engine.gamepad(index: index, buttons: 0, left: .zero, right: .zero, leftTrigger: 0, rightTrigger: 0)
+            }
+            return
+        }
         for (index, pad) in pads.prefix(4).enumerated() {
             var b: PadButtons = []
             if pad.buttonA.isPressed { b.insert(.a) }
@@ -255,6 +279,8 @@ final class ControllerInput: ObservableObject {
             if pad.buttonMenu.isPressed { b.insert(.menu) }
             if pad.buttonOptions?.isPressed == true { b.insert(.view) }
             if pad.buttonHome?.isPressed == true { b.insert(.nexus) }
+            // The guide chord opens the quick menu instead of reaching the game.
+            if b.isSuperset(of: [.view, .menu]) { b.subtract([.view, .menu]) }
             b = remapped(b)
             var left = deadzoned(SIMD2(pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value))
             var right = deadzoned(SIMD2(pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value))
@@ -276,6 +302,19 @@ final class ControllerInput: ObservableObject {
             engine.gamepad(index: index, buttons: b.rawValue, left: clampStick(left), right: clampStick(right),
                            leftTrigger: lt, rightTrigger: rt)
         }
+    }
+
+    /// Nothing pressed and the sticks and triggers near the middle.
+    private func atRest(_ pad: GCExtendedGamepad) -> Bool {
+        let buttons: [GCControllerButtonInput?] = [
+            pad.buttonA, pad.buttonB, pad.buttonX, pad.buttonY, pad.leftShoulder, pad.rightShoulder,
+            pad.buttonMenu, pad.buttonOptions, pad.buttonHome, pad.leftThumbstickButton, pad.rightThumbstickButton,
+            pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right,
+        ]
+        if buttons.contains(where: { $0?.isPressed == true }) { return false }
+        let sticks = [pad.leftThumbstick, pad.rightThumbstick]
+        if sticks.contains(where: { simd_length(SIMD2($0.xAxis.value, $0.yAxis.value)) > 0.3 }) { return false }
+        return pad.leftTrigger.value < 0.1 && pad.rightTrigger.value < 0.1
     }
 
     /// Radial dead zone, rescaled so the edge is still full deflection.

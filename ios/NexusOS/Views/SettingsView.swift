@@ -9,11 +9,14 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
     @EnvironmentObject private var updater: AppUpdater
+    /// The page opened with a controller (a NavigationLink can't be opened from code).
+    @State private var page: SettingsPage?
 
     var body: some View {
         Form {
             Section {
                 NavigationLink { AccountSettings() } label: { accountRow }
+                    .padFocusable(radius: 10) { page = .account }
                 if let release = updater.available {
                     UpdateCard(release: release, showDismiss: false)
                         .listRowInsets(EdgeInsets())
@@ -26,18 +29,22 @@ struct SettingsView: View {
                     SettingsRow(icon: "sparkles.tv.fill", color: .blue, title: "Picture & connection",
                                 value: model.prefs.quality.label)
                 }
+                .padFocusable(radius: 10) { page = .picture }
                 NavigationLink { ControllerSettings() } label: {
                     SettingsRow(icon: "gamecontroller.fill", color: Theme.accent, title: "Controllers",
                                 value: controllers.pads.first?.name ?? "None connected")
                 }
+                .padFocusable(radius: 10) { page = .controllers }
                 NavigationLink { TouchSettings() } label: {
                     SettingsRow(icon: "hand.tap.fill", color: .orange, title: "Touch controls",
                                 value: model.prefs.touchControls == .off ? "Off" : "On")
                 }
+                .padFocusable(radius: 10) { page = .touch }
                 NavigationLink { MotionSettings() } label: {
                     SettingsRow(icon: "gyroscope", color: .purple, title: "Motion & aiming",
                                 value: model.prefs.gyroMode.label)
                 }
+                .padFocusable(radius: 10) { page = .motion }
             }
 
             Section {
@@ -61,13 +68,26 @@ struct SettingsView: View {
                     SettingsRow(icon: "arrow.down.circle.fill", color: .green, title: "Updates",
                                 value: updater.available != nil ? "Available" : nil)
                 }
+                .padFocusable(radius: 10) { page = .updates }
                 NavigationLink { AboutSettings() } label: {
                     SettingsRow(icon: "info.circle.fill", color: .gray, title: "About",
                                 value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
                 }
+                .padFocusable(radius: 10) { page = .about }
             }
         }
         .navigationTitle("Settings")
+        .navigationDestination(item: $page) { page in
+            switch page {
+            case .account: AccountSettings()
+            case .picture: PictureSettings()
+            case .controllers: ControllerSettings()
+            case .touch: TouchSettings()
+            case .motion: MotionSettings()
+            case .updates: UpdateSettings()
+            case .about: AboutSettings()
+            }
+        }
     }
 
     private var accountRow: some View {
@@ -81,6 +101,10 @@ struct SettingsView: View {
         }
         .padding(.vertical, 4)
     }
+}
+
+enum SettingsPage: Hashable {
+    case account, picture, controllers, touch, motion, updates, about
 }
 
 /// An iOS Settings-style row: a coloured icon tile, a title and an optional value.
@@ -131,6 +155,7 @@ struct PictureSettings: View {
                             Text(q.label)
                             Text(q.detail).font(.caption).foregroundStyle(.secondary)
                         }
+                        .padFocusable(radius: 8) { model.prefs.apply(q, wide: wide) }
                         .tag(q)
                     }
                 }
@@ -151,6 +176,7 @@ struct PictureSettings: View {
                     }
                     Slider(value: $model.prefs.sharpness, in: 0...1, step: 0.25)
                 }
+                .padSlider($model.prefs.sharpness, in: 0...1, step: 0.25)
                 .padding(.vertical, 4)
                 Toggle("Fill the screen", isOn: $model.prefs.fillScreen)
                 Toggle("Show stream statistics", isOn: $model.prefs.showStats)
@@ -164,6 +190,7 @@ struct PictureSettings: View {
                 Picker("Resolution", selection: $model.prefs.resolution) {
                     ForEach(resolutions, id: \.0) { Text($0.1).tag($0.0) }
                 }
+                .padPicker($model.prefs.resolution, resolutions.map(\.0))
                 Picker("Bitrate", selection: $model.prefs.bitrateKbps) {
                     Text("Automatic").tag(0)
                     Text("8 Mbps").tag(8_000)
@@ -172,6 +199,7 @@ struct PictureSettings: View {
                     Text("30 Mbps").tag(30_000)
                     Text("40 Mbps").tag(40_000)
                 }
+                .padPicker($model.prefs.bitrateKbps, [0, 8_000, 15_000, 25_000, 30_000, 40_000])
                 Toggle("High-quality video profile", isOn: $model.prefs.highProfile)
             } header: {
                 Text("Advanced")
@@ -191,6 +219,7 @@ struct PictureSettings: View {
             }
         }
         .navigationTitle("Picture & connection")
+        .padDismissable()
     }
 
     private var sharpnessLabel: String {
@@ -207,6 +236,7 @@ struct PictureSettings: View {
 struct ControllerSettings: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var controllers: ControllerInput
+    @State private var remap = false
 
     var body: some View {
         Form {
@@ -249,12 +279,27 @@ struct ControllerSettings: View {
 
             Section {
                 NavigationLink("Remap buttons") { RemapView() }
+                    .padFocusable(radius: 10) { remap = true }
                 Toggle("Controller vibration", isOn: $model.prefs.rumbleController)
             } footer: {
                 Text("Remapping applies to every physical controller. Rumble plays on controllers with motors.")
             }
+
+            Section {
+                LabeledContent("Move", value: "D-pad or left stick")
+                LabeledContent("Select · Back", value: "A · B")
+                LabeledContent("Switch tabs", value: "LB · RB")
+                LabeledContent("Home", value: "Xbox button")
+                LabeledContent("Settings", value: "Menu")
+                LabeledContent("Favourite · Search", value: "X · Y")
+                LabeledContent("Menu while playing", value: "View + Menu")
+            } header: {
+                Text("Using the app with a controller")
+            }
         }
         .navigationTitle("Controllers")
+        .navigationDestination(isPresented: $remap) { RemapView() }
+        .padDismissable()
     }
 }
 
@@ -267,6 +312,7 @@ struct TouchSettings: View {
                 Picker("Show on-screen controls", selection: $model.prefs.touchControls) {
                     ForEach(TouchControlsMode.allCases) { Text($0.label).tag($0) }
                 }
+                .padPicker($model.prefs.touchControls, TouchControlsMode.allCases)
             } footer: {
                 Text("Games with layouts made for them by the community get those; others get a preset you can edit while playing (menu → Edit layout).")
             }
@@ -287,6 +333,7 @@ struct TouchSettings: View {
             }
         }
         .navigationTitle("Touch controls")
+        .padDismissable()
     }
 }
 
@@ -297,7 +344,11 @@ struct MotionSettings: View {
         Form {
             Section {
                 Picker("Gyro", selection: $model.prefs.gyroMode) {
-                    ForEach(GyroMode.allCases) { Text($0.label).tag($0) }
+                    ForEach(GyroMode.allCases) { mode in
+                        Text(mode.label)
+                            .padFocusable(radius: 8) { model.prefs.gyroMode = mode }
+                            .tag(mode)
+                    }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
@@ -313,6 +364,7 @@ struct MotionSettings: View {
             }
         }
         .navigationTitle("Motion & aiming")
+        .padDismissable()
     }
 }
 
@@ -344,12 +396,12 @@ struct AccountSettings: View {
             }
             Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
+                    .padFocusable(radius: 10) { confirmSignOut = true }
             }
         }
         .navigationTitle("Account")
-        .confirmationDialog("Sign out of NexusOS?", isPresented: $confirmSignOut) {
-            Button("Sign out", role: .destructive) { model.signOut() }
-        }
+        .padConfirm("Sign out of NexusOS?", isPresented: $confirmSignOut, actionTitle: "Sign out") { model.signOut() }
+        .padDismissable()
     }
 }
 
@@ -375,6 +427,7 @@ struct UpdateSettings: View {
                         if updater.checking { ProgressView() }
                     }
                 }
+                .padFocusable(radius: 10) { updater.check() }
                 .disabled(updater.checking)
                 if let message = updater.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
@@ -385,11 +438,14 @@ struct UpdateSettings: View {
             }
         }
         .navigationTitle("Updates")
+        .padDismissable()
     }
 }
 
 struct AboutSettings: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openURL) private var openURL
+    private let source = URL(string: "https://github.com/amascaro08/NexusOS")!
 
     var body: some View {
         Form {
@@ -417,12 +473,14 @@ struct AboutSettings: View {
                 Text("A record of what the app did, to help work out connection problems. Sign-in tokens, account and console ids, e-mail and IP addresses are removed before you share it.")
             }
             Section {
-                Link("Source code on GitHub", destination: URL(string: "https://github.com/amascaro08/NexusOS")!)
+                Link("Source code on GitHub", destination: source)
+                    .padFocusable(radius: 10) { openURL(source) }
             } footer: {
                 Text("Per-game touch layouts come from the Better xCloud community project (MIT licence). NexusOS is not affiliated with Microsoft or Xbox.")
             }
         }
         .navigationTitle("About")
+        .padDismissable()
     }
 }
 
@@ -442,6 +500,7 @@ struct PercentSlider: View {
             Slider(value: $value, in: range)
         }
         .padding(.vertical, 4)
+        .padSlider($value, in: range)
     }
 }
 
@@ -464,24 +523,31 @@ struct RemapView: View {
         Form {
             Section {
                 ForEach(ControllerInput.remappable, id: \.0) { button in
-                    Picker(button.1, selection: Binding(
+                    let sends = Binding(
                         get: { model.prefs.remap[button.0] ?? button.0 },
-                        set: { model.prefs.remap[button.0] = $0 == button.0 ? nil : $0 })) {
+                        set: { model.prefs.remap[button.0] = $0 == button.0 ? nil : $0 })
+                    Picker(button.1, selection: sends) {
                         ForEach(ControllerInput.remappable, id: \.0) { Text($0.1).tag($0.0) }
                     }
+                    .padPicker(sends, ControllerInput.remappable.map(\.0))
                 }
             } footer: {
                 Text("Each button on the left sends the button you pick.")
             }
             Section {
-                Button("Swap A and B") {
-                    model.prefs.remap["gamepadA"] = "gamepadB"
-                    model.prefs.remap["gamepadB"] = "gamepadA"
-                }
+                Button("Swap A and B", action: swapAB)
+                    .padFocusable(radius: 10, action: swapAB)
                 Button("Reset to default", role: .destructive) { model.prefs.remap = [:] }
+                    .padFocusable(radius: 10) { model.prefs.remap = [:] }
                     .disabled(model.prefs.remap.isEmpty)
             }
         }
         .navigationTitle("Remap buttons")
+        .padDismissable()
+    }
+
+    private func swapAB() {
+        model.prefs.remap["gamepadA"] = "gamepadB"
+        model.prefs.remap["gamepadB"] = "gamepadA"
     }
 }

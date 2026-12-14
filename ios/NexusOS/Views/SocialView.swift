@@ -5,6 +5,7 @@ import SwiftUI
 
 struct SocialView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.padPush) private var push
     @Binding var showSettings: Bool
     @State private var section = Section.friends
 
@@ -23,6 +24,7 @@ struct SocialView: View {
                 ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
+            .padPicker($section, Section.allCases)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
 
@@ -71,6 +73,7 @@ struct SocialView: View {
         } else {
             ForEach(model.friends) { friend in
                 NavigationLink(value: friend) { FriendRow(friend: friend) }
+                    .padFocusable(radius: 10) { push(friend) }
             }
         }
     }
@@ -81,6 +84,7 @@ struct SocialView: View {
         } else {
             ForEach(model.titleProgress) { title in
                 NavigationLink(value: title) { TitleProgressRow(title: title) }
+                    .padFocusable(radius: 10) { push(title) }
             }
         }
     }
@@ -198,7 +202,7 @@ struct FriendView: View {
                 if let game = model.game(xboxTitleId: friend.playingTitleId) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Playing now").font(.headline)
-                        NavigationLink(value: game) {
+                        PadLink(value: game, radius: 14) {
                             HStack(spacing: 12) {
                                 Art(url: game.posterArt, width: 60).frame(width: 60, height: 90).clipShape(.rect(cornerRadius: 8))
                                 VStack(alignment: .leading) {
@@ -211,7 +215,6 @@ struct FriendView: View {
                             .padding(12)
                             .background(Theme.card, in: .rect(cornerRadius: 14))
                         }
-                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal)
                 }
