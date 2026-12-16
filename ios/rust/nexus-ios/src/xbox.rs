@@ -205,6 +205,7 @@ impl Inner {
                 Err(e) => return this.error("library", &e),
             };
             log_touch_bundles(&titles);
+            log_cloud_touch_bundle_url(&this, &titles);
             let mut items = library_items(&titles, mru.as_ref().ok(), licensed_only);
             this.host.event(&json!({
                 "type": "library", "items": items_json(&items), "complete": false, "available": true,
@@ -533,13 +534,48 @@ pub(crate) async fn log_remote_touch_bundles(
         tracing::info!(target: crate::LOG, "remote touch bundles for {id}: no official touch layout listed");
         return;
     };
-    match api.get_touch_bundle_url(&tab).await {
+    log_touch_bundle_url("remote", &api, &tab).await;
+}
+
+/// Asks where an official touch layout bundle downloads from and logs the
+/// address without its query string (only the parameter names), so the log shows
+/// the host and path but nothing that would open the file.
+async fn log_touch_bundle_url(kind: &str, api: &nexus_xbox::client::XCloudApiClient, tab: &str) {
+    match api.get_touch_bundle_url(tab).await {
         Ok(url) => {
-            let url: String = url.chars().take(1000).collect();
-            tracing::info!(target: crate::LOG, "remote touch bundle {tab} downloads from: {url}");
+            let (base, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
+            let names: Vec<&str> = query
+                .split('&')
+                .filter_map(|pair| pair.split('=').next())
+                .filter(|name| !name.is_empty())
+                .collect();
+            let base: String = base.chars().take(500).collect();
+            tracing::info!(
+                target: crate::LOG,
+                "{kind} touch bundle {tab} downloads from: {base} (query parameters: {names:?})"
+            );
         }
         Err(e) => {
-            tracing::info!(target: crate::LOG, "remote touch bundle {tab}: download address request failed: {e}");
+            tracing::info!(target: crate::LOG, "{kind} touch bundle {tab}: download address request failed: {e}");
         }
     }
+}
+
+/// Once per launch, asks the cloud service where the first listed touch layout
+/// bundle downloads from, and logs it.
+fn log_cloud_touch_bundle_url(inner: &Arc<Inner>, titles: &XCloudTitlesResponse) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let tab = titles.results.iter().find_map(|title| {
+        let tabs: Value = serde_json::from_str(&title.supported_tabs).ok()?;
+        tabs.as_array()?
+            .iter()
+            .find_map(|tab| tab.get("id")?.as_str().map(str::to_owned))
+    });
+    let Some(tab) = tab else { return };
+    ONCE.call_once(|| {
+        let api = Arc::clone(&inner.api);
+        inner.runtime.spawn(async move {
+            log_touch_bundle_url("cloud", &api, &tab).await;
+        });
+    });
 }

@@ -56,7 +56,6 @@ fn rules() -> &'static [(Regex, &'static str)] {
             (r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[EMAIL]"),
             (r"\b2533\d{12}\b", "[XUID]"),
             (r"\bF[0-9A-F]{15}\b", "[CONSOLE]"),
-            (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[IP]"),
             (r"(?i)\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b", "[IPv6]"),
             (r"/home/[^/\s]+", "/home/[USER]"),
             (r"/var/home/[^/\s]+", "/var/home/[USER]"),
@@ -75,7 +74,26 @@ pub fn sanitize(text: &str) -> String {
     for (re, rep) in rules() {
         out = re.replace_all(&out, *rep).into_owned();
     }
-    out
+    redact_ipv4(&out)
+}
+
+/// Dotted quads become `[IP]`, except a value given for a field whose name ends in
+/// "version" (`"layoutVersion":"1.2.3.4"`, `version=10.0.1.2`): those are version
+/// numbers, not addresses.
+fn redact_ipv4(text: &str) -> String {
+    static IPV4: OnceLock<Regex> = OnceLock::new();
+    let re = IPV4.get_or_init(|| {
+        Regex::new(r#"(?i)(version"?\s*[:=]\s*"?)?\b(?:\d{1,3}\.){3}\d{1,3}\b"#)
+            .expect("valid redaction regex")
+    });
+    re.replace_all(text, |caps: &regex::Captures<'_>| {
+        if caps.get(1).is_some() {
+            caps[0].to_owned()
+        } else {
+            "[IP]".to_owned()
+        }
+    })
+    .into_owned()
 }
 
 /// The last `max_lines` lines of `path` (empty when unreadable).
@@ -127,6 +145,17 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_version_numbers_but_not_addresses() {
+        let line = r#"[{"id":"x","layoutVersion":"1.2.3.4","tabVersion": "10.0.22.1"}] from 192.168.1.20, version=4.1.0.0"#;
+        let out = sanitize(line);
+        assert!(out.contains(r#""layoutVersion":"1.2.3.4""#), "{out}");
+        assert!(out.contains(r#""tabVersion": "10.0.22.1""#), "{out}");
+        assert!(out.contains("version=4.1.0.0"), "{out}");
+        assert!(out.contains("from [IP],"), "{out}");
+        assert!(!out.contains("192.168"), "{out}");
+    }
 
     #[test]
     fn redacts_tokens_and_identifiers() {
