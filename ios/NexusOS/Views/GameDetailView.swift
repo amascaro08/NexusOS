@@ -149,8 +149,9 @@ struct GameDetailView: View {
         case .researched: "A touch layout made for this game will appear. It switches as you play, like on foot and driving."
         case .community: "Touch layout made for this game\(layout.author.isEmpty ? "" : " by \(layout.author)") will appear."
         case .custom: "Your own touch layout for this game will appear."
+        case .official: "Xbox's own touch layout for this game will appear."
         case .builtin: game.touchReady
-            ? "Xbox's own touch layout only works in Microsoft's apps; NexusOS shows its \(layout.name.lowercased()) layout. You can edit it during play."
+            ? "Xbox's own touch layout for this game loads when it starts. If it can't, NexusOS shows its \(layout.name.lowercased()) layout."
             : "Best with a controller. NexusOS shows its \(layout.name.lowercased()) touch layout if none is connected."
         }
         return Label(text, systemImage: layout.source == .builtin ? "gamecontroller" : "hand.tap.fill")

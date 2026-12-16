@@ -118,7 +118,14 @@ private final class PadControl: UIView {
         let symbol = TouchAction.symbol(spec.icon, actions: spec.actions)
             ?? (spec.actions.isEmpty && !spec.layers.isEmpty ? "square.stack.3d.up.fill" : nil)
         let side = min(b.width, b.height)
-        if let symbol, let image = UIImage(systemName: symbol,
+        if let file = spec.image, let picture = Self.picture(file) {
+            let s = side * 0.62
+            let a = picture.size.width / max(picture.size.height, 1)
+            let size = a >= 1 ? CGSize(width: s, height: s / a) : CGSize(width: s * a, height: s)
+            picture.draw(in: CGRect(x: b.midX - size.width / 2, y: b.midY - size.height / 2,
+                                    width: size.width, height: size.height),
+                         blendMode: .normal, alpha: pressed ? 0.7 : 1)
+        } else if let symbol, let image = UIImage(systemName: symbol,
                                             withConfiguration: UIImage.SymbolConfiguration(pointSize: side * 0.36, weight: .semibold))?
             .withTintColor(ink, renderingMode: .alwaysOriginal) {
             image.draw(at: CGPoint(x: b.midX - image.size.width / 2, y: b.midY - image.size.height / 2))
@@ -130,6 +137,15 @@ private final class PadControl: UIView {
             let t = string.size()
             string.draw(at: CGPoint(x: b.midX - t.width / 2, y: b.midY - t.height / 2))
         }
+    }
+
+    /// Pictures from official layout bundles, read once.
+    private static var pictures: [String: UIImage] = [:]
+    private static func picture(_ file: String) -> UIImage? {
+        if let cached = pictures[file] { return cached }
+        guard let image = UIImage(contentsOfFile: file) else { return nil }
+        pictures[file] = image
+        return image
     }
 
     private func drawStick(in b: CGRect) {

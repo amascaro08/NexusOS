@@ -37,6 +37,8 @@ struct TouchControl: Codable, Hashable, Identifiable {
     var toggle = false
     /// TAK icon name, or nil for the default label.
     var icon: String?
+    /// A picture file from an official layout bundle, drawn on the control.
+    var image: String?
     var label: String?
     /// The layer this control belongs to (nil = always shown).
     var layer: String?
@@ -59,7 +61,7 @@ struct GyroSpec: Codable, Hashable {
 }
 
 struct TouchLayout: Codable, Hashable, Identifiable {
-    enum Source: String, Codable { case builtin, researched, community, custom }
+    enum Source: String, Codable { case builtin, researched, community, official, custom }
 
     var id: String
     var name: String
@@ -430,13 +432,16 @@ enum TAKImporter {
 
     private static func control(_ spec: [String: Any], size: Double) -> TouchControl? {
         let type = spec["type"] as? String ?? ""
-        if spec["enabled"] as? Bool == false { return nil }
+        // Official layouts switch controls off through the game's state (already filled in).
+        if spec["enabled"] as? Bool == false || spec["visible"] as? Bool == false { return nil }
         let scale = (spec["scale"] as? Double) ?? 1
         var (actions, layers) = parseActions(spec["action"])
         let (output, sensitivity) = parseAxis(spec["axis"])
-        let icon = ((spec["styles"] as? [String: Any])?["default"] as? [String: Any])
+        let face = ((spec["styles"] as? [String: Any])?["default"] as? [String: Any])
             .flatMap { ($0["faceImage"] as? [String: Any]) ?? (($0["knob"] as? [String: Any])?["faceImage"] as? [String: Any]) }
-            .flatMap { $0["type"] as? String == "icon" ? $0["value"] as? String : nil }
+        let icon = face.flatMap { $0["type"] as? String == "icon" ? $0["value"] as? String : nil }
+        // Official bundles carry their own pictures; the engine adds each one's file path.
+        let image = face.flatMap { $0["type"] as? String == "asset" ? $0["path"] as? String : nil }
         var c: TouchControl
         switch type {
         case "button":
@@ -466,6 +471,7 @@ enum TAKImporter {
         c.actions = actions
         c.layers = layers
         c.icon = icon
+        c.image = image
         c.toggle = (spec["toggle"] as? Bool) ?? ((spec["toggle"] as? String) == "true")
         return c
     }

@@ -43,7 +43,9 @@ use serde_json::{Value, json};
 
 const LOG: &str = "NexusIOS";
 
+mod official_touch;
 mod pacer;
+mod touch_bundle;
 mod xbox;
 /// How often the host loop drains engine events and reports status.
 const PUMP_INTERVAL: Duration = Duration::from_millis(33);
@@ -244,6 +246,8 @@ struct Inner {
     settings: Mutex<StreamSettings>,
     /// Frame pacing between the pipeline and the Swift display layer.
     pacing: pacer::FramePacing,
+    /// The running game's official touch layouts.
+    touch: Mutex<official_touch::TouchState>,
     stop: AtomicBool,
 }
 
@@ -345,6 +349,7 @@ impl Inner {
                 if server_id.is_empty() {
                     return self.error("stream", "No console selected");
                 }
+                self.touch_reset();
                 self.controller.set_settings(self.settings.lock().clone());
                 self.controller.start_home_stream(&server_id, &text("name"));
             }
@@ -359,6 +364,7 @@ impl Inner {
                         "Cloud gaming isn't available for this account (it needs Game Pass Ultimate).",
                     );
                 }
+                self.touch_cloud(&title_id);
                 self.controller.set_settings(self.settings.lock().clone());
                 self.controller
                     .start_cloud_stream(&title_id, &text("name"), &text("hero"));
@@ -650,7 +656,7 @@ impl Inner {
     }
 
     /// Orchestrator events the app reacts to: rumble and the cloud queue.
-    fn forward(&self, event: &OrchestratorEvent) {
+    fn forward(self: &Arc<Self>, event: &OrchestratorEvent) {
         match event {
             OrchestratorEvent::Vibration(r) => self.host.event(&json!({
                 "type": "rumble",
@@ -671,16 +677,13 @@ impl Inner {
                     TouchControlsHint::Show(id) => ("show", id.as_str()),
                     TouchControlsHint::Default => ("default", ""),
                     TouchControlsHint::Hide => ("hide", ""),
+                    TouchControlsHint::PatchState(patch) => return self.touch_patch(patch),
                 };
                 self.host.event(&json!({
                     "type": "touchHint", "action": action, "layoutId": layout,
                 }));
             }
-            OrchestratorEvent::TitleInfo { info, home: true } => {
-                let api = Arc::clone(&self.home_api);
-                self.runtime
-                    .spawn(xbox::log_remote_touch_bundles(api, info.clone()));
-            }
+            OrchestratorEvent::TitleInfo { info, home: true } => self.touch_remote(info),
             _ => {}
         }
     }
@@ -856,6 +859,7 @@ impl NexusCore {
             signed_in: AtomicBool::new(false),
             settings: Mutex::new(settings),
             pacing,
+            touch: Mutex::new(Default::default()),
             stop: AtomicBool::new(false),
         });
         let pump = {

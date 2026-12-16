@@ -272,6 +272,8 @@ struct State {
     chat: Option<ChatChannel>,
     /// NexusOS: whether on-screen touch input is reported to the game.
     touch_input_enabled: bool,
+    /// NexusOS: the official touch bundle loaded for this stream's game.
+    touch_bundle: Option<(String, String)>,
 
     lifecycle: StreamLifecycleState,
     last_error: StreamError,
@@ -332,6 +334,7 @@ impl State {
             message: None,
             chat: None,
             touch_input_enabled: false,
+            touch_bundle: None,
             lifecycle: StreamLifecycleState::Idle,
             last_error: StreamError::default(),
             disconnect_intent: DisconnectIntent::Reconnectable,
@@ -532,6 +535,7 @@ impl Shared {
         })
         .with_seed(random_seed());
         let _ = message.set_touch_input_enabled(state.touch_input_enabled);
+        let _ = message.set_touch_bundle(state.touch_bundle.clone());
         message.configure_device_capabilities(
             profile.width,
             profile.height,
@@ -1820,6 +1824,18 @@ impl SignalingOrchestrator {
         state.touch_input_enabled = enabled;
         if let Some(message) = state.message.as_mut() {
             let actions = message.set_touch_input_enabled(enabled);
+            self.shared.execute(&mut state, actions);
+        }
+    }
+
+    /// NexusOS: the official touch layout bundle (`version`, `versionName`) loaded
+    /// for the game, reported to it so it can switch that bundle's layouts. `None`
+    /// before a new stream, so one game's bundle isn't reported to the next.
+    pub fn set_touch_bundle(&self, bundle: Option<(String, String)>) {
+        let mut state = self.shared.state.lock();
+        state.touch_bundle = bundle.clone();
+        if let Some(message) = state.message.as_mut() {
+            let actions = message.set_touch_bundle(bundle);
             self.shared.execute(&mut state, actions);
         }
     }

@@ -1213,13 +1213,22 @@ final class AppModel: ObservableObject {
             } else {
                 exportedLog = nil
             }
+        case "touchBundle":
+            if let target = streaming {
+                touchLayouts.setOfficial(event, for: TouchLayoutStore.key(for: target))
+            }
         case "touchHint":
+            if let target = streaming {
+                touchLayouts.applyOfficialHint(action: event.str("action"), layoutId: event.str("layoutId"),
+                                               for: TouchLayoutStore.key(for: target))
+            }
             touchHintSeq += 1
             touchHint = TouchHint(seq: touchHintSeq,
                                   action: TouchHint.Action(rawValue: event.str("action")) ?? .default,
                                   layoutId: event.str("layoutId"))
         case "streamEnded":
             touchHint = nil
+            if let target = streaming { touchLayouts.clearOfficial(for: TouchLayoutStore.key(for: target)) }
             renderer.reset()
             rumble.stopAll()
         case "rumble":

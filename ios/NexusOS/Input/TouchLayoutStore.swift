@@ -3,15 +3,15 @@
 
 import Foundation
 
-/// The on-screen layouts for each game: built-in presets, community layouts made for
-/// that game, and the player's own edits.
+/// The on-screen layouts for each game: built-in presets, Microsoft's official layout
+/// for the game being streamed, community layouts made for that game, and the
+/// player's own edits.
 ///
 /// Community layouts come from the Better xCloud project (MIT licence), which
 /// publishes Touch Adaptation Kit layouts for games that have no official touch
 /// support or where players made a better one. They are fetched once per game and
-/// cached. Microsoft's own per-game layouts are only served to Microsoft's clients,
-/// so games marked "touch-ready" by Xbox use the community layout when there is one,
-/// and otherwise the standard controller.
+/// cached. Microsoft's own layouts come from the engine while a game streams (it
+/// downloads the game's bundle); a game can have several and says which to show.
 @MainActor
 final class TouchLayoutStore: ObservableObject {
     /// Layouts per game key, once loaded.
@@ -19,6 +19,18 @@ final class TouchLayoutStore: ObservableObject {
     /// Product ids that have a community layout.
     @Published private(set) var communityProducts: Set<String> = []
     @Published private var choices: [String: String]
+    /// Microsoft's layouts for the game streaming now, by stream key.
+    @Published private(set) var official: [String: OfficialLayouts] = [:]
+
+    /// A game's official layouts: the one shown now and the one it starts with.
+    struct OfficialLayouts {
+        var layouts: [String: TouchLayout]
+        var defaultName: String
+        var current: String
+        var version: String
+
+        var shown: TouchLayout? { layouts[current] ?? layouts[defaultName] ?? layouts.values.first }
+    }
 
     private static let base = "https://raw.githubusercontent.com/redphx/better-xcloud/gh-pages/touch-layouts/"
     private var loading: Set<String> = []
@@ -46,18 +58,21 @@ final class TouchLayoutStore: ObservableObject {
     func available(for key: String, game: Game? = nil) -> [TouchLayout] {
         var list = TouchLayout.builtins
         list += TouchLayout.researched.filter { key == "console" || $0.isMade(for: game) }
+        if let official = official[key]?.shown { list.append(official) }
         list += layouts[key, default: []]
         if let custom = custom(for: key) { list.append(custom) }
         return list
     }
 
     /// The layout in use: the player's choice, else their custom layout, else one
-    /// researched for the game, else the game's community layout, else Standard.
+    /// researched for the game, else Microsoft's layout for it, else the game's
+    /// community layout, else Standard.
     func active(for key: String, game: Game? = nil) -> TouchLayout {
         let list = available(for: key, game: game)
         if let id = choices[key], let chosen = list.first(where: { $0.id == id }) { return chosen }
         return list.first { $0.source == .custom }
             ?? list.first { $0.source == .researched && $0.isMade(for: game) }
+            ?? list.first { $0.source == .official }
             ?? list.first { $0.source == .community }
             ?? .standard
     }
@@ -95,6 +110,54 @@ final class TouchLayoutStore: ObservableObject {
             UserDefaults.standard.set(choices, forKey: "touchLayoutChoice")
         }
         objectWillChange.send()
+    }
+
+    // MARK: Official layouts
+
+    /// The engine's `touchBundle` event for the stream with this key: the game's
+    /// layouts with every reference filled in, or none.
+    func setOfficial(_ event: [String: Any], for key: String) {
+        guard event["ok"] as? Bool == true, let specs = event["layouts"] as? [String: Any] else {
+            official.removeValue(forKey: key)
+            return
+        }
+        var layouts: [String: TouchLayout] = [:]
+        for (name, value) in specs {
+            guard let spec = value as? [String: Any],
+                  var layout = TAKImporter.layout(id: "official.\(key)", json: spec) else { continue }
+            layout.source = .official
+            layout.name = "Xbox touch layout"
+            layout.author = "Microsoft"
+            layouts[name] = layout
+        }
+        guard !layouts.isEmpty else {
+            official.removeValue(forKey: key)
+            return
+        }
+        let defaultName = event["defaultLayout"] as? String ?? ""
+        // A state change resends the layouts: keep showing the one the game picked.
+        let current = official[key].map(\.current).flatMap { layouts[$0] == nil ? nil : $0 } ?? defaultName
+        official[key] = OfficialLayouts(layouts: layouts, defaultName: defaultName, current: current,
+                                        version: event["version"] as? String ?? "")
+    }
+
+    func clearOfficial(for key: String) { official.removeValue(forKey: key) }
+
+    /// A game's layout hint: switches between its official layouts (by name, or back
+    /// to the first one for "default"). Hiding is the player's call, so it's ignored.
+    func applyOfficialHint(action: String, layoutId: String, for key: String) {
+        guard var entry = official[key] else { return }
+        switch action {
+        case "default":
+            entry.current = entry.defaultName
+        case "show":
+            guard let name = entry.layouts.keys.first(where: { $0.caseInsensitiveCompare(layoutId) == .orderedSame })
+            else { return }
+            entry.current = name
+        default:
+            return
+        }
+        if entry.current != official[key]?.current { official[key] = entry }
     }
 
     // MARK: Community layouts

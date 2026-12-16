@@ -1785,6 +1785,7 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "crossbeam-channel",
+ "flate2",
  "libc",
  "nexus-diagnostics",
  "nexus-media",

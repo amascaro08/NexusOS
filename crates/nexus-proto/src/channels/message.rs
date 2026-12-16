@@ -46,6 +46,8 @@ pub struct MessageChannel {
     /// NexusOS: whether the client reports on-screen touch input. Games built for
     /// touch only send layout hints (`/streaming/touchcontrols/...`) while it is on.
     touch_input_enabled: bool,
+    /// NexusOS: the loaded official touch bundle's `(version, versionName)`.
+    touch_bundle: Option<(String, String)>,
 }
 
 impl Default for MessageChannel {
@@ -81,6 +83,13 @@ impl MessageChannel {
     pub const TARGET_TOUCH_CONTROLS_PREFIX: &'static str = "/streaming/touchcontrols/";
     /// NexusOS: the console names the title that is running.
     pub const TARGET_TITLE_INFO: &'static str = "/streaming/properties/titleinfo";
+    /// NexusOS: which official touch layout bundle the client loaded for the game.
+    pub const TARGET_TOUCH_BUNDLE_METADATA_CHANGED: &'static str =
+        "/streaming/characteristics/touchBundleMetadataChanged";
+    /// The newest Touch Adaptation Kit layout and bundle manifest versions this
+    /// client reads, as Microsoft's own clients report them.
+    pub const MAX_TOUCH_BUNDLE_LAYOUT_VERSION: &'static str = "4.1.0.0";
+    pub const MAX_TOUCH_BUNDLE_MANIFEST_VERSION: &'static str = "2.0.0.0";
 
     const KIND: DataChannelKind = DataChannelKind::Message;
 
@@ -99,6 +108,7 @@ impl MessageChannel {
             last_sent_dimensions: StreamDimensions::default(),
             id_state: entropy_seed(),
             touch_input_enabled: false,
+            touch_bundle: None,
         }
     }
 
@@ -146,6 +156,32 @@ impl MessageChannel {
 
     pub fn touch_input_enabled(&self) -> bool {
         self.touch_input_enabled
+    }
+
+    /// NexusOS: reports the official touch layout bundle the client loaded for the
+    /// game (`version`, `versionName` from its manifest), so the game can switch
+    /// between that bundle's layouts. Sent once the handshake is done; a bundle set
+    /// before then goes out with the initial configuration.
+    pub fn set_touch_bundle(&mut self, bundle: Option<(String, String)>) -> Vec<ChannelAction> {
+        let mut actions = Vec::new();
+        if self.touch_bundle == bundle {
+            return actions;
+        }
+        self.touch_bundle = bundle;
+        if self.handshake_completed {
+            self.push_touch_bundle(&mut actions);
+        }
+        actions
+    }
+
+    fn push_touch_bundle(&mut self, actions: &mut Vec<ChannelAction>) {
+        if let Some((version, version_name)) = self.touch_bundle.clone() {
+            self.push_generated_message(
+                Self::TARGET_TOUCH_BUNDLE_METADATA_CHANGED,
+                &json!({"version": version, "versionName": version_name}),
+                actions,
+            );
+        }
     }
 
     /// `onChannelOpen`: sends the Handshake once per lifecycle.
@@ -271,6 +307,8 @@ impl MessageChannel {
                 "maxWidth": self.capability_width,
                 "maxHeight": self.capability_height,
                 "maxBitrateKbps": self.capability_bitrate_kbps,
+                "maxTouchBundleLayoutVersion": Self::MAX_TOUCH_BUNDLE_LAYOUT_VERSION,
+                "maxTouchBundleManifestVersion": Self::MAX_TOUCH_BUNDLE_MANIFEST_VERSION,
                 "video": {
                     "width": self.capability_width,
                     "height": self.capability_height,
@@ -283,6 +321,7 @@ impl MessageChannel {
         );
         let dimensions = self.dimensions;
         self.push_dimensions_changed(dimensions, actions);
+        self.push_touch_bundle(actions);
     }
 
     fn push_dimensions_changed(
@@ -416,6 +455,8 @@ pub enum TouchControlsHint {
     Default,
     /// The game asked for the touch controls to be hidden.
     Hide,
+    /// A JSON Patch (as JSON text) for the loaded bundle's layout state.
+    PatchState(String),
 }
 
 impl TouchControlsHint {
@@ -425,6 +466,25 @@ impl TouchControlsHint {
         match command.to_ascii_lowercase().as_str() {
             "hide" => Some(Self::Hide),
             "showtitledefault" => Some(Self::Default),
+            "patchstate" => {
+                let envelope: Value = serde_json::from_str(payload).ok()?;
+                let content = match envelope.get("content")? {
+                    Value::String(text) => serde_json::from_str::<Value>(text).ok()?,
+                    other => other.clone(),
+                };
+                // `{"patch": [...]}`, or the patch itself.
+                let patch = match content {
+                    Value::Object(mut object) => object.remove("patch")?,
+                    other => other,
+                };
+                let patch = match patch {
+                    Value::String(text) => serde_json::from_str::<Value>(&text).ok()?,
+                    other => other,
+                };
+                patch
+                    .is_array()
+                    .then(|| Self::PatchState(patch.to_string()))
+            }
             c if c.starts_with("showlayout") => {
                 let envelope: Value = serde_json::from_str(payload).ok()?;
                 let content = envelope.get("content")?;
@@ -653,7 +713,7 @@ mod tests {
         );
         assert_eq!(
             with_placeholder_id(sent[4]),
-            r#"{"content":"{\"maxBitrateKbps\":20000,\"maxHeight\":1080,\"maxWidth\":1920,\"supportsCustomResolution\":true,\"supportsFps\":60,\"supportsHdr\":false,\"supportsHevc\":false,\"video\":{\"height\":1080,\"maxBitrateKbps\":20000,\"maxHeight\":1080,\"maxWidth\":1920,\"width\":1920}}","cv":"","id":"<id>","target":"/streaming/characteristics/clientdevicecapabilities","type":"Message"}"#
+            r#"{"content":"{\"maxBitrateKbps\":20000,\"maxHeight\":1080,\"maxTouchBundleLayoutVersion\":\"4.1.0.0\",\"maxTouchBundleManifestVersion\":\"2.0.0.0\",\"maxWidth\":1920,\"supportsCustomResolution\":true,\"supportsFps\":60,\"supportsHdr\":false,\"supportsHevc\":false,\"video\":{\"height\":1080,\"maxBitrateKbps\":20000,\"maxHeight\":1080,\"maxWidth\":1920,\"width\":1920}}","cv":"","id":"<id>","target":"/streaming/characteristics/clientdevicecapabilities","type":"Message"}"#
         );
         assert_eq!(
             with_placeholder_id(sent[5]),
@@ -994,6 +1054,57 @@ mod tests {
         assert!(texts(&off)[0].contains(r#"{\"touchInputEnabled\":false}"#));
         assert!(channel.set_touch_input_enabled(false).is_empty());
         assert!(!channel.touch_input_enabled());
+    }
+
+    #[test]
+    fn touch_patch_state_parses() {
+        let target = "/streaming/touchcontrols/patchstate";
+        let wrapped =
+            r#"{"content":"{\"patch\":[{\"op\":\"replace\",\"path\":\"/a\",\"value\":1}]}"}"#;
+        assert_eq!(
+            TouchControlsHint::parse(target, wrapped),
+            Some(TouchControlsHint::PatchState(
+                r#"[{"op":"replace","path":"/a","value":1}]"#.to_owned()
+            ))
+        );
+        let bare = r#"{"content":"[{\"op\":\"remove\",\"path\":\"/a\"}]"}"#;
+        assert!(matches!(
+            TouchControlsHint::parse(target, bare),
+            Some(TouchControlsHint::PatchState(_))
+        ));
+        assert_eq!(
+            TouchControlsHint::parse(target, r#"{"content":"{}"}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn touch_bundle_metadata_is_sent_after_the_handshake() {
+        let mut channel = MessageChannel::default();
+        assert!(
+            channel
+                .set_touch_bundle(Some(("1.0.0.1".into(), "Launch".into())))
+                .is_empty()
+        );
+        let mut config = Vec::new();
+        channel.handshake_completed = true;
+        channel.send_initial_client_config(&mut config);
+        let sent: Vec<String> = config
+            .iter()
+            .filter_map(|a| match a {
+                ChannelAction::SendText { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(sent.iter().any(|t| t.contains("touchBundleMetadataChanged")
+            && t.contains(r#"\"version\":\"1.0.0.1\""#)));
+        let again = channel.set_touch_bundle(Some(("1.0.0.2".into(), String::new())));
+        assert_eq!(again.len(), 1);
+        assert!(
+            channel
+                .set_touch_bundle(Some(("1.0.0.2".into(), String::new())))
+                .is_empty()
+        );
     }
 
     #[test]

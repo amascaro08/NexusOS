@@ -743,8 +743,8 @@ struct QuickMenu: View {
         } header: {
             Text("Touch controls")
         } footer: {
-            if game?.touchReady == true && !layouts.available(for: key, game: game).contains(where: { $0.source == .community }) {
-                Text("Xbox lists this game as touch-ready, but its official layout only works in Microsoft's apps. Pick a preset or make your own.")
+            if game?.touchReady == true && !layouts.available(for: key, game: game).contains(where: { $0.source == .community || $0.source == .official }) {
+                Text("Xbox lists this game as touch-ready, but its official layout didn't load this time. Pick a preset or make your own.")
             }
         }
     }
@@ -759,6 +759,7 @@ struct QuickMenu: View {
         case .builtin: "NexusOS preset"
         case .researched: "Made for this game by NexusOS, switches as you play"
         case .custom: "Your layout"
+        case .official: "Xbox's own layout for this game, switches as the game asks"
         case .community: layout.author.isEmpty ? "Made for this game (Better xCloud community)"
             : "Made for this game by \(layout.author) (Better xCloud community)"
         }

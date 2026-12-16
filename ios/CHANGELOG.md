@@ -2,6 +2,17 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.9
+
+- **Xbox's own touch layouts.** When a game that has an official touch layout starts,
+  on cloud or Remote Play, NexusOS now downloads it, keeps a copy on your device and
+  shows it, with the game's own button pictures. The game can switch between its
+  layouts as you play (for example on foot and in a vehicle), and buttons it hides
+  or shows follow along. Your own layouts and the GTA VI layout still come first when
+  you pick them, and every layout is still in the touch menu.
+- **The log says whether it worked.** Share log notes each game's layout download,
+  its version and which layouts it holds, or why it couldn't load.
+
 ## 0.6.8
 
 - **Remote Play touch layouts in the log too.** When you stream a game from your Xbox,
