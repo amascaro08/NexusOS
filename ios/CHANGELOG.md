@@ -2,6 +2,14 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.7
+
+- **Notes on official touch layouts in the log.** When NexusOS opens, the log now says
+  how many cloud games have their own touch layouts from Microsoft, with the details
+  for the first three. This is to find out whether NexusOS can use those layouts.
+  Share log still removes sign-in tokens and other private details. Nothing else
+  changes.
+
 ## 0.6.6
 
 - **An animated NexusOS logo when the app opens.** The launch screen now shows the
