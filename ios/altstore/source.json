@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "",
+          "buildVersion": "",
+          "date": "2026-12-16",
+          "localizedDescription": "NexusOS for iPhone and iPad .",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v/NexusOS-iOS-v.ipa",
+          "size": 7134710,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.7",
           "buildVersion": "16",
           "date": "2026-12-16",
