@@ -2,7 +2,7 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.9.7 — 2026-12-16
 
 A console-style look, to match the iOS app.
 
@@ -14,6 +14,22 @@ A console-style look, to match the iOS app.
   little thicker, so the selected item is easy to spot from the sofa.
 - **The accent is the logo's bright green** in place of lime, for toggles, progress,
   spinners and section labels.
+
+### Test on the ROG Ally
+
+1. Sign out (Settings → Account), or start offline: the sign-in screen should show the
+   green ring-and-N logo, a deep green *Sign in with Microsoft* button with white text
+   and square corners.
+2. In the dashboard and Settings, move around with the D-pad: the selected item should
+   have a white outline everywhere, including the older Library and Settings screens.
+3. Toggles, progress bars and spinners should be the bright green, not lime.
+
+### Risks and rollback
+
+This release only changes colours, corner radii, the focus ring and the logo drawing;
+streaming, input and sign-in code are unchanged. If something is hard to read, roll
+back with Settings → Updates → alternate build → v0.9.6, the retained previous
+AppImage, or `~/.local/bin/nexusos-recovery previous`.
 
 ## 0.9.6 — 2026-12-12
 
