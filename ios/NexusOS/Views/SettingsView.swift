@@ -16,7 +16,7 @@ struct SettingsView: View {
         Form {
             Section {
                 NavigationLink { AccountSettings() } label: { accountRow }
-                    .padFocusable(radius: 10) { page = .account }
+                    .padFocusable(radius: 10, lift: PadLift.none) { page = .account }
                 if let release = updater.available {
                     UpdateCard(release: release, showDismiss: false)
                         .listRowInsets(EdgeInsets())
@@ -29,22 +29,22 @@ struct SettingsView: View {
                     SettingsRow(icon: "sparkles.tv.fill", color: .blue, title: "Picture & connection",
                                 value: model.prefs.quality.label)
                 }
-                .padFocusable(radius: 10) { page = .picture }
+                .padFocusable(radius: 10, lift: PadLift.none) { page = .picture }
                 NavigationLink { ControllerSettings() } label: {
                     SettingsRow(icon: "gamecontroller.fill", color: Theme.accent, title: "Controllers",
                                 value: controllers.pads.first?.name ?? "None connected")
                 }
-                .padFocusable(radius: 10) { page = .controllers }
+                .padFocusable(radius: 10, lift: PadLift.none) { page = .controllers }
                 NavigationLink { TouchSettings() } label: {
                     SettingsRow(icon: "hand.tap.fill", color: .orange, title: "Touch controls",
                                 value: model.prefs.touchControls == .off ? "Off" : "On")
                 }
-                .padFocusable(radius: 10) { page = .touch }
+                .padFocusable(radius: 10, lift: PadLift.none) { page = .touch }
                 NavigationLink { MotionSettings() } label: {
                     SettingsRow(icon: "gyroscope", color: .purple, title: "Motion & aiming",
                                 value: model.prefs.gyroMode.label)
                 }
-                .padFocusable(radius: 10) { page = .motion }
+                .padFocusable(radius: 10, lift: PadLift.none) { page = .motion }
             }
 
             Section {
@@ -76,12 +76,12 @@ struct SettingsView: View {
                     SettingsRow(icon: "arrow.down.circle.fill", color: .green, title: "Updates",
                                 value: updater.available != nil ? "Available" : nil)
                 }
-                .padFocusable(radius: 10) { page = .updates }
+                .padFocusable(radius: 10, lift: PadLift.none) { page = .updates }
                 NavigationLink { AboutSettings() } label: {
                     SettingsRow(icon: "info.circle.fill", color: .gray, title: "About",
                                 value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
                 }
-                .padFocusable(radius: 10) { page = .about }
+                .padFocusable(radius: 10, lift: PadLift.none) { page = .about }
             }
         }
         .navigationTitle("Settings")
@@ -163,7 +163,7 @@ struct PictureSettings: View {
                             Text(q.label)
                             Text(q.detail).font(.caption).foregroundStyle(.secondary)
                         }
-                        .padFocusable(radius: 8) { model.prefs.apply(q, wide: wide) }
+                        .padFocusable(radius: 8, lift: PadLift.none) { model.prefs.apply(q, wide: wide) }
                         .tag(q)
                     }
                 }
@@ -305,7 +305,7 @@ struct ControllerSettings: View {
 
             Section {
                 NavigationLink("Remap buttons") { RemapView() }
-                    .padFocusable(radius: 10) { remap = true }
+                    .padFocusable(radius: 10, lift: PadLift.none) { remap = true }
                 Toggle("Controller vibration", isOn: $model.prefs.rumbleController)
             } footer: {
                 Text("Remapping applies to every physical controller. Rumble plays on controllers with motors.")
@@ -372,7 +372,7 @@ struct MotionSettings: View {
                 Picker("Gyro", selection: $model.prefs.gyroMode) {
                     ForEach(GyroMode.allCases) { mode in
                         Text(mode.label)
-                            .padFocusable(radius: 8) { model.prefs.gyroMode = mode }
+                            .padFocusable(radius: 8, lift: PadLift.none) { model.prefs.gyroMode = mode }
                             .tag(mode)
                     }
                 }
@@ -422,7 +422,7 @@ struct AccountSettings: View {
             }
             Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
-                    .padFocusable(radius: 10) { confirmSignOut = true }
+                    .padFocusable(radius: 10, lift: PadLift.none) { confirmSignOut = true }
             }
         }
         .navigationTitle("Account")
@@ -453,7 +453,7 @@ struct UpdateSettings: View {
                         if updater.checking { ProgressView() }
                     }
                 }
-                .padFocusable(radius: 10) { updater.check() }
+                .padFocusable(radius: 10, lift: PadLift.none) { updater.check() }
                 .disabled(updater.checking)
                 if let message = updater.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
@@ -500,7 +500,7 @@ struct AboutSettings: View {
             }
             Section {
                 Link("Source code on GitHub", destination: source)
-                    .padFocusable(radius: 10) { openURL(source) }
+                    .padFocusable(radius: 10, lift: PadLift.none) { openURL(source) }
             } footer: {
                 Text("Per-game touch layouts come from the Better xCloud community project (MIT licence). NexusOS is not affiliated with Microsoft or Xbox.")
             }
@@ -562,9 +562,9 @@ struct RemapView: View {
             }
             Section {
                 Button("Swap A and B", action: swapAB)
-                    .padFocusable(radius: 10, action: swapAB)
+                    .padFocusable(radius: 10, lift: PadLift.none, action: swapAB)
                 Button("Reset to default", role: .destructive) { model.prefs.remap = [:] }
-                    .padFocusable(radius: 10) { model.prefs.remap = [:] }
+                    .padFocusable(radius: 10, lift: PadLift.none) { model.prefs.remap = [:] }
                     .disabled(model.prefs.remap.isEmpty)
             }
         }

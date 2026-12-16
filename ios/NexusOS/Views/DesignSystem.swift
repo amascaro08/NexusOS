@@ -4,21 +4,24 @@
 import SwiftUI
 
 /// Shared sizes so every screen lines up: one corner radius per kind of surface and
-/// touch targets that are never smaller than Apple's 44 pt.
+/// touch targets that are never smaller than Apple's 44 pt. The corners are tight, as
+/// on a console dashboard, rather than iOS's soft round ones.
 enum Metrics {
     static let tapTarget: CGFloat = 44
-    static let buttonHeight: CGFloat = 50
+    static let buttonHeight: CGFloat = 48
     static let compactButtonHeight: CGFloat = 40
-    static let buttonRadius: CGFloat = 14
-    static let cardRadius: CGFloat = 22
-    static let tileRadius: CGFloat = 16
-    static let posterRadius: CGFloat = 12
+    static let buttonRadius: CGFloat = 6
+    static let compactButtonRadius: CGFloat = 5
+    static let cardRadius: CGFloat = 10
+    static let tileRadius: CGFloat = 8
+    static let posterRadius: CGFloat = 6
     static let gutter: CGFloat = 16
 }
 
-/// The app's buttons: a green primary, a quiet secondary, glass for over art or
-/// video, and a red destructive one. Pressing scales them down a touch. They can be
-/// reached with a game controller.
+/// The app's buttons, console style: flat and square-cornered, a solid green primary, a
+/// grey secondary, glass for over art or video, and a red destructive one. Pressing
+/// scales them down a touch; with a controller the focused one grows and gets the
+/// white ring.
 struct NexusButtonStyle: PrimitiveButtonStyle {
     enum Kind { case primary, secondary, glass, destructive }
     var kind: Kind = .primary
@@ -37,7 +40,7 @@ struct NexusButtonStyle: PrimitiveButtonStyle {
             configuration.label
         }
             .buttonStyle(NexusButtonLook(kind: kind, compact: compact, fullWidth: fullWidth))
-            .padFocusable(radius: compact ? 12 : Metrics.buttonRadius, priority: padPriority) { configuration.trigger() }
+            .padFocusable(radius: compact ? Metrics.compactButtonRadius : Metrics.buttonRadius, priority: padPriority) { configuration.trigger() }
     }
 }
 
@@ -60,7 +63,7 @@ private struct NexusButtonBody: View {
 
     var body: some View {
         configuration.label
-            .font(compact ? .subheadline.weight(.semibold) : .headline)
+            .font(compact ? .subheadline.weight(.semibold) : .body.weight(.semibold))
             .lineLimit(1)
             .labelStyle(TightLabelStyle())
             .padding(.horizontal, compact ? 14 : 20)
@@ -68,16 +71,16 @@ private struct NexusButtonBody: View {
             .frame(minWidth: compact ? Metrics.compactButtonHeight : Metrics.buttonHeight,
                    minHeight: compact ? Metrics.compactButtonHeight : Metrics.buttonHeight)
             .foregroundStyle(foreground)
-            .background(background, in: .rect(cornerRadius: compact ? 12 : Metrics.buttonRadius, style: .continuous))
+            .background(background, in: .rect(cornerRadius: compact ? Metrics.compactButtonRadius : Metrics.buttonRadius, style: .continuous))
             .overlay {
-                if kind == .glass || kind == .secondary {
-                    RoundedRectangle(cornerRadius: compact ? 12 : Metrics.buttonRadius, style: .continuous)
-                        .strokeBorder(.white.opacity(kind == .glass ? 0.18 : 0.06))
+                if kind == .glass {
+                    RoundedRectangle(cornerRadius: compact ? Metrics.compactButtonRadius : Metrics.buttonRadius, style: .continuous)
+                        .strokeBorder(.white.opacity(0.16))
                 }
             }
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .brightness(configuration.isPressed ? -0.06 : 0)
+            .brightness(configuration.isPressed ? 0.08 : 0)
             .animation(.snappy(duration: 0.18), value: configuration.isPressed)
             .contentShape(.rect)
     }
@@ -92,10 +95,8 @@ private struct NexusButtonBody: View {
 
     private var background: AnyShapeStyle {
         switch kind {
-        case .primary:
-            AnyShapeStyle(LinearGradient(colors: [Theme.accentBright, Theme.accent],
-                                         startPoint: .top, endPoint: .bottom))
-        case .secondary: AnyShapeStyle(Theme.tileHigh)
+        case .primary: AnyShapeStyle(Theme.accent)
+        case .secondary: AnyShapeStyle(Color(white: 0.24, opacity: 0.92))
         case .glass: AnyShapeStyle(.ultraThinMaterial)
         case .destructive: AnyShapeStyle(Color.red.opacity(0.16))
         }
@@ -279,4 +280,77 @@ struct ActivitySheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// A controller button drawn as on the pad: A, B, X and Y as coloured discs, the
+/// shoulder and menu buttons as small dark key caps. (Plain shapes and letters: no
+/// console maker's artwork.)
+struct ControllerGlyph: View {
+    let button: String
+    var size: CGFloat = 22
+
+    var body: some View {
+        if let color = Self.faceColor(button) {
+            Text(button)
+                .font(.system(size: size * 0.56, weight: .heavy, design: .rounded))
+                .foregroundStyle(Theme.background)
+                .frame(width: size, height: size)
+                .background(color, in: .circle)
+        } else {
+            Text(button)
+                .font(.system(size: size * 0.46, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, size * 0.22)
+                .frame(minWidth: size, minHeight: size)
+                .background(Theme.tileHigh, in: .rect(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white.opacity(0.14)))
+        }
+    }
+
+    /// The same colours as the Linux shell's hints.
+    static func faceColor(_ button: String) -> Color? {
+        switch button {
+        case "A": Color(red: 0x5c / 255, green: 0xc1 / 255, blue: 0x4e / 255)
+        case "B": Color(red: 0xe2 / 255, green: 0x4b / 255, blue: 0x3f / 255)
+        case "X": Color(red: 0x3b / 255, green: 0x8e / 255, blue: 0xea / 255)
+        case "Y": Color(red: 0xf0 / 255, green: 0xc0 / 255, blue: 0x2f / 255)
+        default: nil
+        }
+    }
+}
+
+/// What the controller's buttons do here, in the corner while you use a controller
+/// (like the hints along the bottom of a console dashboard).
+struct PadHintBar: View {
+    var signedIn: Bool
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        HStack(spacing: 14) {
+            hint("A", "Select")
+            hint("B", "Back")
+            if signedIn {
+                hint("Y", "Search")
+                if sizeClass == .regular { hint("LB RB", "Switch") }
+            }
+        }
+        .font(.footnote.weight(.semibold))
+        .padding(.horizontal, 14)
+        .frame(height: 36)
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.10)))
+        .environment(\.colorScheme, .dark)
+        // Above the phone's tab bar; on iPad the sidebar layout leaves the corner free.
+        .padding(.trailing, 16)
+        .padding(.bottom, sizeClass == .compact ? 76 : 18)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func hint(_ buttons: String, _ label: String) -> some View {
+        HStack(spacing: 6) {
+            ForEach(buttons.split(separator: " ").map(String.init), id: \.self) { ControllerGlyph(button: $0, size: 20) }
+            Text(label).foregroundStyle(.white.opacity(0.85))
+        }
+    }
 }

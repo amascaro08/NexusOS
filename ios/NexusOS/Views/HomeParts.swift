@@ -156,7 +156,7 @@ struct FriendTile: View {
                             .font(.caption.weight(.bold))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Theme.accent.gradient, in: .capsule)
+                            .background(Theme.accent, in: .rect(cornerRadius: Metrics.compactButtonRadius, style: .continuous))
                             .foregroundStyle(.white)
                     }
                 }

@@ -21,9 +21,8 @@ struct SignInView: View {
 
     private var brand: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "gamecontroller.fill")
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(Theme.accent)
+            NexusLogo(size: 64)
+                .padding(.bottom, 4)
             Text("NexusOS").font(.largeTitle.bold())
             Text("Play your Xbox on this device with Remote Play.")
                 .font(.title3)
@@ -43,7 +42,7 @@ struct SignInView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(Theme.card, in: .rect(cornerRadius: 14))
+                    .background(Theme.card, in: .rect(cornerRadius: 8))
                 Button {
                     UIPasteboard.general.string = code
                     copied = true
@@ -84,7 +83,7 @@ struct SignInView: View {
             }
         }
         .padding(24)
-        .background(Theme.card, in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.cardBorder))
+        .background(Theme.card, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.cardBorder))
     }
 }

@@ -73,7 +73,7 @@ struct SocialView: View {
         } else {
             ForEach(model.friends) { friend in
                 NavigationLink(value: friend) { FriendRow(friend: friend) }
-                    .padFocusable(radius: 10) { push(friend) }
+                    .padFocusable(radius: 10, lift: PadLift.none) { push(friend) }
             }
         }
     }
@@ -84,7 +84,7 @@ struct SocialView: View {
         } else {
             ForEach(model.titleProgress) { title in
                 NavigationLink(value: title) { TitleProgressRow(title: title) }
-                    .padFocusable(radius: 10) { push(title) }
+                    .padFocusable(radius: 10, lift: PadLift.none) { push(title) }
             }
         }
     }
@@ -120,7 +120,7 @@ struct TitleProgressRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Art(url: title.image, width: 52).frame(width: 52, height: 52).clipShape(.rect(cornerRadius: 10))
+            Art(url: title.image, width: 52).frame(width: 52, height: 52).clipShape(.rect(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title.name).font(.body.weight(.semibold)).lineLimit(1)
                 ProgressView(value: Double(title.percent), total: 100).tint(Theme.accentBright)
@@ -202,7 +202,7 @@ struct FriendView: View {
                 if let game = model.playingGame(of: friend) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Playing now").font(.headline)
-                        PadLink(value: game, radius: 14) {
+                        PadLink(value: game, radius: 8) {
                             HStack(spacing: 12) {
                                 Art(url: game.posterArt, width: 60).frame(width: 60, height: 90).clipShape(.rect(cornerRadius: 8))
                                 VStack(alignment: .leading) {
@@ -214,7 +214,7 @@ struct FriendView: View {
                                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                             }
                             .padding(12)
-                            .background(Theme.card, in: .rect(cornerRadius: 14))
+                            .background(Theme.card, in: .rect(cornerRadius: 8))
                         }
                         if model.joinTarget(for: friend) != nil {
                             Button { model.join(friend) } label: {

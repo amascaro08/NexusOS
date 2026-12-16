@@ -40,7 +40,9 @@ struct NexusOSApp: App {
     }
 }
 
-/// The NexusOS palette (shared with the Linux shell's style).
+/// The NexusOS palette (shared with the Linux shell's style). `accent` is the console
+/// green that primary buttons are filled with; `accentBright` is for glows, the logo and
+/// small marks on the dark background.
 enum Theme {
     static let accent = Color(red: 0x10 / 255, green: 0x7c / 255, blue: 0x10 / 255)
     static let accentBright = Color(red: 0x2e / 255, green: 0xcc / 255, blue: 0x40 / 255)
@@ -106,7 +108,7 @@ struct ExternalScreen: View {
                 }
             } else {
                 VStack(spacing: 14) {
-                    Image(systemName: "xbox.logo").font(.system(size: 90)).foregroundStyle(Theme.accentBright)
+                    NexusLogo(size: 130)
                     Text("NexusOS").font(.largeTitle.bold())
                     Text("Pick a game on your phone").foregroundStyle(.secondary)
                 }

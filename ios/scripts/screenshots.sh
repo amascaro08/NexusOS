@@ -53,9 +53,12 @@ run_device() { # pattern prefix
     --wifiBars 3 --cellularBars 4 >/dev/null 2>&1
   xcrun simctl install "$udid" "$app"
 
+  shoot "$udid" "$2" 00-splash -demoScreen splash
   shoot "$udid" "$2" 01-signin -demoScreen signin
   shoot "$udid" "$2" 02-home -demoTab home
+  shoot "$udid" "$2" 02b-home-controller -demoTab home -demoPad YES
   shoot "$udid" "$2" 03-cloud -demoTab cloud
+  shoot "$udid" "$2" 03b-cloud-controller -demoTab cloud -demoPad YES
   shoot "$udid" "$2" 04-xbox -demoTab xbox
   shoot "$udid" "$2" 05-social -demoTab social
   shoot "$udid" "$2" 06-search -demoTab search

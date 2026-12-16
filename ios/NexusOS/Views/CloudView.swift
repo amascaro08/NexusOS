@@ -86,6 +86,7 @@ struct CloudView: View {
             }
             .padding(.horizontal)
         }
+        .scrollClipDisabled()
         .scrollIndicators(.hidden)
     }
 
@@ -133,7 +134,7 @@ struct SearchView: View {
                             Button { query = c } label: {
                                 Text(c).font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity, minHeight: 56)
-                                    .background(Theme.tile, in: .rect(cornerRadius: 12))
+                                    .background(Theme.tile, in: .rect(cornerRadius: 6))
                             }
                             .padButtonStyle(.plain)
                         }

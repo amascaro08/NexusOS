@@ -19,7 +19,8 @@ import UIKit.UIGestureRecognizerSubclass
 // - D-pad or left stick moves to the nearest anchor in that direction, A activates,
 //   B goes back, LB/RB switch tabs, the Xbox button goes home, Menu opens Settings,
 //   X is the focused item's second action (favourite), Y opens Search.
-// - A green ring shows what's focused, only while the controller is in use; touching
+// - A white ring with a green glow shows what's focused, and the focused item grows a
+//   little (as on a console dashboard), only while the controller is in use; touching
 //   the screen hides it again.
 // - While a game is streaming full screen the controller belongs to the game. View +
 //   Menu together opens the quick menu, and the game gets no input until it closes.
@@ -102,6 +103,8 @@ final class PadAnchorView: UIView {
     var cornerRadius: CGFloat = 12
     /// Higher wins when a screen picks its first focus.
     var priority = 0
+    /// Told when the focus lands on this item and when it leaves (to lift the item).
+    var onLit: ((Bool) -> Void)?
 
     var focusable: Bool { back == nil && (action != nil || adjust != nil) }
 
@@ -131,6 +134,7 @@ struct PadAnchor: UIViewRepresentable {
     var trapsFocus = false
     var radius: CGFloat = 12
     var priority = 0
+    var onLit: ((Bool) -> Void)?
 
     func makeUIView(context: Context) -> PadAnchorView { PadAnchorView() }
 
@@ -142,6 +146,7 @@ struct PadAnchor: UIViewRepresentable {
         view.trapsFocus = trapsFocus
         view.cornerRadius = radius
         view.priority = priority
+        view.onLit = onLit
     }
 }
 
@@ -149,19 +154,48 @@ struct PadAnchor: UIViewRepresentable {
 private struct PadAnchorModifier: ViewModifier {
     @ObservedObject private var pads = PadNavigator.shared
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchor: PadAnchor
     var background = false
+    /// How much the item grows while focused (1 for none).
+    var lift: CGFloat = PadLift.standard
+    @State private var lit = false
 
     @ViewBuilder func body(content: Content) -> some View {
         if background {
             content.background {
                 if pads.connected { anchor.allowsHitTesting(false).accessibilityHidden(true) }
             }
+        } else if pads.connected {
+            content
+                .overlay {
+                    if enabled {
+                        anchor.with(onLit: { on in if lit != on { lit = on } })
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .scaleEffect(lit && !reduceMotion ? lift : 1)
+                .shadow(color: .black.opacity(lit && lift > 1 ? 0.45 : 0), radius: lit ? 14 : 0, y: lit ? 6 : 0)
+                .zIndex(lit ? 1 : 0)
+                .animation(.spring(duration: 0.22, bounce: 0.25), value: lit)
         } else {
-            content.overlay {
-                if pads.connected && enabled { anchor.allowsHitTesting(false).accessibilityHidden(true) }
-            }
+            content
         }
+    }
+}
+
+/// How much a focused item grows: tiles and buttons a little, rows and switches not at
+/// all (they sit in lists, where growing would overlap their neighbours).
+enum PadLift {
+    static let standard: CGFloat = 1.05
+    static let none: CGFloat = 1
+}
+
+private extension PadAnchor {
+    func with(onLit: @escaping (Bool) -> Void) -> PadAnchor {
+        var copy = self
+        copy.onLit = onLit
+        return copy
     }
 }
 
@@ -175,11 +209,12 @@ private struct PadDismissModifier: ViewModifier {
 }
 
 extension View {
-    /// Reachable with the controller; A runs `action`, X runs `secondary`.
-    func padFocusable(radius: CGFloat = 12, priority: Int = 0, secondary: (() -> Void)? = nil,
-                      action: @escaping () -> Void) -> some View {
+    /// Reachable with the controller; A runs `action`, X runs `secondary`. `lift` is how
+    /// much it grows while focused.
+    func padFocusable(radius: CGFloat = 12, priority: Int = 0, lift: CGFloat = PadLift.standard,
+                      secondary: (() -> Void)? = nil, action: @escaping () -> Void) -> some View {
         modifier(PadAnchorModifier(anchor: PadAnchor(action: action, secondary: secondary, radius: radius,
-                                                     priority: priority)))
+                                                     priority: priority), lift: lift))
     }
 
     /// Left and right step through `values`; A moves to the next one (wrapping round).
@@ -198,7 +233,8 @@ extension View {
             }
         }
         return modifier(PadAnchorModifier(anchor: PadAnchor(action: { stepSelection(1, wrap: true) },
-                                                            adjust: { stepSelection($0, wrap: false) }, radius: radius)))
+                                                            adjust: { stepSelection($0, wrap: false) }, radius: radius),
+                                          lift: PadLift.none))
     }
 
     /// Left and right move the slider by `step` (a twentieth of the range by default).
@@ -208,7 +244,7 @@ extension View {
         return modifier(PadAnchorModifier(anchor: PadAnchor(adjust: { by in
             let next = value.wrappedValue + size * V(by)
             value.wrappedValue = min(max(next, range.lowerBound), range.upperBound)
-        }, radius: radius)))
+        }, radius: radius), lift: PadLift.none))
     }
 
     /// B closes this pushed page or sheet.
@@ -248,7 +284,7 @@ struct PadToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Toggle(configuration)
             .toggleStyle(.switch)
-            .padFocusable(radius: 10) { configuration.isOn.toggle() }
+            .padFocusable(radius: 10, lift: PadLift.none) { configuration.isOn.toggle() }
     }
 }
 
@@ -256,7 +292,7 @@ struct PadToggleStyle: ToggleStyle {
 struct PadLink<Value: Hashable, Label: View>: View {
     @Environment(\.padPush) private var push
     let value: Value
-    var radius: CGFloat = 12
+    var radius: CGFloat = Metrics.tileRadius
     var secondary: (() -> Void)?
     @ViewBuilder let label: () -> Label
 
@@ -371,6 +407,7 @@ final class PadNavigator: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private let ring = PadRingView()
     private weak var ringAnchor: PadAnchorView?
+    private weak var litAnchor: PadAnchorView?
     private var ringGliding = false
     private var ringTime: CFTimeInterval = 0
     private weak var watchedWindow: UIWindow?
@@ -414,8 +451,11 @@ final class PadNavigator: ObservableObject {
 
     // MARK: Lifecycle
 
+    /// Demo mode for screenshots: behaves as if a controller had just been used.
+    private static var demoPad: Bool { Demo.on && UserDefaults.standard.bool(forKey: "demoPad") }
+
     private func refresh() {
-        let pads = GCController.controllers().contains { $0.extendedGamepad != nil }
+        let pads = Self.demoPad || GCController.controllers().contains { $0.extendedGamepad != nil }
         if pads != connected { connected = pads }
         let run = pads && UIApplication.shared.applicationState != .background
         if run, link == nil {
@@ -433,6 +473,14 @@ final class PadNavigator: ObservableObject {
         }
     }
 
+    /// Lifts the focused item while the ring is on it, and lets the last one settle.
+    private func setLit(_ anchor: PadAnchorView?) {
+        guard anchor !== litAnchor else { return }
+        litAnchor?.onLit?(false)
+        litAnchor = anchor
+        anchor?.onLit?(true)
+    }
+
     func register(_ anchor: PadAnchorView) {
         anchors.add(anchor)
     }
@@ -442,7 +490,7 @@ final class PadNavigator: ObservableObject {
     fileprivate func tick() {
         let now = CACurrentMediaTime()
         claimSystemButtons(now)
-        guard let window = keyWindow else { ring.isHidden = true; return }
+        guard let window = keyWindow else { ring.isHidden = true; setLit(nil); return }
         watchTouches(in: window)
 
         let owns = !gameOwnsController
@@ -453,9 +501,10 @@ final class PadNavigator: ObservableObject {
         }
         let (buttons, stick) = readPads()
         let (move, pressed) = stepper.step(buttons: buttons, stick: stick, now: now)
-        guard owns else { ring.isHidden = true; return }
+        guard owns else { ring.isHidden = true; setLit(nil); return }
 
         let scope = scopeKey(in: window)
+        if Self.demoPad && !mode.active { setMode(true) }
         if scope.key != focusScope {
             if let focused, focused.window != nil { remembered[focusScope] = WeakAnchor(focused) }
             focusScope = scope.key
@@ -621,7 +670,7 @@ final class PadNavigator: ObservableObject {
 
     private func setMode(_ on: Bool) {
         if mode.active != on { mode.active = on }
-        if !on { ring.isHidden = true }
+        if !on { ring.isHidden = true; setLit(nil) }
     }
 
     private func watchTouches(in window: UIWindow) {
@@ -896,8 +945,10 @@ final class PadNavigator: ObservableObject {
     private func drawRing(in window: UIWindow) {
         guard mode.active, let focused, focused.window === window else {
             ring.isHidden = true
+            setLit(nil)
             return
         }
+        setLit(focused)
         var snap = ring.isHidden || UIAccessibility.isReduceMotionEnabled
         if ring.superview !== window {
             window.addSubview(ring)
@@ -905,7 +956,7 @@ final class PadNavigator: ObservableObject {
         } else if window.subviews.last !== ring {
             window.bringSubviewToFront(ring)
         }
-        let target = frame(focused).insetBy(dx: -4, dy: -4)
+        let target = frame(focused).insetBy(dx: -5, dy: -5)
         let now = CACurrentMediaTime()
         let dt = min(max(now - ringTime, 0), 0.1)
         ringTime = now
@@ -929,7 +980,7 @@ final class PadNavigator: ObservableObject {
             ring.frame = close ? target : next
             if close { ringGliding = false }
         }
-        ring.radius = focused.cornerRadius + 4
+        ring.radius = focused.cornerRadius + 5
         ring.isHidden = false
     }
 }
@@ -942,10 +993,18 @@ private extension CGRect {
     var center: CGPoint { CGPoint(x: midX, y: midY) }
 }
 
-/// The focus ring: a bright green outline with a soft glow.
+/// The focus ring, console style: a white outline with a thin dark edge inside (so it
+/// shows on white art too) and a soft green glow outside.
 private final class PadRingView: UIView {
+    private let edge = CALayer()
+
     var radius: CGFloat = 16 {
-        didSet { if radius != oldValue { layer.cornerRadius = radius } }
+        didSet {
+            if radius != oldValue {
+                layer.cornerRadius = radius
+                edge.cornerRadius = max(radius - 3, 0)
+            }
+        }
     }
 
     override init(frame: CGRect) {
@@ -954,14 +1013,26 @@ private final class PadRingView: UIView {
         isAccessibilityElement = false
         backgroundColor = .clear
         let green = UIColor(Theme.accentBright)
-        layer.borderColor = green.cgColor
+        layer.borderColor = UIColor.white.cgColor
         layer.borderWidth = 3
         layer.cornerRadius = radius
         layer.cornerCurve = .continuous
         layer.shadowColor = green.cgColor
-        layer.shadowOpacity = 0.8
-        layer.shadowRadius = 10
+        layer.shadowOpacity = 0.9
+        layer.shadowRadius = 12
         layer.shadowOffset = .zero
+        edge.borderColor = UIColor.black.withAlphaComponent(0.55).cgColor
+        edge.borderWidth = 1
+        edge.cornerCurve = .continuous
+        layer.addSublayer(edge)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edge.frame = bounds.insetBy(dx: 3, dy: 3)
+        CATransaction.commit()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

@@ -2,6 +2,22 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.6
+
+- **An animated NexusOS logo when the app opens.** The launch screen now shows the
+  NexusOS logo instead of the controller, and it comes alive: a light runs round the
+  ring, the glow swells, a shine crosses the N and the name appears. It stays up while
+  your saved sign-in is restored, then opens into Home. With Reduce Motion it simply
+  fades.
+- **A console-style look.** Flatter buttons with tight corners and a solid green for
+  the main action, square-cornered tiles, cards and chips, and filter chips that turn
+  white when selected.
+- **Console-style controller focus.** The focused item gets a white outline with a
+  green glow and grows a little, as on a console dashboard. Rows in lists and switches
+  stay put.
+- **Button hints.** While you use a controller, the corner shows what A, B and Y do
+  (and LB RB on iPad).
+
 ## 0.6.5
 
 - **Touch controls made for GTA VI.** A layout built from the game's own control list:

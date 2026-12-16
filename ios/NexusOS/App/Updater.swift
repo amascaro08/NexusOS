@@ -210,8 +210,8 @@ struct UpdateCard: View {
             Link("Release page", destination: release.page).font(.footnote)
         }
         .padding(16)
-        .background(Theme.card, in: .rect(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.accentBright.opacity(0.35)))
+        .background(Theme.card, in: .rect(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.accentBright.opacity(0.35)))
     }
 }
 

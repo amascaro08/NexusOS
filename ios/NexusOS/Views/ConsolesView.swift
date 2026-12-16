@@ -69,7 +69,7 @@ struct MyXboxView: View {
             Spacer()
         }
         .padding(14)
-        .background(Theme.card, in: .rect(cornerRadius: 14))
+        .background(Theme.card, in: .rect(cornerRadius: 8))
     }
 
     private var tips: some View {
@@ -95,7 +95,7 @@ struct ConsoleCard: View {
                     .font(.system(size: 30))
                     .foregroundStyle(console.isOn ? Theme.accentBright : .secondary)
                     .frame(width: 56, height: 56)
-                    .background(Theme.accent.opacity(console.isOn ? 0.22 : 0.08), in: .rect(cornerRadius: 14))
+                    .background(Theme.accent.opacity(console.isOn ? 0.22 : 0.08), in: .rect(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(console.name).font(.title3.weight(.semibold)).lineLimit(1)
                     Text(console.typeLabel).font(.subheadline).foregroundStyle(.secondary)
@@ -107,7 +107,7 @@ struct ConsoleCard: View {
                 }
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .background((console.isOn ? Theme.accent : Color.gray).opacity(0.25), in: .capsule)
+                .background((console.isOn ? Theme.accent : Color.gray).opacity(0.25), in: .rect(cornerRadius: 4))
             }
             if console.wirelessWarning {
                 Label("This console is on Wi-Fi. A wired connection streams more smoothly.",
@@ -149,8 +149,8 @@ struct ConsoleCard: View {
             }
         }
         .padding(18)
-        .background(Theme.card, in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.cardBorder))
+        .background(Theme.card, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.cardBorder))
         .hoverEffect(.lift)
     }
 }

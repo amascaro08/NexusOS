@@ -37,7 +37,7 @@ struct PosterCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Art(url: game.posterArt, width: width)
                 .frame(width: width, height: width * 1.5)
-                .clipShape(.rect(cornerRadius: 12))
+                .clipShape(.rect(cornerRadius: Metrics.posterRadius))
                 .overlay(alignment: .topTrailing) {
                     if model.isFavourite(game) {
                         Image(systemName: "heart.fill")
@@ -47,7 +47,7 @@ struct PosterCard: View {
                             .padding(6)
                     }
                 }
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: Metrics.posterRadius).stroke(.white.opacity(0.08)))
             if showTitle {
                 Text(game.name.isEmpty ? "Loading game" : game.name)
                     .redacted(reason: game.name.isEmpty ? .placeholder : [])
@@ -93,6 +93,8 @@ struct Shelf<Content: View>: View {
                     .scrollTargetLayout()
                     .padding(.horizontal)
             }
+            // A focused tile grows past the row's edges; don't cut it off.
+            .scrollClipDisabled()
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
         }
@@ -150,12 +152,15 @@ struct Chip: View {
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 16)
             .frame(minHeight: 38)
-            .background(selected ? AnyShapeStyle(Theme.accent.gradient) : AnyShapeStyle(Theme.tile), in: .capsule)
-            .overlay(Capsule().strokeBorder(.white.opacity(selected ? 0.18 : 0.06)))
-            .foregroundStyle(selected ? .white : .primary)
-            .contentShape(.capsule)
+            // Selected reads as on a console: white with dark text.
+            .background(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.tile),
+                        in: .rect(cornerRadius: Metrics.compactButtonRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Metrics.compactButtonRadius, style: .continuous)
+                .strokeBorder(.white.opacity(selected ? 0 : 0.06)))
+            .foregroundStyle(selected ? Theme.background : .primary)
+            .contentShape(.rect)
         }
-        .buttonStyle(PressableStyle(radius: 19))
+        .buttonStyle(PressableStyle(radius: Metrics.compactButtonRadius))
         .hoverEffect(.highlight)
     }
 }
@@ -208,7 +213,9 @@ struct PosterLink: View {
     var width: CGFloat = 132
 
     var body: some View {
-        PadLink(value: game, secondary: { favourite() }) { PosterCard(game: game, width: width) }
+        PadLink(value: game, radius: Metrics.posterRadius, secondary: { favourite() }) {
+            PosterCard(game: game, width: width)
+        }
     }
 
     private func favourite() {

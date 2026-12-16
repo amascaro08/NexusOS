@@ -5,12 +5,55 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var pad = PadNavigator.shared.mode
+    @State private var splash = Splash.showing
+    @State private var opened = Date()
+    @State private var slowRestore = false
+
+    /// The animated logo stays up while a saved sign-in is restored (at least long
+    /// enough for one lap of the light), then opens into the app. It never comes back.
+    private enum Splash { case showing, leaving, gone }
 
     var body: some View {
+        content
+            .overlay {
+                if splash != .gone {
+                    SplashView(leaving: splash == .leaving, detail: slowRestore ? "Signing in…" : nil)
+                        .allowsHitTesting(splash == .showing)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if pad.active && splash == .gone && model.streaming == nil {
+                    PadHintBar(signedIn: model.auth == .signedIn)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(.smooth(duration: 0.25), value: pad.active)
+            .task { await runSplash() }
+    }
+
+    private func runSplash() async {
+        if Demo.on && Demo.screen == "splash" { return }
+        let minimum: TimeInterval = UIAccessibility.isReduceMotionEnabled ? 0.4 : 1.25
+        while true {
+            let waited = Date().timeIntervalSince(opened)
+            let ready = model.auth != .unknown && model.auth != .working
+            if ready && waited >= minimum { break }
+            if waited > 3 && !slowRestore { slowRestore = true }
+            try? await Task.sleep(for: .milliseconds(80))
+            if Task.isCancelled { splash = .gone; return }
+        }
+        splash = .leaving
+        try? await Task.sleep(for: .milliseconds(420))
+        withAnimation(.easeOut(duration: 0.2)) { splash = .gone }
+    }
+
+    private var content: some View {
         Group {
             switch model.auth {
             case .unknown:
-                ProgressView().controlSize(.large)
+                Color.clear
             case .signedOut, .code, .working:
                 SignInView()
             case .signedIn:
@@ -117,8 +160,8 @@ struct MiniPlayer: View {
             .frame(width: width)
             .background(.ultraThinMaterial)
         }
-        .clipShape(.rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.cardBorder))
+        .clipShape(.rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.cardBorder))
         .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
     }
 }

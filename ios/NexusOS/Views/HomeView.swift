@@ -240,7 +240,7 @@ struct MiniConsoleCard: View {
                 .font(.title2)
                 .foregroundStyle(console.isOn ? Theme.accentBright : .secondary)
                 .frame(width: 48, height: 48)
-                .background(Theme.tile, in: .rect(cornerRadius: 12))
+                .background(Theme.tile, in: .rect(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
                 Text(console.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                 HStack(spacing: 5) {
@@ -272,8 +272,8 @@ struct MiniConsoleCard: View {
         }
         .padding(12)
         .frame(width: 280)
-        .background(Theme.card, in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.cardBorder))
+        .background(Theme.card, in: .rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.cardBorder))
         .hoverEffect(.lift)
     }
 }

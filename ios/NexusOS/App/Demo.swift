@@ -8,7 +8,8 @@ import Foundation
 ///
 ///     -demo YES                      fill the app with demo data
 ///     -demoTab home|cloud|xbox|social|search
-///     -demoScreen detail|consolegame|settings|stream|menu|connecting|signin
+///     -demoScreen detail|consolegame|settings|stream|menu|connecting|signin|splash
+///     -demoPad YES                   show the controller focus and button hints
 ///
 /// Nothing here runs in normal use. The art is placeholder photography.
 enum Demo {

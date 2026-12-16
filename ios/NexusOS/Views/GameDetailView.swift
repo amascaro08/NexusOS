@@ -29,7 +29,7 @@ struct GameDetailView: View {
                         }
                         friendsPlaying
                         if let progress {
-                            PadLink(value: progress, radius: 16) { progressCard(progress) }
+                            PadLink(value: progress, radius: 8) { progressCard(progress) }
                         }
                         if !game.features.isEmpty { features }
                         if !game.gallery.isEmpty { gallery(compact: compact) }
@@ -68,7 +68,7 @@ struct GameDetailView: View {
             HStack(alignment: .bottom, spacing: 16) {
                 Art(url: game.posterArt, width: 120)
                     .frame(width: compact ? 96 : 130, height: compact ? 144 : 195)
-                    .clipShape(.rect(cornerRadius: 12))
+                    .clipShape(.rect(cornerRadius: 6))
                     .shadow(radius: 12)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(game.name).font(compact ? .title2.bold() : .largeTitle.bold()).lineLimit(3)
@@ -175,6 +175,7 @@ struct GameDetailView: View {
                         }
                     }
                 }
+                .scrollClipDisabled()
                 .scrollIndicators(.hidden)
             }
         }
@@ -199,7 +200,7 @@ struct GameDetailView: View {
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
         }
         .padding(14)
-        .background(Theme.card, in: .rect(cornerRadius: 16))
+        .background(Theme.card, in: .rect(cornerRadius: 8))
     }
 
     private var features: some View {
@@ -208,10 +209,11 @@ struct GameDetailView: View {
                 ForEach(game.features, id: \.self) { f in
                     Text(f).font(.caption.weight(.medium))
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.tile, in: .capsule)
+                        .background(Theme.tile, in: .rect(cornerRadius: 4))
                 }
             }
         }
+        .scrollClipDisabled()
         .scrollIndicators(.hidden)
     }
 
@@ -222,11 +224,12 @@ struct GameDetailView: View {
                 ForEach(game.gallery, id: \.self) { url in
                     Art(url: url, width: w)
                         .frame(width: w, height: w * 9 / 16)
-                        .clipShape(.rect(cornerRadius: 12))
+                        .clipShape(.rect(cornerRadius: 6))
                 }
             }
             .scrollTargetLayout()
         }
+        .scrollClipDisabled()
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
     }
