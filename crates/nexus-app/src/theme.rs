@@ -1,9 +1,10 @@
 //! The NexusOS design system: colours, typography, metrics and the egui style.
 //!
 //! The look is a dark, graphite "console dashboard": a near-black canvas, cards one
-//! step lighter, white for selection and emphasis, and the NexusOS lime only where an
-//! action should pull the eye (Play, primary buttons, focus rings, the logo). Game
-//! artwork supplies the colour; the chrome stays neutral.
+//! step lighter, a white focus ring, and the NexusOS green where an action should pull
+//! the eye (Play and primary buttons in the deep console green with white text; marks,
+//! toggles and the logo in the bright green). Corners are tight, as on a console
+//! dashboard. Game artwork supplies the colour; the chrome stays neutral.
 //!
 //! Typography uses the system UI font at real weights: on macOS the variable
 //! `SFNS.ttf` is registered four times with different `wght` coordinates
@@ -37,8 +38,16 @@ pub const SHEET: Color32 = Color32::from_rgb(0x1b, 0x1d, 0x21);
 pub const SHEET_SIDE: Color32 = Color32::from_rgb(0x15, 0x17, 0x1a);
 /// Hairlines and card outlines.
 pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x29, 0x2e);
-/// The NexusOS lime: Play, primary actions, focus.
-pub const ACCENT: Color32 = Color32::from_rgb(0xb8, 0xf0, 0x5a);
+/// The bright NexusOS green (the logo's): toggles, progress, spinners and small marks.
+pub const ACCENT: Color32 = Color32::from_rgb(0x2e, 0xcc, 0x40);
+/// Primary buttons (Play, Sign in): the deep console green, with white text.
+pub const PRIMARY: Color32 = Color32::from_rgb(0x10, 0x7c, 0x10);
+pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x17, 0x93, 0x17);
+pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x0b, 0x5e, 0x0b);
+/// Text on a primary fill.
+pub const ON_PRIMARY: Color32 = Color32::WHITE;
+/// The focus ring (white, as on a console dashboard).
+pub const FOCUS: Color32 = Color32::WHITE;
 /// Primary text.
 pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xf4, 0xf5, 0xf7);
 /// Secondary text (publishers, captions).
@@ -58,23 +67,25 @@ pub const ON_WHITE: Color32 = Color32::from_rgb(0x0c, 0x0d, 0x0f);
 pub const SIDEBAR: Color32 = SURFACE;
 /// Selected sidebar entry.
 pub const SIDEBAR_SELECTED: Color32 = SURFACE_HIGHER;
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xc9, 0xf7, 0x7c);
-pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(0x9c, 0xd4, 0x40);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x52, 0xda, 0x62);
+pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(0x24, 0xa8, 0x34);
 /// Fill behind hero artwork while it loads.
 pub const HERO_FILL: Color32 = Color32::from_rgb(0x14, 0x1a, 0x14);
 /// Body copy over hero artwork.
 pub const HERO_BODY_TEXT: Color32 = Color32::from_rgb(0xd6, 0xd9, 0xde);
-/// The ambient glow at the top of the browse pages (a dark lime).
-pub const GLOW: Color32 = Color32::from_rgb(0x1d, 0x2b, 0x14);
+/// The ambient glow at the top of the browse pages (a dark green).
+pub const GLOW: Color32 = Color32::from_rgb(0x10, 0x2a, 0x14);
 /// Scrim over the window behind modal sheets.
 pub const SCRIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0xb0);
 
 // ----------------------------------------------------------------------------- metrics
 
 /// Default corner radius for cards and tiles.
-pub const RADIUS: f32 = 12.0;
+pub const RADIUS: f32 = 8.0;
 /// Large surfaces (sidebar cards, hero cards, sheets).
-pub const RADIUS_LARGE: f32 = 16.0;
+pub const RADIUS_LARGE: f32 = 10.0;
+/// Buttons: square-cornered, as on a console dashboard.
+pub const RADIUS_BUTTON: f32 = 6.0;
 /// Pills (search, segmented controls, chips).
 pub const RADIUS_PILL: f32 = 999.0;
 pub const SPACING: f32 = 20.0;
@@ -170,9 +181,9 @@ pub fn border_stroke() -> Stroke {
     Stroke::new(1.0, BORDER)
 }
 
-/// Keyboard focus ring.
+/// Keyboard and controller focus ring.
 pub fn focus_stroke(width: f32) -> Stroke {
-    Stroke::new(width, ACCENT)
+    Stroke::new(width, FOCUS)
 }
 
 /// [`RADIUS`] as an egui corner radius.
@@ -482,7 +493,7 @@ mod tests {
     #[test]
     fn hex_colours_parse() {
         assert_eq!(qml_color("#0c0d0f"), Some(BACKGROUND));
-        assert_eq!(qml_color("#b8f05a"), Some(ACCENT));
+        assert_eq!(qml_color("#2ecc40"), Some(ACCENT));
         assert_eq!(
             qml_color("#55000000"),
             Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0x55))
@@ -496,7 +507,10 @@ mod tests {
         let v = visuals();
         assert!(v.dark_mode);
         assert_eq!(v.panel_fill, BACKGROUND);
-        assert_eq!(v.window_corner_radius, CornerRadius::same(16));
+        assert_eq!(
+            v.window_corner_radius,
+            CornerRadius::same(RADIUS_LARGE as u8)
+        );
         assert_eq!(v.hyperlink_color, ACCENT);
         assert_eq!(v.widgets.inactive.bg_fill, SURFACE_HIGH);
     }

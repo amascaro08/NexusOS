@@ -90,19 +90,44 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
 
     match icon {
         Icon::Logo => {
-            // A rounded tile with a cloud-play mark: the NexusOS badge.
-            let badge = r(1.0, 1.0, 23.0, 23.0);
-            painter.rect_filled(
-                badge,
-                egui::CornerRadius::same((7.0 * s) as u8),
-                crate::theme::ACCENT,
+            // The NexusOS mark: a green ring around an N (traced from the app icon).
+            // In unit space the ring's outer edge spans the whole icon.
+            let u = |x: f32, y: f32| -> Pos2 { origin + vec2(x * size, y * size) };
+            let green = crate::theme::ACCENT;
+            painter.circle_filled(
+                u(0.5, 0.5),
+                0.4092 * size,
+                Color32::from_rgb(0x0d, 0x24, 0x0f),
             );
-            let ink = crate::theme::ON_ACCENT;
-            painter.add(PathShape::convex_polygon(
-                vec![p(9.5, 7.0), p(17.5, 12.0), p(9.5, 17.0)],
-                ink,
-                Stroke::NONE,
-            ));
+            painter.circle_stroke(
+                u(0.5, 0.5),
+                0.4546 * size,
+                Stroke::new(0.0908 * size, green),
+            );
+            let ink = Color32::from_rgb(0xea, 0xf5, 0xea);
+            for pts in [
+                // Left upright, right upright, then the diagonal.
+                [
+                    u(0.2085, 0.2177),
+                    u(0.3246, 0.2177),
+                    u(0.3246, 0.7831),
+                    u(0.2085, 0.7831),
+                ],
+                [
+                    u(0.6762, 0.2177),
+                    u(0.7923, 0.2177),
+                    u(0.7923, 0.7831),
+                    u(0.6762, 0.7831),
+                ],
+                [
+                    u(0.2085, 0.2177),
+                    u(0.3598, 0.2177),
+                    u(0.7923, 0.7831),
+                    u(0.6417, 0.7831),
+                ],
+            ] {
+                painter.add(PathShape::convex_polygon(pts.to_vec(), ink, Stroke::NONE));
+            }
         }
         Icon::Home => {
             poly(

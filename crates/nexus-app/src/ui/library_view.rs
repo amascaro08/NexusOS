@@ -699,7 +699,7 @@ impl LibraryView {
         let focused = ui.ctx().memory(|m| m.has_focus(field_id));
         let hovered = ui.rect_contains_pointer(rect);
         let t = kit::hover_t(ui, field_id.with("box"), hovered || focused);
-        let radius = CornerRadius::same(21);
+        let radius = CornerRadius::same(theme::RADIUS_BUTTON as u8);
         ui.painter().rect_filled(
             rect,
             radius,
@@ -2293,7 +2293,8 @@ fn chip(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
     } else {
         (theme::SURFACE_HIGH, theme::TEXT_PRIMARY)
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(16), fill);
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(theme::RADIUS_BUTTON as u8), fill);
     ui.painter()
         .text(rect.center(), Align2::CENTER_CENTER, text, font, fg);
     response

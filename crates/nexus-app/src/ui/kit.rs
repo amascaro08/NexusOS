@@ -31,7 +31,7 @@ fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: CornerRadius) {
         ui.painter().rect_stroke(
             rect.expand(2.0),
             radius,
-            theme::focus_stroke(2.0),
+            theme::focus_stroke(3.0),
             StrokeKind::Outside,
         );
     }
@@ -185,7 +185,7 @@ impl<'a> Button<'a> {
         let t = hover_t(ui, response.id, response.hovered());
         let pressed = response.is_pointer_button_down_on();
         let (base, hover, fg) = match self.tone {
-            Tone::Primary => (theme::ACCENT, theme::ACCENT_HOVER, theme::ON_ACCENT),
+            Tone::Primary => (theme::PRIMARY, theme::PRIMARY_HOVER, theme::ON_PRIMARY),
             Tone::Light => (theme::TEXT_PRIMARY, Color32::WHITE, theme::ON_WHITE),
             Tone::Secondary => (
                 theme::SURFACE_HIGH,
@@ -206,7 +206,7 @@ impl<'a> Button<'a> {
         let mut fill = mix(base, hover, t);
         if pressed {
             fill = match self.tone {
-                Tone::Primary => theme::ACCENT_PRESSED,
+                Tone::Primary => theme::PRIMARY_PRESSED,
                 _ => mix(fill, Color32::BLACK, 0.12),
             };
         }
@@ -215,7 +215,7 @@ impl<'a> Button<'a> {
         } else {
             (theme::SURFACE_HIGH, theme::TEXT_TERTIARY)
         };
-        let radius = CornerRadius::same((self.height / 2.0) as u8);
+        let radius = CornerRadius::same(theme::RADIUS_BUTTON as u8);
         ui.painter().rect_filled(rect, radius, fill);
         focus_ring(ui, &response, rect, radius);
         let mut x = rect.center().x - content_w / 2.0;
@@ -319,8 +319,11 @@ pub fn segmented(ui: &mut Ui, id: Id, items: &[&str], selected: usize) -> Option
         .collect();
     let total = widths.iter().sum::<f32>() + 8.0;
     let (outer, _) = ui.allocate_exact_size(vec2(total, height), Sense::hover());
-    ui.painter()
-        .rect_filled(outer, CornerRadius::same(22), theme::SURFACE);
+    ui.painter().rect_filled(
+        outer,
+        CornerRadius::same(theme::RADIUS as u8),
+        theme::SURFACE,
+    );
     let mut x = outer.left() + 4.0;
     let mut changed = None;
     for (i, (item, w)) in items.iter().zip(&widths).enumerate() {
@@ -329,7 +332,7 @@ pub fn segmented(ui: &mut Ui, id: Id, items: &[&str], selected: usize) -> Option
         response.widget_info(|| WidgetInfo::selected(Role::Tab, true, i == selected, *item));
         pointer(&response);
         let t = hover_t(ui, response.id, response.hovered());
-        let radius = CornerRadius::same(18);
+        let radius = CornerRadius::same(theme::RADIUS_BUTTON as u8);
         if i == selected {
             ui.painter()
                 .rect_filled(rect, radius, theme::SURFACE_HIGHER);
@@ -396,7 +399,7 @@ pub fn pill(
             theme::SURFACE
         };
         let fill = mix(base, theme::SURFACE_HIGHER, t);
-        let radius = CornerRadius::same(20);
+        let radius = CornerRadius::same(theme::RADIUS_BUTTON as u8);
         ui.painter().rect_filled(rect, radius, fill);
         if active {
             ui.painter().rect_stroke(

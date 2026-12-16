@@ -274,8 +274,8 @@ fn paint_focus_ring(ctx: &Context) {
     ))
     .rect_stroke(
         rect.expand(2.0),
-        egui::CornerRadius::same(10),
-        crate::theme::focus_stroke(2.0),
+        egui::CornerRadius::same(8),
+        crate::theme::focus_stroke(3.0),
         egui::StrokeKind::Outside,
     );
 }

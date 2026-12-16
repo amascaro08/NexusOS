@@ -142,12 +142,12 @@ pub fn auth_layout(ui: &mut Ui, card_height: f32, card: impl FnOnce(&mut Ui)) {
 
     ui.painter().rect_filled(
         card_rect,
-        CornerRadius::same(22),
+        CornerRadius::same(theme::RADIUS_LARGE as u8),
         theme::SHEET.gamma_multiply(0.94),
     );
     ui.painter().rect_stroke(
         card_rect,
-        CornerRadius::same(22),
+        CornerRadius::same(theme::RADIUS_LARGE as u8),
         Stroke::new(1.0, theme::BORDER),
         StrokeKind::Inside,
     );

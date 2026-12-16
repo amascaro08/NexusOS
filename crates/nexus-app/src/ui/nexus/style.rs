@@ -32,7 +32,8 @@ pub const SURFACE_HOT: Color32 = Color32::from_rgba_premultiplied(0x2b, 0x31, 0x
 pub const BORDER: Color32 = Color32::from_rgba_premultiplied(0x16, 0x16, 0x16, 0x16);
 pub const BORDER_HOT: Color32 = Color32::from_rgba_premultiplied(0x30, 0x30, 0x30, 0x30);
 
-pub const RADIUS: u8 = 10;
+/// Tiles, cards and buttons: tight corners, as on a console dashboard.
+pub const RADIUS: u8 = 6;
 pub const PAD: f32 = 40.0;
 
 static HIGH_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

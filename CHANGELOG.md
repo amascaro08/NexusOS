@@ -2,6 +2,19 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+A console-style look, to match the iOS app.
+
+- **The new NexusOS logo** (a green ring around an N, as on the app icon) replaces
+  the old play badge on the sign-in screen, the library and Settings.
+- **Primary buttons are the deep console green with white text**, and buttons,
+  cards, chips and the search box have tighter corners in place of pills.
+- **The focus ring is white** everywhere (it was lime on the older screens), and a
+  little thicker, so the selected item is easy to spot from the sofa.
+- **The accent is the logo's bright green** in place of lime, for toggles, progress,
+  spinners and section labels.
+
 ## 0.9.6 — 2026-12-12
 
 Fixes from an iPhone log over mobile data with 0.9.5's engine.
