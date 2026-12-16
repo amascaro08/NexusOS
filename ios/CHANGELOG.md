@@ -2,6 +2,14 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.8
+
+- **Remote Play touch layouts in the log too.** When you stream a game from your Xbox,
+  the log now notes the touch layouts Microsoft lists for that game and where its
+  layout bundle would download from. Like 0.6.7, this only helps find out whether
+  NexusOS can use Microsoft's layouts. Share log still removes sign-in tokens and
+  other private details. Nothing else changes.
+
 ## 0.6.7
 
 - **Notes on official touch layouts in the log.** When NexusOS opens, the log now says

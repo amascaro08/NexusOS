@@ -676,6 +676,11 @@ impl Inner {
                     "type": "touchHint", "action": action, "layoutId": layout,
                 }));
             }
+            OrchestratorEvent::TitleInfo { info, home: true } => {
+                let api = Arc::clone(&self.home_api);
+                self.runtime
+                    .spawn(xbox::log_remote_touch_bundles(api, info.clone()));
+            }
             _ => {}
         }
     }

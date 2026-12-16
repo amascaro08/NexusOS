@@ -39,7 +39,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use nexus_proto::channels::chat::ChatChannel;
 use nexus_proto::channels::control::{ChannelAction, ControlChannel};
 use nexus_proto::channels::input::InputChannel;
-use nexus_proto::channels::message::{MessageChannel, TouchControlsHint};
+use nexus_proto::channels::message::{MessageChannel, TitleInfo, TouchControlsHint};
 use nexus_proto::input::packet::VibrationReport;
 use nexus_proto::input::queue::InputQueue;
 use nexus_proto::models::{IceCandidatePayload, StreamDimensions};
@@ -167,6 +167,8 @@ pub enum OrchestratorEvent {
     /// NexusOS: the game asked for a touch layout (only sent while touch input is
     /// reported on).
     TouchControls(TouchControlsHint),
+    /// NexusOS: the console named the running title. `home` is true on Remote Play.
+    TitleInfo { info: TitleInfo, home: bool },
 }
 
 /// Signals the host feeds from the media pipeline / renderer.
@@ -684,6 +686,10 @@ impl Shared {
                     if let Some(hint) = TouchControlsHint::parse(&target, &payload) {
                         tracing::info!(target: LOG, "Touch layout hint from the game: {hint:?}");
                         self.emit(OrchestratorEvent::TouchControls(hint));
+                    } else if let Some(info) = TitleInfo::parse(&target, &payload) {
+                        let home = state.kind == StreamKind::Home;
+                        tracing::info!(target: LOG, "Running title: {info:?}");
+                        self.emit(OrchestratorEvent::TitleInfo { info, home });
                     } else {
                         tracing::debug!(target: LOG, "Protocol message: {target}");
                     }
@@ -2326,7 +2332,8 @@ impl StreamController {
             OrchestratorEvent::ServerInitiatedDisconnect => self.stop_streaming(),
             OrchestratorEvent::VideoTrackAvailable
             | OrchestratorEvent::Vibration(_)
-            | OrchestratorEvent::TouchControls(_) => {}
+            | OrchestratorEvent::TouchControls(_)
+            | OrchestratorEvent::TitleInfo { .. } => {}
         }
     }
 

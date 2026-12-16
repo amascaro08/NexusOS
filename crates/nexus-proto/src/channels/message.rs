@@ -79,6 +79,8 @@ impl MessageChannel {
     /// NexusOS: prefix of the touch layout hints a game sends while it streams
     /// (`showlayoutv2`, `showtitledefault`, `hide`).
     pub const TARGET_TOUCH_CONTROLS_PREFIX: &'static str = "/streaming/touchcontrols/";
+    /// NexusOS: the console names the title that is running.
+    pub const TARGET_TITLE_INFO: &'static str = "/streaming/properties/titleinfo";
 
     const KIND: DataChannelKind = DataChannelKind::Message;
 
@@ -440,6 +442,66 @@ impl TouchControlsHint {
             }
             _ => None,
         }
+    }
+}
+
+/// NexusOS: the running title, from a `/streaming/properties/titleinfo` message.
+/// The shape isn't documented, so it is read defensively: `titleid` is a hex
+/// string (a number is taken as the id itself), keys in any case, and `focused`
+/// (or `focus`) is true when absent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleInfo {
+    /// The Xbox title id in decimal, as the streaming service's title APIs take it.
+    pub xbox_title_id: String,
+    /// The same id as uppercase hex.
+    pub hex: String,
+    /// Whether the title has focus (false while the guide or another app covers it).
+    pub focused: bool,
+}
+
+impl TitleInfo {
+    /// Parses a message channel envelope. `None` for any other target or without
+    /// a usable title id.
+    pub fn parse(target: &str, payload: &str) -> Option<Self> {
+        if !target.eq_ignore_ascii_case(MessageChannel::TARGET_TITLE_INFO) {
+            return None;
+        }
+        let envelope: Value = serde_json::from_str(payload).ok()?;
+        let content = match envelope.get("content")? {
+            Value::String(text) => serde_json::from_str::<Value>(text).ok()?,
+            other => other.clone(),
+        };
+        let object = content.as_object()?;
+        let field = |name: &str| {
+            object
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value)
+        };
+        let id = match field("titleid")? {
+            Value::String(text) => {
+                let text = text.trim();
+                let hex = text
+                    .strip_prefix("0x")
+                    .or_else(|| text.strip_prefix("0X"))
+                    .unwrap_or(text);
+                u64::from_str_radix(hex, 16).ok()?
+            }
+            Value::Number(number) => number.as_u64()?,
+            _ => return None,
+        };
+        if id == 0 {
+            return None;
+        }
+        let focused = field("focused")
+            .or_else(|| field("focus"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        Some(Self {
+            xbox_title_id: id.to_string(),
+            hex: format!("{id:X}"),
+            focused,
+        })
     }
 }
 
@@ -932,6 +994,33 @@ mod tests {
         assert!(texts(&off)[0].contains(r#"{\"touchInputEnabled\":false}"#));
         assert!(channel.set_touch_input_enabled(false).is_empty());
         assert!(!channel.touch_input_enabled());
+    }
+
+    #[test]
+    fn title_info_parses() {
+        let target = "/streaming/properties/titleinfo";
+        let info = r#"{"content":"{\"titleid\":\"5D2C8B1A\",\"focused\":true}","target":"/streaming/properties/titleinfo","type":"Message"}"#;
+        assert_eq!(
+            TitleInfo::parse(target, info),
+            Some(TitleInfo {
+                xbox_title_id: "1563200282".to_owned(),
+                hex: "5D2C8B1A".to_owned(),
+                focused: true,
+            })
+        );
+        let number = r#"{"content":{"TitleId":1563200282,"Focus":false}}"#;
+        let parsed = TitleInfo::parse(target, number).unwrap();
+        assert_eq!(parsed.hex, "5D2C8B1A");
+        assert!(!parsed.focused);
+        assert_eq!(TitleInfo::parse(target, r#"{"content":"{}"}"#), None);
+        assert_eq!(
+            TitleInfo::parse(target, r#"{"content":"{\"titleid\":\"0\"}"}"#),
+            None
+        );
+        assert_eq!(
+            TitleInfo::parse("/streaming/touchcontrols/hide", info),
+            None
+        );
     }
 
     #[test]

@@ -492,3 +492,54 @@ fn log_touch_bundles(titles: &XCloudTitlesResponse) {
         }
     });
 }
+
+/// Writes what the Remote Play service says about a running game's official touch
+/// layouts to the log: the input settings it lists for the title, and where the
+/// first layout bundle would download from. Once per game per launch, and only
+/// reads. Share log still removes tokens and other private details.
+pub(crate) async fn log_remote_touch_bundles(
+    api: Arc<nexus_xbox::client::XCloudApiClient>,
+    info: nexus_proto::channels::message::TitleInfo,
+) {
+    static SEEN: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+    {
+        let mut seen = SEEN.lock();
+        if seen.contains(&info.xbox_title_id) {
+            return;
+        }
+        seen.push(info.xbox_title_id.clone());
+    }
+    let id = &info.xbox_title_id;
+    let configs = match api
+        .get_input_configs(std::slice::from_ref(&info.xbox_title_id))
+        .await
+    {
+        Ok(configs) => configs,
+        Err(e) => {
+            tracing::info!(target: crate::LOG, "remote touch bundles for {id} ({}): request failed: {e}", info.hex);
+            return;
+        }
+    };
+    let text: String = configs.to_string().chars().take(4000).collect();
+    tracing::info!(target: crate::LOG, "remote touch bundles for {id} ({}): {text}", info.hex);
+    let first_tab = configs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("supportedTabs")?.as_array())
+        .flatten()
+        .find_map(|tab| tab.get("id")?.as_str().map(str::to_owned));
+    let Some(tab) = first_tab else {
+        tracing::info!(target: crate::LOG, "remote touch bundles for {id}: no official touch layout listed");
+        return;
+    };
+    match api.get_touch_bundle_url(&tab).await {
+        Ok(url) => {
+            let url: String = url.chars().take(1000).collect();
+            tracing::info!(target: crate::LOG, "remote touch bundle {tab} downloads from: {url}");
+        }
+        Err(e) => {
+            tracing::info!(target: crate::LOG, "remote touch bundle {tab}: download address request failed: {e}");
+        }
+    }
+}

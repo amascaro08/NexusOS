@@ -336,6 +336,38 @@ impl XCloudApiClient {
         Ok(XCloudTitlesResponse::from_json(&object))
     }
 
+    /// `POST /v2/titles/inputconfigs`: the official touch layouts (`supportedTabs`)
+    /// and input types the service lists for these Xbox title ids (decimal, as
+    /// the web player sends them). Returns the reply as parsed JSON.
+    pub async fn get_input_configs(&self, xbox_title_ids: &[String]) -> Result<Value> {
+        let body = serde_json::json!({
+            "titleIds": xbox_title_ids,
+            "titleIdType": "xboxTitleId",
+        })
+        .to_string();
+        let response = self
+            .authorized_request("POST", "/v2/titles/inputconfigs", body.into_bytes(), false)
+            .await?;
+        expect_success(&response)?;
+        Ok(json_root(&response.body))
+    }
+
+    /// `GET /v1/sessions/tabs/<tabId>/download?noRedirect=true`: where to download
+    /// an official touch layout bundle. The service answers with the address as
+    /// plain text.
+    pub async fn get_touch_bundle_url(&self, tab_id: &str) -> Result<String> {
+        let safe: String = tab_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            .collect();
+        let path = format!("/v1/sessions/tabs/{safe}/download?noRedirect=true");
+        let response = self
+            .authorized_request("GET", &path, Vec::new(), false)
+            .await?;
+        expect_success(&response)?;
+        Ok(response.body_text().trim().trim_matches('"').to_owned())
+    }
+
     // ------------------------------------------------------------------
     // Stream lifecycle.
 
@@ -932,6 +964,35 @@ mod tests {
         fake.enqueue_json("xhome.gssv", r#"{"gsToken":"NEW","offeringSettings":{"regions":[{"baseUri":"https://renewed","isDefault":true}]}}"#, 200);
         fake.enqueue_json("xgpuweb.gssv", r#"{"gsToken":"CLOUD"}"#, 200);
         fake.enqueue_json("xgpuwebf2p.gssv", r#"{"gsToken":"F2P"}"#, 200);
+    }
+
+    #[tokio::test]
+    async fn input_configs_and_touch_bundle_url() {
+        let fake = Arc::new(FakeTransport::new());
+        let client = client(&fake);
+        fake.enqueue_json(
+            "/v2/titles/inputconfigs",
+            r#"[{"supportedTabs":[{"id":"tab-1"}],"supportedInputTypes":["CustomTouchOverlay"]}]"#,
+            200,
+        );
+        fake.enqueue_json("/download", "https://cdn.example/bundle.zip\n", 200);
+        let configs = client
+            .get_input_configs(&["1234".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(configs[0]["supportedTabs"][0]["id"], "tab-1");
+        let url = client.get_touch_bundle_url("tab-1").await.unwrap();
+        assert_eq!(url, "https://cdn.example/bundle.zip");
+        let requests = fake.requests();
+        assert_eq!(requests[0].method, "POST");
+        let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(body["titleIds"][0], "1234");
+        assert_eq!(body["titleIdType"], "xboxTitleId");
+        assert_eq!(
+            requests[1].url,
+            "https://host/v1/sessions/tabs/tab-1/download?noRedirect=true"
+        );
+        assert_eq!(header(&requests[1].headers, "Authorization"), "Bearer GS");
     }
 
     #[tokio::test]
