@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.6",
+          "buildVersion": "15",
+          "date": "2026-12-16",
+          "localizedDescription": "- **An animated NexusOS logo when the app opens.** The launch screen now shows the\n  NexusOS logo instead of the controller, and it comes alive: a light runs round the\n  ring, the glow swells, a shine crosses the N and the name appears. It stays up while\n  your saved sign-in is restored, then opens into Home. With Reduce Motion it simply\n  fades.\n- **A console-style look.** Flatter buttons with tight corners and a solid green for\n  the main action, square-cornered tiles, cards and chips, and filter chips that turn\n  white when selected.\n- **Console-style controller focus.** The focused item gets a white outline with a\n  green glow and grows a little, as on a console dashboard. Rows in lists and switches\n  stay put.\n- **Button hints.** While you use a controller, the corner shows what A, B and Y do\n  (and LB RB on iPad).",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.6/NexusOS-iOS-v0.6.6.ipa",
+          "size": 7120696,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.5",
           "buildVersion": "14",
           "date": "2026-12-14",
