@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.9",
+          "buildVersion": "18",
+          "date": "2026-12-16",
+          "localizedDescription": "- **Xbox's own touch layouts.** When a game that has an official touch layout starts,\n  on cloud or Remote Play, NexusOS now downloads it, keeps a copy on your device and\n  shows it, with the game's own button pictures. The game can switch between its\n  layouts as you play (for example on foot and in a vehicle), and buttons it hides\n  or shows follow along. Your own layouts and the GTA VI layout still come first when\n  you pick them, and every layout is still in the touch menu.\n- **The log says whether it worked.** Share log notes each game's layout download,\n  its version and which layouts it holds, or why it couldn't load.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.9/NexusOS-iOS-v0.6.9.ipa",
+          "size": 7199567,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.8",
           "buildVersion": "17",
           "date": "2026-12-16",
