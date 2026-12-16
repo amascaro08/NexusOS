@@ -35,6 +35,8 @@ struct NexusOSApp: App {
                     }
                 }
                 .tint(Theme.accentBright)
+                // System buttons get square-cornered console buttons, not capsules.
+                .buttonBorderShape(.roundedRectangle(radius: Metrics.buttonRadius))
                 .preferredColorScheme(.dark)
         }
     }
