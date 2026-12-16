@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.8",
+          "buildVersion": "17",
+          "date": "2026-12-16",
+          "localizedDescription": "- **Remote Play touch layouts in the log too.** When you stream a game from your Xbox,\n  the log now notes the touch layouts Microsoft lists for that game and where its\n  layout bundle would download from. The log also notes where one cloud game's\n  layout bundle downloads from. Like 0.6.7, this only helps find out whether\n  NexusOS can use Microsoft's layouts.\n- **Share log keeps version numbers.** Layout versions like 1.0.2.3 were hidden as if\n  they were network addresses. Share log still removes sign-in tokens, real network\n  addresses and other private details. Nothing else changes.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.8/NexusOS-iOS-v0.6.8.ipa",
+          "size": 7134711,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.7",
           "buildVersion": "16",
           "date": "2026-12-16",
