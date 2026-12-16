@@ -144,6 +144,7 @@ fn library_lists_recent_games_first_then_alphabetically() {
         name: name.into(),
         has_entitlement: owned,
         supported_input_types: vec![],
+        supported_tabs: String::new(),
     };
     let titles = XCloudTitlesResponse {
         results: vec![

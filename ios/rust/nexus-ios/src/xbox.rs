@@ -204,6 +204,7 @@ impl Inner {
                 Ok(titles) => titles,
                 Err(e) => return this.error("library", &e),
             };
+            log_touch_bundles(&titles);
             let mut items = library_items(&titles, mru.as_ref().ok(), licensed_only);
             this.host.event(&json!({
                 "type": "library", "items": items_json(&items), "complete": false, "available": true,
@@ -460,4 +461,34 @@ impl Inner {
             }));
         });
     }
+}
+
+/// Writes what the cloud game list says about official touch layout bundles to the
+/// log, once per launch, so a shared log shows their shape and where they come from.
+/// Share log still removes tokens and other private details.
+fn log_touch_bundles(titles: &XCloudTitlesResponse) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let with: Vec<_> = titles
+            .results
+            .iter()
+            .filter(|t| !t.supported_tabs.is_empty())
+            .collect();
+        tracing::info!(
+            target: crate::LOG,
+            "touch bundles: {} of {} cloud games list official touch layouts",
+            with.len(),
+            titles.results.len()
+        );
+        for title in with.iter().take(3) {
+            let tabs: String = title.supported_tabs.chars().take(4000).collect();
+            tracing::info!(
+                target: crate::LOG,
+                "touch bundles for {} ({}, inputs {:?}): {tabs}",
+                title.title_id,
+                title.product_id,
+                title.supported_input_types
+            );
+        }
+    });
 }

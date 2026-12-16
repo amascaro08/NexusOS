@@ -591,6 +591,7 @@ impl From<CachedTitle> for XCloudTitleDTO {
             name: title.name,
             has_entitlement: title.has_entitlement,
             supported_input_types: title.supported_input_types,
+            supported_tabs: String::new(),
         }
     }
 }

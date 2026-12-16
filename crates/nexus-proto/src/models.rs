@@ -336,10 +336,13 @@ pub struct XCloudTitleDTO {
     pub name: String,
     pub has_entitlement: bool,
     pub supported_input_types: Vec<String>,
+    /// NexusOS: the game's official touch layout bundles (`details.supportedTabs`), kept
+    /// as compact JSON ("" when it lists none). Only logged for now, to learn their shape.
+    pub supported_tabs: String,
 }
 
 impl XCloudTitleDTO {
-    /// `{"titleId": ..., "details": {"productId", "name", "hasEntitlement", "supportedInputTypes"}}`.
+    /// `{"titleId": ..., "details": {"productId", "name", "hasEntitlement", "supportedInputTypes", "supportedTabs"}}`.
     pub fn from_json(object: &Value) -> Self {
         let details = object.get("details").unwrap_or(&Value::Null);
         Self {
@@ -348,6 +351,12 @@ impl XCloudTitleDTO {
             name: string_at(details, "name"),
             has_entitlement: bool_at(details, "hasEntitlement"),
             supported_input_types: string_list(details.get("supportedInputTypes")),
+            supported_tabs: match details.get("supportedTabs") {
+                Some(Value::Array(tabs)) if !tabs.is_empty() => {
+                    Value::Array(tabs.clone()).to_string()
+                }
+                _ => String::new(),
+            },
         }
     }
 }
@@ -872,6 +881,22 @@ mod tests {
         assert_eq!(bare.title_id, "T3");
         assert_eq!(bare.product_id, "");
         assert!(bare.supported_input_types.is_empty());
+        assert_eq!(bare.supported_tabs, "");
+    }
+
+    #[test]
+    fn title_dto_keeps_touch_bundles_as_json() {
+        let title = XCloudTitleDTO::from_json(&json!({
+            "titleId": "T4",
+            "details": {"supportedInputTypes": ["CustomTouchOverlay"],
+                        "supportedTabs": [{"id": "tab1", "version": "1.0.0.0"}]}
+        }));
+        assert_eq!(
+            title.supported_tabs,
+            r#"[{"id":"tab1","version":"1.0.0.0"}]"#
+        );
+        let empty = XCloudTitleDTO::from_json(&json!({"details": {"supportedTabs": []}}));
+        assert_eq!(empty.supported_tabs, "");
     }
 
     #[test]
