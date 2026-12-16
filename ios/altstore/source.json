@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.7",
+          "buildVersion": "16",
+          "date": "2026-12-16",
+          "localizedDescription": "- **Notes on official touch layouts in the log.** When NexusOS opens, the log now says\n  how many cloud games have their own touch layouts from Microsoft, with the details\n  for the first three. This is to find out whether NexusOS can use those layouts.\n  Share log still removes sign-in tokens and other private details. Nothing else\n  changes.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.7/NexusOS-iOS-v0.6.7.ipa",
+          "size": 7120779,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.6",
           "buildVersion": "15",
           "date": "2026-12-16",
