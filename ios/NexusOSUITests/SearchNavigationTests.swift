@@ -37,7 +37,8 @@ final class SearchNavigationTests: XCTestCase {
     private func openSearchTab(_ app: XCUIApplication) -> Bool {
         let inTabBar = app.tabBars.buttons["Search"]
         let tab = inTabBar.exists ? inTabBar : app.buttons["Search"].firstMatch
-        guard waitHittable(tab) else { print(app.debugDescription); return false }
+        // The first launch on a freshly started simulator can take a minute.
+        guard waitHittable(tab, 90) else { print(app.debugDescription); return false }
         print("RESULT tapping \(inTabBar.exists ? "tab bar" : "other") Search: \(tab.debugDescription.prefix(300))")
         tab.tap()
         return true
@@ -97,18 +98,5 @@ final class SearchNavigationTests: XCTestCase {
         XCTAssertTrue(waitHittable(game), "Hollow Crown not in the results")
         game.tap()
         XCTAssertTrue(gamePageShown(app, "Hollow Crown"))
-    }
-
-    /// The old system search tab, for comparison only: logs what happens, never fails.
-    func testLegacySearchTabForComparison() {
-        let app = launch(tab: "social", legacy: true)
-        guard openSearchTab(app) else { return print("RESULT legacy: Search tab not found") }
-        let button = app.buttons["Racing & flying"]
-        guard waitHittable(button) else { return print("RESULT legacy: genre not shown") }
-        button.tap()
-        let poster = element(app, labelled: "Neon Drift")
-        guard waitHittable(poster) else { return print("RESULT legacy: game not shown") }
-        poster.tap()
-        print("RESULT legacy: \(gamePageShown(app, "Neon Drift (old search tab)") ? "page opened" : "page did NOT open")")
     }
 }
