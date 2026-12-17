@@ -2,7 +2,7 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased — mouse and keyboard
+## 0.9.9 — 2026-12-17
 
 Play with a mouse and keyboard, and change the keys.
 
