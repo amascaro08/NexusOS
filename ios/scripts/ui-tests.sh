@@ -57,6 +57,6 @@ run() { # pattern name
   fi
 }
 
-run '^iPhone 1[6-9] Pro$|^iPhone 2[0-9] Pro$' iphone
 run '^iPad Pro .*1[13]' ipad
+run '^iPhone 1[6-9] Pro$|^iPhone 2[0-9] Pro$' iphone
 exit $status
