@@ -1095,6 +1095,7 @@ private final class PadDisplayTarget: NSObject {
 
 
 /// Whether a text field has the keyboard (so menu keys leave it alone).
+@MainActor
 enum TextEntry {
     private static weak var found: UIResponder?
 

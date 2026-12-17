@@ -44,6 +44,7 @@ struct KeyAction: Identifiable, Equatable {
 /// Keyboard and mouse play on the iPad (and iPhone). Keys and buttons come from
 /// GameController; the Rust engine turns them into a controller (`NexusMkb`, the same
 /// key map as the Linux app) or, for cloud games made for them, sends them as they are.
+@MainActor
 final class KeyboardMouseInput: ObservableObject {
     /// Keys that open the quick menu while playing and go home in the menus. iPad
     /// keyboards have no F1 or Esc, so the ` key next to 1 does it too.
@@ -88,7 +89,7 @@ final class KeyboardMouseInput: ObservableObject {
         for name in [Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect,
                      .GCMouseDidConnect, .GCMouseDidDisconnect] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.refresh()
+                MainActor.assumeIsolated { self?.refresh() }
             })
         }
         refresh()
@@ -102,8 +103,9 @@ final class KeyboardMouseInput: ObservableObject {
 
     private func refresh() {
         let keyboard = GCKeyboard.coalesced
+        keyboard?.handlerQueue = .main
         keyboard?.keyboardInput?.keyChangedHandler = { [weak self] _, _, code, pressed in
-            self?.key(code, pressed: pressed)
+            MainActor.assumeIsolated { self?.key(code, pressed: pressed) }
         }
         for mouse in GCMouse.mice() { watch(mouse) }
         let hasKeyboard = keyboard != nil
@@ -114,33 +116,34 @@ final class KeyboardMouseInput: ObservableObject {
     }
 
     private func watch(_ mouse: GCMouse) {
+        mouse.handlerQueue = .main
         guard let input = mouse.mouseInput else { return }
         input.mouseMovedHandler = { [weak self] _, dx, dy in
             // GameController's y points up; games and the key map want it pointing down.
-            self?.moved(dx, -dy)
+            MainActor.assumeIsolated { self?.moved(dx, -dy) }
         }
         input.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in
-            self?.button("MouseLeft", bit: 1, pressed: pressed)
+            MainActor.assumeIsolated { self?.button("MouseLeft", bit: 1, pressed: pressed) }
         }
         input.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in
-            self?.button("MouseRight", bit: 2, pressed: pressed)
+            MainActor.assumeIsolated { self?.button("MouseRight", bit: 2, pressed: pressed) }
         }
         input.middleButton?.pressedChangedHandler = { [weak self] _, _, pressed in
-            self?.button("MouseMiddle", bit: 4, pressed: pressed)
+            MainActor.assumeIsolated { self?.button("MouseMiddle", bit: 4, pressed: pressed) }
         }
         let extra = input.auxiliaryButtons ?? []
         if extra.count > 0 {
             extra[0].pressedChangedHandler = { [weak self] _, _, pressed in
-                self?.button("MouseBack", bit: 8, pressed: pressed)
+                MainActor.assumeIsolated { self?.button("MouseBack", bit: 8, pressed: pressed) }
             }
         }
         if extra.count > 1 {
             extra[1].pressedChangedHandler = { [weak self] _, _, pressed in
-                self?.button("MouseForward", bit: 16, pressed: pressed)
+                MainActor.assumeIsolated { self?.button("MouseForward", bit: 16, pressed: pressed) }
             }
         }
         input.scroll.valueChangedHandler = { [weak self] _, _, y in
-            self?.scrolled(y)
+            MainActor.assumeIsolated { self?.scrolled(y) }
         }
     }
 
@@ -363,12 +366,18 @@ final class KeyboardMouseInput: ObservableObject {
 /// iPadOS locks the pointer when the window's root view controller asks for it. The
 /// app's root is SwiftUI's hosting controller, so its `prefersPointerLocked` is
 /// answered at runtime. iPadOS only honours it while the app fills the screen.
+@MainActor
 final class PointerLock {
     static let shared = PointerLock()
+    /// What the patched getter answers (it may be asked from any context).
+    nonisolated(unsafe) private static var locked = false
     private var patched: Set<ObjectIdentifier> = []
 
     var wanted = false {
-        didSet { if wanted != oldValue { apply() } }
+        didSet {
+            Self.locked = wanted
+            if wanted != oldValue { apply() }
+        }
     }
 
     func apply() {
@@ -386,7 +395,7 @@ final class PointerLock {
         let id = ObjectIdentifier(cls)
         guard !patched.contains(id) else { return }
         patched.insert(id)
-        let answer: @convention(block) (AnyObject) -> Bool = { _ in PointerLock.shared.wanted }
+        let answer: @convention(block) (AnyObject) -> Bool = { _ in PointerLock.locked }
         class_replaceMethod(cls, #selector(getter: UIViewController.prefersPointerLocked),
                             imp_implementationWithBlock(answer), "B@:")
     }
