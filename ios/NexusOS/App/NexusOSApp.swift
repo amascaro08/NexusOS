@@ -61,11 +61,14 @@ enum Theme {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
         if session.role == .windowExternalDisplayNonInteractive {
+            // Declared in Info.plist (UISceneConfigurations) too: without that, iOS
+            // only mirrors the phone's screen to an AirPlay TV.
+            let config = UISceneConfiguration(name: "External Display", sessionRole: session.role)
             config.delegateClass = ExternalDisplayDelegate.self
+            return config
         }
-        return config
+        return UISceneConfiguration(name: nil, sessionRole: session.role)
     }
 }
 
@@ -74,19 +77,36 @@ final class ExternalDisplayDelegate: NSObject, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
-        MainActor.assumeIsolated {
-            guard let model = AppModel.shared else { return }
-            let window = UIWindow(windowScene: scene)
-            window.rootViewController = UIHostingController(rootView: ExternalScreen().environmentObject(model))
-            window.isHidden = false
-            self.window = window
-            model.externalDisplay = true
+        MainActor.assumeIsolated { attach(scene, attempt: 0) }
+    }
+
+    /// The display can connect while the app is still starting (mirroring already on
+    /// at launch), before the model exists: wait for it.
+    @MainActor private func attach(_ scene: UIWindowScene, attempt: Int) {
+        guard let model = AppModel.shared else {
+            if attempt < 50 {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(100))
+                    self.attach(scene, attempt: attempt + 1)
+                }
+            }
+            return
         }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ExternalScreen().environmentObject(model))
+        window.isHidden = false
+        self.window = window
+        model.externalDisplay = true
+        let size = scene.screen.bounds.size
+        let scale = scene.screen.nativeScale
+        model.note("External display connected: \(Int(size.width * scale))x\(Int(size.height * scale)), "
+                   + "\(model.streaming == nil ? "no game running" : "game moves to the display")")
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
         MainActor.assumeIsolated {
             AppModel.shared?.externalDisplay = false
+            AppModel.shared?.note("External display disconnected")
             window = nil
         }
     }
