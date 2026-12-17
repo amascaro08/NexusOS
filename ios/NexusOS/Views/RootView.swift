@@ -200,11 +200,13 @@ struct MainTabs: View {
                 }
                 .defaultVisibility(.hidden, for: .tabBar)
             }
-            // A plain tab, not the system search tab: opening a game from the system
-            // search tab could switch to another tab (0.6.9 landed on Social).
-            // -legacySearchTab YES brings the old tab back, for the UI tests.
+            // On iPhone a plain tab, not the system search tab: opening a game from the
+            // system search tab could switch to another tab (0.6.9 landed on Social).
+            // iPad keeps the system search tab, which opens games fine there (the plain
+            // tab didn't show the genres on iPad). -legacySearchTab YES brings the old
+            // tab back on iPhone too, for the UI tests.
             Tab("Search", systemImage: "magnifyingglass", value: "search",
-                role: SearchView.legacyTab ? .search : nil) {
+                role: SearchView.systemTab(sizeClass) ? .search : nil) {
                 section("search") { SearchView() }
             }
         }

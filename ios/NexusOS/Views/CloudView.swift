@@ -110,6 +110,10 @@ struct CloudView: View {
 struct SearchView: View {
     /// The old system search tab (for the UI tests that compare the two).
     static var legacyTab: Bool { UserDefaults.standard.bool(forKey: "legacySearchTab") }
+    /// The system search tab: on iPad (regular width), or on iPhone with -legacySearchTab.
+    static func systemTab(_ sizeClass: UserInterfaceSizeClass?) -> Bool {
+        legacyTab || sizeClass == .regular
+    }
 
     @EnvironmentObject private var model: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -158,7 +162,7 @@ struct SearchView: View {
         .background(Theme.background)
         .navigationTitle("Search")
         .searchable(text: $query,
-                    placement: Self.legacyTab ? .automatic : .navigationBarDrawer(displayMode: .always),
+                    placement: Self.systemTab(sizeClass) ? .automatic : .navigationBarDrawer(displayMode: .always),
                     prompt: "Games, publishers, genres")
     }
 }

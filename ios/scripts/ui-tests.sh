@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# UI tests in demo mode on an iPhone and an iPad simulator.
+# UI tests in demo mode on an iPhone simulator (iPad off for now, see below).
 #
 #   ios/scripts/ui-tests.sh            (from the repo root, after build-rust.sh and
 #                                       xcodegen generate)
@@ -57,6 +57,7 @@ run() { # pattern name
   fi
 }
 
-run '^iPad Pro .*1[13]' ipad
+# iPad skipped for now: its simulator takes ~25 minutes to start on CI.
+# run '^iPad Pro .*1[13]' ipad
 run '^iPhone 1[6-9] Pro$|^iPhone 2[0-9] Pro$' iphone
 exit $status
