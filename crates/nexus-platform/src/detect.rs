@@ -140,7 +140,13 @@ pub fn detect(root: &SysRoot) -> SystemInfo {
     let os_id = os_release_field(&os_release, "ID").unwrap_or_default();
     let os_name = os_release_field(&os_release, "PRETTY_NAME")
         .or_else(|| os_release_field(&os_release, "NAME"))
-        .unwrap_or_else(|| "Linux".into());
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                "macOS".into()
+            } else {
+                "Linux".into()
+            }
+        });
     let os_version = os_release_field(&os_release, "VERSION_ID").unwrap_or_default();
     let is_bazzite = os_id == "bazzite"
         || os_release_field(&os_release, "VARIANT_ID").is_some_and(|v| v.contains("bazzite"))
