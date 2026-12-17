@@ -37,7 +37,8 @@ final class SearchNavigationTests: XCTestCase {
     private func openSearchTab(_ app: XCUIApplication) -> Bool {
         let inTabBar = app.tabBars.buttons["Search"]
         let tab = inTabBar.exists ? inTabBar : app.buttons["Search"].firstMatch
-        guard waitHittable(tab) else { return false }
+        guard waitHittable(tab) else { print(app.debugDescription); return false }
+        print("RESULT tapping \(inTabBar.exists ? "tab bar" : "other") Search: \(tab.debugDescription.prefix(300))")
         tab.tap()
         return true
     }
@@ -60,7 +61,8 @@ final class SearchNavigationTests: XCTestCase {
     /// Search tab, a genre, then a game. Returns whether its page opened.
     private func genreThenGame(_ app: XCUIApplication, genre: String, game: String) -> Bool {
         let button = app.buttons[genre]
-        XCTAssertTrue(waitHittable(button), "\(genre) genre not shown")
+        if !waitHittable(button) { print(app.debugDescription) }
+        XCTAssertTrue(button.exists && button.isHittable, "\(genre) genre not shown")
         button.tap()
         let poster = element(app, labelled: game)
         XCTAssertTrue(waitHittable(poster), "\(game) not in the results")
@@ -87,7 +89,8 @@ final class SearchNavigationTests: XCTestCase {
         let app = launch(tab: "home")
         XCTAssertTrue(openSearchTab(app), "Search tab not found")
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(waitHittable(field), "Search field not shown")
+        if !waitHittable(field) { print(app.debugDescription) }
+        XCTAssertTrue(field.exists && field.isHittable, "Search field not shown")
         field.tap()
         field.typeText("Hollow")
         let game = element(app, labelled: "Hollow Crown")

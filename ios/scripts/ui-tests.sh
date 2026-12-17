@@ -53,7 +53,7 @@ run() { # pattern name
   if [ $rc -ne 0 ]; then
     status=1
     # The tree of the screen when a page didn't open, for diagnosis.
-    grep -n -A60 "Attributes: Application" "uitest-$2.log" | head -150
+    grep -n -A140 "Attributes: Application" "uitest-$2.log" | head -300
   fi
 }
 
