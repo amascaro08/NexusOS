@@ -2,6 +2,23 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.12
+
+- **Stays signed in.** The Xbox sign-in lasts a few hours, and after the app sat in
+  the background for a while everything failed until you closed and reopened it.
+  NexusOS now renews the sign-in when you come back to it and before a game starts,
+  and if Xbox still turns a request down it renews once and tries again. You only
+  have to sign in again if Microsoft ends the sign-in itself. Share log shows each
+  renewal.
+- **Games open from Search.** Opening a game from a genre in Search (like Racing)
+  could land on the Social tab instead of the game.
+- **TV mode with AirPlay.** With Screen Mirroring to a TV, the game now gets the TV
+  to itself, full screen, and the phone shows "Playing on your display" with your
+  controls. Before, iOS just mirrored the phone's screen. Share log notes when a
+  display connects.
+- **Layout versions in the log.** Official touch layout versions show in Share log
+  instead of being hidden as addresses.
+
 ## 0.6.11
 
 - **Play with a keyboard and mouse on iPad.** WASD moves, the mouse looks, left click

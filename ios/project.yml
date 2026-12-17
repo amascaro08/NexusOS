@@ -10,8 +10,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "0.6.11"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "0.6.12"
+    CURRENT_PROJECT_VERSION: "21"
     # Override on the command line or in Xcode (Signing & Capabilities).
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -63,6 +63,13 @@ targets:
           UIImageName: LaunchLogo
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+          # A TV or monitor (AirPlay Screen Mirroring or a cable) gets its own scene: the
+          # game full screen there, the phone as the controller. Without this entry iOS
+          # just mirrors the phone's screen.
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleExternalDisplayNonInteractive:
+              - UISceneConfigurationName: External Display
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalDisplayDelegate
         # Every orientation, no UIRequiresFullScreen: iPad Split View, Slide Over
         # and Stage Manager windows all work.
         UISupportedInterfaceOrientations:
