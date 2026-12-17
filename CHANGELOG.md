@@ -41,7 +41,7 @@ The real mouse and keyboard messages follow an open-source description of Micros
 cloud input format and couldn't be tried against a live game before release. If a
 supported game ignores them, *Always as a controller* in Settings avoids them. If the
 keys misbehave in the menus, *Off* in Settings turns mouse and keyboard play off;
-roll back to 0.9.7 in Settings → Updates if anything else breaks.
+roll back to 0.9.8 in Settings → Updates if anything else breaks.
 
 ## 0.9.8 — 2026-12-17
 
