@@ -67,6 +67,7 @@ struct RootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ExternalDisplayAccessory(place: "app").frame(width: 0, height: 0))
         .background(Theme.background.ignoresSafeArea())
         .animation(.smooth, value: model.auth)
         .overlay(alignment: .bottomTrailing) {

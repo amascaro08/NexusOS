@@ -2,6 +2,15 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## 0.6.13
+
+- **TV mode with AirPlay, for real this time.** iOS 27 changed how an app asks for
+  its own picture on a TV, so 0.6.12 still only mirrored your screen. NexusOS now
+  asks the new way: with Screen Mirroring on, the game fills the TV and the phone
+  shows "Playing on your display" with your controls, whether you start mirroring
+  before or during a game. Share log notes when the app asks for the TV and when it
+  connects.
+
 ## 0.6.12
 
 - **Stays signed in.** The Xbox sign-in lasts a few hours, and after the app sat in

@@ -56,14 +56,57 @@ enum Theme {
     static let warn = Color(red: 0xf2 / 255, green: 0xc0 / 255, blue: 0x6b / 255)
 }
 
+/// Asks iOS 27 and later for a scene on an external display (USB-C, AirPlay). Apps
+/// built with the iOS 27 SDK no longer get one just by declaring it in Info.plist:
+/// a view controller has to register a scene accessory, or iOS only mirrors the
+/// phone's screen. Sits, invisible, under the app and under the game.
+struct ExternalDisplayAccessory: UIViewControllerRepresentable {
+    let place: String
+
+    func makeUIViewController(context: Context) -> Controller { Controller(place: place) }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        let place: String
+        /// The registration (UISceneAccessoryRegistration), kept while the view lives.
+        private var registration: Any?
+
+        init(place: String) {
+            self.place = place
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            guard #available(iOS 27.0, *) else { return }
+            let configuration = UISceneConfiguration(name: "External Display",
+                                                     sessionRole: .windowExternalDisplayNonInteractive)
+            configuration.delegateClass = ExternalDisplayDelegate.self
+            let accessory = UISceneAccessory.externalNonInteractive(sceneConfiguration: configuration)
+            let registration = registerSceneAccessory(accessory)
+            self.registration = registration
+            AppModel.shared?.note("TV scene requested (\(place)); external display available: "
+                                  + "\(registration.isAvailable ? "yes" : "no")")
+        }
+    }
+}
+
 /// Sends an external display (USB-C, AirPlay) its own scene, so the game fills the TV
 /// while the phone becomes the controller.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if session.role == .windowExternalDisplayNonInteractive {
-            // Declared in Info.plist (UISceneConfigurations) too: without that, iOS
-            // only mirrors the phone's screen to an AirPlay TV.
+            // Up to iOS 26 this comes from the Info.plist declaration
+            // (UISceneConfigurations); from iOS 27, from ExternalDisplayAccessory.
+            MainActor.assumeIsolated { AppModel.shared?.note("iOS offered a scene for an external display") }
             let config = UISceneConfiguration(name: "External Display", sessionRole: session.role)
             config.delegateClass = ExternalDisplayDelegate.self
             return config

@@ -76,6 +76,7 @@ struct StreamScreen: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .background(FoldProbe(info: $fold))
         }
+        .background(ExternalDisplayAccessory(place: "game").frame(width: 0, height: 0))
         .ignoresSafeArea()
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
