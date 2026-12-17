@@ -181,7 +181,7 @@ fn items_json(items: &[CloudLibraryItem]) -> Value {
 }
 
 impl Inner {
-    fn web(&self) -> (String, String) {
+    pub(crate) fn web(&self) -> (String, String) {
         let web = self.web_token.lock();
         (web.0.clone(), web.1.clone())
     }
@@ -196,10 +196,15 @@ impl Inner {
                     "type": "library", "items": [], "complete": true, "available": false,
                 }));
             }
-            let (titles, mru) = tokio::join!(
-                this.api.get_cloud_titles(),
-                this.api.get_cloud_titles_mru(MRU_LIMIT)
-            );
+            let titles = this.authorized("cloud library", || {
+                let api = Arc::clone(&this.api);
+                async move { api.get_cloud_titles().await }
+            });
+            let mru = this.authorized("recent cloud games", || {
+                let api = Arc::clone(&this.api);
+                async move { api.get_cloud_titles_mru(MRU_LIMIT).await }
+            });
+            let (titles, mru) = tokio::join!(titles, mru);
             let titles = match titles {
                 Ok(titles) => titles,
                 Err(e) => return this.error("library", &e),
@@ -289,8 +294,12 @@ impl Inner {
     pub(crate) fn profile(self: &Arc<Self>) {
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
-            let (uhs, token) = this.web();
-            match this.xbl.profile(&uhs, &token).await {
+            let profile = this.authorized("profile", || {
+                let (uhs, token) = this.web();
+                let xbl = Arc::clone(&this.xbl);
+                async move { xbl.profile(&uhs, &token).await }
+            });
+            match profile.await {
                 Ok(p) => {
                     *this.xuid.lock() = p.xuid.clone();
                     this.host.event(&json!({
@@ -310,8 +319,12 @@ impl Inner {
     pub(crate) fn friends(self: &Arc<Self>) {
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
-            let (uhs, token) = this.web();
-            match this.xbl.friends(&uhs, &token).await {
+            let friends = this.authorized("friends", || {
+                let (uhs, token) = this.web();
+                let xbl = Arc::clone(&this.xbl);
+                async move { xbl.friends(&uhs, &token).await }
+            });
+            match friends.await {
                 Ok(list) => this
                     .host
                     .event(&json!({ "type": "friends", "items": list })),
@@ -324,7 +337,6 @@ impl Inner {
     pub(crate) fn title_history(self: &Arc<Self>, xuid: String) {
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
-            let (uhs, token) = this.web();
             let xuid = if xuid.is_empty() {
                 this.xuid.lock().clone()
             } else {
@@ -333,7 +345,12 @@ impl Inner {
             if xuid.is_empty() {
                 return this.error("titleHistory", "Profile not loaded yet");
             }
-            match this.xbl.title_history(&uhs, &token, &xuid).await {
+            let history = this.authorized("game history", || {
+                let (uhs, token) = this.web();
+                let (xbl, xuid) = (Arc::clone(&this.xbl), xuid.clone());
+                async move { xbl.title_history(&uhs, &token, &xuid).await }
+            });
+            match history.await {
                 Ok(list) => this.host.event(&json!({
                     "type": "titleHistory", "xuid": xuid, "items": list,
                 })),
@@ -346,13 +363,17 @@ impl Inner {
     pub(crate) fn achievements(self: &Arc<Self>, title_id: String, xuid: String) {
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
-            let (uhs, token) = this.web();
             let xuid = if xuid.is_empty() {
                 this.xuid.lock().clone()
             } else {
                 xuid
             };
-            match this.xbl.achievements(&uhs, &token, &xuid, &title_id).await {
+            let achievements = this.authorized("achievements", || {
+                let (uhs, token) = this.web();
+                let (xbl, xuid, title_id) = (Arc::clone(&this.xbl), xuid.clone(), title_id.clone());
+                async move { xbl.achievements(&uhs, &token, &xuid, &title_id).await }
+            });
+            match achievements.await {
                 Ok(list) => this.host.event(&json!({
                     "type": "achievements", "titleId": title_id, "items": list,
                 })),
@@ -392,8 +413,12 @@ impl Inner {
     pub(crate) fn installed_apps(self: &Arc<Self>, console_id: String) {
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
-            let (uhs, token) = this.web();
-            let apps = match this.xbl.installed_apps(&uhs, &token, &console_id).await {
+            let apps = this.authorized("console games", || {
+                let (uhs, token) = this.web();
+                let (xbl, console_id) = (Arc::clone(&this.xbl), console_id.clone());
+                async move { xbl.installed_apps(&uhs, &token, &console_id).await }
+            });
+            let apps = match apps.await {
                 Ok(apps) => apps,
                 Err(e) => {
                     tracing::warn!(target: crate::LOG, "installed apps: {e}");
@@ -431,8 +456,14 @@ impl Inner {
     pub(crate) fn launch(self: &Arc<Self>, console_id: String, product_id: String) {
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
-            let (uhs, token) = this.web();
-            let result = this.xbl.launch(&uhs, &token, &console_id, &product_id).await;
+            let result = this
+                .authorized("starting a game on the console", || {
+                    let (uhs, token) = this.web();
+                    let (xbl, console_id, product_id) =
+                        (Arc::clone(&this.xbl), console_id.clone(), product_id.clone());
+                    async move { xbl.launch(&uhs, &token, &console_id, &product_id).await }
+                })
+                .await;
             if let Err(e) = &result {
                 tracing::warn!(target: crate::LOG, "console launch: {e}");
             }
@@ -447,9 +478,15 @@ impl Inner {
     pub(crate) fn power(self: &Arc<Self>, console_id: String, on: bool) {
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
-            let (uhs, token) = this.web();
-            let command = if on { PowerCommand::WakeUp } else { PowerCommand::TurnOff };
-            let result = this.xbl.power(&uhs, &token, &console_id, command).await;
+            let result = this
+                .authorized("console power", || {
+                    let (uhs, token) = this.web();
+                    let xbl = Arc::clone(&this.xbl);
+                    let console_id = console_id.clone();
+                    let command = if on { PowerCommand::WakeUp } else { PowerCommand::TurnOff };
+                    async move { xbl.power(&uhs, &token, &console_id, command).await }
+                })
+                .await;
             if let Err(e) = &result {
                 this.error(
                     "power",

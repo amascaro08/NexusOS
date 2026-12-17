@@ -278,7 +278,7 @@ impl Inner {
         let names: Vec<&str> = bundle.layouts.iter().map(|(n, _)| n.as_str()).collect();
         tracing::info!(
             target: LOG,
-            "{what}: version {} ({}), layouts {names:?}, default {}, {} pictures",
+            "{what}: version={} ({}), layouts {names:?}, default {}, {} pictures",
             bundle.version,
             bundle.version_name,
             bundle.default_layout,

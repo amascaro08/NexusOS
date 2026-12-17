@@ -46,6 +46,7 @@ const LOG: &str = "NexusIOS";
 pub mod mkb;
 mod official_touch;
 mod pacer;
+mod renewal;
 mod touch_bundle;
 mod xbox;
 /// How often the host loop drains engine events and reports status.
@@ -249,6 +250,8 @@ struct Inner {
     pacing: pacer::FramePacing,
     /// The running game's official touch layouts.
     touch: Mutex<official_touch::TouchState>,
+    /// When the logins in use expire, and their renewal.
+    renewal: renewal::Renewal,
     stop: AtomicBool,
     /// The running stream is a cloud game (native mouse and keyboard can go to it).
     cloud_stream: AtomicBool,
@@ -294,8 +297,16 @@ impl Inner {
         self.home_api
             .update_credentials(&tokens.xhome_host, &tokens.xhome_token);
         *self.web_token.lock() = (tokens.web_token_uhs.clone(), tokens.web_token.clone());
+        self.renewal.note_applied(tokens);
         let remote_play = !tokens.xhome_token.is_empty();
         self.signed_in.store(true, Ordering::Release);
+        if tokens.expires_at > 0 {
+            tracing::info!(
+                target: LOG,
+                "Sign-in: login in place; {} min left",
+                (tokens.expires_at - renewal::unix_now()) / 60
+            );
+        }
         self.host.event(&json!({
             "type": "signedIn",
             "remotePlay": remote_play,
@@ -328,6 +339,14 @@ impl Inner {
         };
         match name {
             "restore" => self.restore(),
+            // The app came back to the foreground: renew the logins if they ran out
+            // while it was suspended.
+            "resume" => {
+                let this = Arc::clone(self);
+                self.runtime.spawn(async move {
+                    this.ensure_fresh("back in the foreground", true).await;
+                });
+            }
             "signIn" => self.sign_in(),
             "cancelSignIn" => {
                 if let Some(task) = self.sign_in.lock().take() {
@@ -343,6 +362,7 @@ impl Inner {
                 self.api.update_credentials("", "");
                 self.home_api.update_credentials("", "");
                 *self.web_token.lock() = Default::default();
+                self.renewal.clear();
                 self.xuid.lock().clear();
                 self.signed_out("signedOut");
             }
@@ -352,10 +372,13 @@ impl Inner {
                 if server_id.is_empty() {
                     return self.error("stream", "No console selected");
                 }
-                self.touch_reset();
-                self.cloud_stream.store(false, Ordering::Relaxed);
-                self.controller.set_settings(self.settings.lock().clone());
-                self.controller.start_home_stream(&server_id, &text("name"));
+                let name = text("name");
+                self.with_fresh_tokens("starting Remote Play", move |this| {
+                    this.touch_reset();
+                    this.cloud_stream.store(false, Ordering::Relaxed);
+                    this.controller.set_settings(this.settings.lock().clone());
+                    this.controller.start_home_stream(&server_id, &name);
+                });
             }
             "startCloud" => {
                 let title_id = text("titleId");
@@ -368,11 +391,13 @@ impl Inner {
                         "Cloud gaming isn't available for this account (it needs Game Pass Ultimate).",
                     );
                 }
-                self.touch_cloud(&title_id);
-                self.cloud_stream.store(true, Ordering::Relaxed);
-                self.controller.set_settings(self.settings.lock().clone());
-                self.controller
-                    .start_cloud_stream(&title_id, &text("name"), &text("hero"));
+                let (name, hero) = (text("name"), text("hero"));
+                self.with_fresh_tokens("starting a cloud game", move |this| {
+                    this.touch_cloud(&title_id);
+                    this.cloud_stream.store(true, Ordering::Relaxed);
+                    this.controller.set_settings(this.settings.lock().clone());
+                    this.controller.start_cloud_stream(&title_id, &name, &hero);
+                });
             }
             "library" => self.library(
                 command
@@ -462,6 +487,13 @@ impl Inner {
                     self.pacing.set_smoothness(smoothness);
                 }
                 self.controller.set_settings(s.clone());
+            }
+            // A line from the app for the log (external display, etc.).
+            "note" => {
+                let line = text("text");
+                if !line.is_empty() {
+                    tracing::info!(target: LOG, "App: {line}");
+                }
             }
             "networkCheck" => self.network_check(),
             "prewarm" => {
@@ -556,11 +588,16 @@ impl Inner {
             if this.home_api.gs_token().is_empty() {
                 return this.host.event(&json!({ "type": "consoles", "items": [] }));
             }
-            let (uhs, token) = this.web_token.lock().clone();
-            let (list, devices) = tokio::join!(
-                this.home_api.get_consoles(),
-                this.xbl.devices(&uhs, &token)
-            );
+            let list = this.authorized("console list", || {
+                let api = Arc::clone(&this.home_api);
+                async move { api.get_consoles().await }
+            });
+            let devices = this.authorized("console power states", || {
+                let (uhs, token) = this.web();
+                let xbl = Arc::clone(&this.xbl);
+                async move { xbl.devices(&uhs, &token).await }
+            });
+            let (list, devices) = tokio::join!(list, devices);
             // SmartGlass knows the live power state (and whether the console can be
             // woken remotely); xHome knows what can stream.
             let devices = devices.unwrap_or_default();
@@ -900,6 +937,7 @@ impl NexusCore {
             settings: Mutex::new(settings),
             pacing,
             touch: Mutex::new(Default::default()),
+            renewal: renewal::Renewal::default(),
             stop: AtomicBool::new(false),
             cloud_stream: AtomicBool::new(false),
         });
