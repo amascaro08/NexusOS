@@ -2572,8 +2572,18 @@ pub fn settings(
                 s.nav_repeat = repeat.next().id().to_owned();
                 changed = true;
             }
-            if toggle_row_desc(ui, "Navigation sounds", "Reduced motion removes interface transitions, without changing streamed video. Static backgrounds avoid dashboard hero-image work; game tiles remain visible. Endurance on battery also uses a static dashboard. Physical battery gains need measurement.", s.ui_sounds).clicked() {
+            if toggle_row_desc(ui, "Navigation sounds", "Soft ticks when you move around the dashboard, select or go back. They stay quiet while a game is on screen.", s.ui_sounds).clicked() {
                 s.ui_sounds = !s.ui_sounds;
+                changed = true;
+            }
+            if s.ui_sounds
+                && toggle_row_desc(ui, "Startup sound", "A short chime when NexusOS opens.", s.startup_sound).clicked()
+            {
+                s.startup_sound = !s.startup_sound;
+                changed = true;
+            }
+            if toggle_row_desc(ui, "Controller rumble in menus", "A light buzz when you press A or B in the dashboard, so selections feel physical. Never during a game.", s.menu_rumble).clicked() {
+                s.menu_rumble = !s.menu_rumble;
                 changed = true;
             }
         }

@@ -182,6 +182,8 @@ struct NexusGroup {
     rgb_color: Option<String>,
     stream_power_profile: Option<String>,
     ui_sounds: Option<bool>,
+    startup_sound: Option<bool>,
+    menu_rumble: Option<bool>,
     fullscreen: Option<bool>,
     stream_tdp_watts: Option<u32>,
     sleep_reconnect: Option<bool>,
@@ -277,6 +279,8 @@ impl SettingsFile {
                 rgb_color: Some(s.rgb_color.clone()),
                 stream_power_profile: Some(s.stream_power_profile.clone()),
                 ui_sounds: Some(s.ui_sounds),
+                startup_sound: Some(s.startup_sound),
+                menu_rumble: Some(s.menu_rumble),
                 fullscreen: Some(s.fullscreen),
                 stream_tdp_watts: Some(s.stream_tdp_watts),
                 sleep_reconnect: Some(s.sleep_reconnect),
@@ -383,6 +387,8 @@ impl SettingsFile {
                 .stream_power_profile
                 .unwrap_or(d.stream_power_profile),
             ui_sounds: self.nexus.ui_sounds.unwrap_or(d.ui_sounds),
+            startup_sound: self.nexus.startup_sound.unwrap_or(d.startup_sound),
+            menu_rumble: self.nexus.menu_rumble.unwrap_or(d.menu_rumble),
             fullscreen: self.nexus.fullscreen.unwrap_or(d.fullscreen),
             stream_tdp_watts: self
                 .nexus
@@ -803,6 +809,8 @@ mod tests {
             rgb_color: "#ffffff".into(),
             stream_power_profile: "performance".into(),
             ui_sounds: false,
+            startup_sound: false,
+            menu_rumble: false,
             fullscreen: false,
             stream_tdp_watts: 25,
             power_mode: crate::power_policy::Mode::Adaptive,

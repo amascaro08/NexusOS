@@ -143,6 +143,8 @@ pub struct App {
     /// controller test; paused while a stream reads it. `None` without controllers
     /// (tests, the smoke run).
     pad_poller: Option<nexus_input::poller::GamepadPoller>,
+    /// NexusOS: the controller, for the light rumble on A and B in menus.
+    menu_pad: Option<nexus_input::native::SharedGamepad>,
     /// Running inside gamescope (Gaming Mode), where window focus isn't reported.
     in_gamescope: bool,
     /// Controller-to-keys translation for navigating the UI.
@@ -162,12 +164,32 @@ pub struct App {
     user_data: UserDataStore,
     /// The title streaming right now and when its play time was last booked.
     playing: Option<(String, std::time::Instant)>,
+    /// NexusOS: how the connected session is going (Home's connection light), and the
+    /// console it is to, if any.
+    session_meter: Option<(crate::living_home::SessionMeter, Option<String>)>,
+    session_started: Option<std::time::Instant>,
     /// NexusOS: dashboard, guide, Remote Play, platform and RGB state.
     nexus: shell::NexusShell,
 }
 
 /// How often connected time is booked while a stream runs, so a crash loses little.
 const PLAY_TIME_TICK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The menu taps (iOS: A 0.55 for 45 ms, B 0.3 for 30 ms).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuRumble {
+    Select,
+    Back,
+}
+
+impl MenuRumble {
+    fn feel(self) -> (f32, u16) {
+        match self {
+            Self::Select => (0.55, 45),
+            Self::Back => (0.3, 30),
+        }
+    }
+}
 
 impl App {
     /// Builds the production object graph (the `AppController` constructor plus
@@ -286,6 +308,7 @@ impl App {
         app.services = Some(services);
         app.session_events = Some(session_events);
         app.stream_host = Some(host);
+        app.menu_pad = Some(gamepad.clone());
         match nexus_input::poller::GamepadPoller::spawn(
             gamepad,
             {
@@ -357,6 +380,7 @@ impl App {
             settings_open: false,
             settings_sheet: SettingsSheet::new(),
             pad_poller: None,
+            menu_pad: None,
             in_gamescope: std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some(),
             pad_nav: pad_nav::PadNav::new(),
             pad_menu: false,
@@ -367,6 +391,8 @@ impl App {
             guest: false,
             user_data: UserDataStore::in_memory(UserData::default()),
             playing: None,
+            session_meter: None,
+            session_started: None,
             nexus,
         }
     }
@@ -411,8 +437,67 @@ impl App {
                 }
             }
         }
+        self.track_session_health(now);
         if let Err(err) = self.user_data.save_if_changed() {
             tracing::warn!(target: LOG, "cannot save user data: {err}");
+        }
+    }
+
+    /// Measures each connected Xbox or cloud session (one reading a second) and keeps
+    /// a summary per console or cloud and link kind, for Home's connection light.
+    fn track_session_health(&mut self, now: std::time::Instant) {
+        use crate::living_home::{Link, SessionMeter, Target, health_key};
+        let (connected, target, stats) = self.controllers.stream.with(|s| {
+            let target = match &s.last_start {
+                Some(StreamCommand::StartHomeStream { server_id, .. }) if s.is_home => {
+                    Some(Some(server_id.clone()))
+                }
+                _ if !s.is_home && !s.is_pc => Some(None),
+                _ => None,
+            };
+            (
+                s.active && s.lifecycle == StreamLifecycleState::Connected,
+                target,
+                s.stats.clone(),
+            )
+        });
+        let started = *self.session_started.get_or_insert(now);
+        let t = now.duration_since(started).as_secs_f64();
+        if connected {
+            if self.session_meter.is_none()
+                && let Some(target) = target
+            {
+                let link = self
+                    .nexus
+                    .platform
+                    .as_ref()
+                    .map(|p| p.with(|s| Link::of(Some(s))))
+                    .unwrap_or(Link::Unknown);
+                let key = match &target {
+                    Some(id) => health_key(Target::Console(id), link),
+                    None => health_key(Target::Cloud, link),
+                };
+                if let Some(key) = key {
+                    self.session_meter = Some((SessionMeter::new(key), target));
+                }
+            }
+            if let Some((meter, _)) = &mut self.session_meter {
+                meter.sample(
+                    t,
+                    stats.round_trip_time_ms,
+                    stats.jitter_ms,
+                    stats.packets_lost,
+                    stats.frames_per_second,
+                );
+            }
+        } else if let Some((meter, console)) = self.session_meter.take() {
+            let at = crate::user_data::now_secs();
+            let handle = self.user_data.handle();
+            let mut user = handle.write();
+            user.record_session_health(&meter.key, meter.finish(at));
+            if let Some(id) = console {
+                user.console_session_ended(&id, at);
+            }
         }
     }
 
@@ -772,6 +857,35 @@ impl App {
             && !self.nexus.minimised
     }
 
+    /// A light tap on the controller's motors for A (firmer) and B (softer) in menus, as
+    /// in the iOS app. Only called from menu navigation, which never runs while a game
+    /// owns the controller.
+    fn menu_rumble(&self, kind: MenuRumble) {
+        let settings = self.controllers.settings.read();
+        if !settings.menu_rumble || settings.vibration_intensity <= 0.0 {
+            return;
+        }
+        let intensity = settings.vibration_intensity as f32;
+        drop(settings);
+        let Some(pad) = &self.menu_pad else {
+            return;
+        };
+        let (strength, ms) = kind.feel();
+        let report = nexus_proto::input::packet::VibrationReport {
+            gamepad_index: 0,
+            left_motor_percent: strength,
+            right_motor_percent: strength,
+            left_trigger_motor_percent: 0.0,
+            right_trigger_motor_percent: 0.0,
+            duration_ms: ms,
+            delay_ms: 0,
+            repeat_count: 0,
+        };
+        if let Err(err) = pad.set_vibration(&report, intensity) {
+            tracing::debug!(target: LOG, "menu rumble unavailable: {err}");
+        }
+    }
+
     /// Translates the controller into the keys egui navigates with (see
     /// [`pad_nav`]). `raw_input` is the frame's input before egui sees it.
     pub fn controller_input(
@@ -797,7 +911,10 @@ impl App {
         for action in self.pad_nav.update(&sample.state, now) {
             let key = match action {
                 NavAction::Back if testing => continue,
-                NavAction::Back => Key::Escape,
+                NavAction::Back => {
+                    self.menu_rumble(MenuRumble::Back);
+                    Key::Escape
+                }
                 NavAction::Menu => {
                     if self.nexus.resume_review.is_some() {
                         continue;
@@ -807,6 +924,7 @@ impl App {
                 }
                 NavAction::Accept => {
                     self.nexus.sounds.play(crate::sounds::Sound::Select);
+                    self.menu_rumble(MenuRumble::Select);
                     Key::Enter
                 }
                 other @ (NavAction::X

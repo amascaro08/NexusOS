@@ -479,6 +479,10 @@ pub struct AppSettings {
     pub stream_power_profile: String,
     /// Navigation sounds.
     pub ui_sounds: bool,
+    /// A short chime when NexusOS starts (only with navigation sounds on).
+    pub startup_sound: bool,
+    /// A light controller rumble when you press A or B in menus (never in a game).
+    pub menu_rumble: bool,
     /// Start in fullscreen.
     pub fullscreen: bool,
     /// Power limit (watts) to set through steamos-manager while streaming (0 = leave it).
@@ -585,6 +589,8 @@ impl Default for AppSettings {
             rgb_color: "#107c10".into(),
             stream_power_profile: String::new(),
             ui_sounds: true,
+            startup_sound: true,
+            menu_rumble: true,
             fullscreen: true,
             stream_tdp_watts: 0,
             power_mode: Default::default(),

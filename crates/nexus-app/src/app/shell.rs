@@ -42,6 +42,8 @@ pub struct NexusShell {
     pub rgb: Option<RgbController>,
     pub ambient: Option<Arc<AmbientSampler>>,
     pub sounds: UiSounds,
+    /// The startup chime has had its chance (it plays once, on the first dashboard frame).
+    chime_played: bool,
     pub guide: Guide,
     pub guide_open: bool,
     /// The stream keeps running while the dashboard is shown ("Home" in the guide).
@@ -141,6 +143,7 @@ impl NexusShell {
             rgb: None,
             ambient: None,
             sounds: UiSounds::new(),
+            chime_played: false,
             guide: Guide::default(),
             guide_open: false,
             minimised: false,
@@ -319,6 +322,15 @@ impl App {
             .notifications
             .configure(settings.notification_categories);
         self.nexus.sounds.enabled = settings.ui_sounds;
+        // No interface sounds over a game (the guide on top of it included).
+        self.nexus.sounds.quiet =
+            self.controllers.stream.with(|s| s.active) && !self.nexus.minimised;
+        if !self.nexus.chime_played && self.route() == crate::app::Route::Library {
+            self.nexus.chime_played = true;
+            if settings.ui_sounds && settings.startup_sound {
+                self.nexus.sounds.play(Sound::Chime);
+            }
+        }
         self.nexus.sounds.tick();
         self.smart_resume_tick(ctx, &settings);
         self.pad_nav
