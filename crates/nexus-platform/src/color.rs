@@ -135,6 +135,87 @@ pub fn dominant_color(rgba: &[u8], width: usize, height: usize, step: usize) -> 
     ))
 }
 
+/// Four background colours from cover art, for the dashboard's living background (the
+/// same method as the iOS app): the three strongest hues, picked a little apart for
+/// variety, plus the image's overall tone, each made rich but dark so white text stays
+/// readable. `None` for an empty image.
+pub fn art_palette(rgba: &[u8], width: usize, height: usize, step: usize) -> Option<[Rgb; 4]> {
+    const BINS: usize = 12;
+    let step = step.max(1);
+    if width == 0 || height == 0 || rgba.len() < width * height * 4 {
+        return None;
+    }
+    let mut weight = [0f32; BINS];
+    let mut sum = [[0f32; 3]; BINS];
+    let mut total = [0f32; 3];
+    let mut count = 0f32;
+    for y in (0..height).step_by(step) {
+        for x in (0..width).step_by(step) {
+            let i = (y * width + x) * 4;
+            let px = Rgb::new(rgba[i], rgba[i + 1], rgba[i + 2]);
+            let c = [f32::from(px.r), f32::from(px.g), f32::from(px.b)];
+            for k in 0..3 {
+                total[k] += c[k];
+            }
+            count += 1.0;
+            let (h, s, v) = px.to_hsv();
+            if v <= 0.12 {
+                continue;
+            }
+            let w = s * s * v + 0.01;
+            let bin = (((h / 360.0) * BINS as f32) as usize).min(BINS - 1);
+            weight[bin] += w;
+            for k in 0..3 {
+                sum[bin][k] += c[k] * w;
+            }
+        }
+    }
+    if count == 0.0 {
+        return None;
+    }
+    let mean = |c: [f32; 3], w: f32| {
+        let q = |f: f32| (f / w).round().clamp(0.0, 255.0) as u8;
+        Rgb::new(q(c[0]), q(c[1]), q(c[2]))
+    };
+    let average = mean(total, count);
+    let mut ranked: Vec<usize> = (0..BINS).filter(|&b| weight[b] > 0.0).collect();
+    ranked.sort_by(|a, b| weight[*b].total_cmp(&weight[*a]));
+    let mut used: Vec<usize> = Vec::new();
+    let mut picks: Vec<Rgb> = Vec::new();
+    // Prefer hues that aren't next to one already picked.
+    for &bin in &ranked {
+        if picks.len() == 3 {
+            break;
+        }
+        let near = used
+            .iter()
+            .any(|&u| u.abs_diff(bin) <= 1 || u.abs_diff(bin) >= BINS - 1);
+        if near && ranked.len() > 3 {
+            continue;
+        }
+        used.push(bin);
+        picks.push(mean(sum[bin], weight[bin]));
+    }
+    for &bin in &ranked {
+        if picks.len() == 3 {
+            break;
+        }
+        if !used.contains(&bin) {
+            used.push(bin);
+            picks.push(mean(sum[bin], weight[bin]));
+        }
+    }
+    while picks.len() < 3 {
+        picks.push(picks.last().copied().unwrap_or(average));
+    }
+    picks.push(average);
+    let tame = |c: Rgb| {
+        let (h, s, v) = c.to_hsv();
+        Rgb::from_hsv(h, (s * 1.15 + 0.06).min(0.85), (v * 0.72).clamp(0.20, 0.52))
+    };
+    Some([tame(picks[0]), tame(picks[1]), tame(picks[2]), tame(picks[3])])
+}
+
 /// Downsamples an NV12 frame to an `out_w × out_h` RGBA thumbnail (nearest sample,
 /// BT.709 limited range — the Xbox stream's colourimetry). Used to sample the colour of
 /// the live video for ambient RGB at a cost of a few hundred pixel reads per call.
@@ -226,6 +307,23 @@ mod tests {
             }
         }
         v
+    }
+
+    #[test]
+    fn art_palette_keeps_hues_and_stays_dark() {
+        // Left half red, right half blue.
+        let img = image(|x, _| if x < 8 { [220, 30, 30] } else { [30, 40, 220] }, 16, 8);
+        let p = art_palette(&img, 16, 8, 1).unwrap();
+        let hues: Vec<f32> = p[..3].iter().map(|c| c.to_hsv().0).collect();
+        assert!(hues.iter().any(|h| *h < 20.0 || *h > 340.0), "red kept: {hues:?}");
+        assert!(hues.iter().any(|h| (200.0..260.0).contains(h)), "blue kept: {hues:?}");
+        for c in p {
+            assert!(c.to_hsv().2 <= 0.53, "dark enough for white text: {c:?}");
+        }
+        assert!(art_palette(&[], 0, 0, 1).is_none());
+        // A grey image still gives four (neutral) colours.
+        let grey = image(|_, _| [128, 128, 128], 4, 4);
+        assert!(art_palette(&grey, 4, 4, 1).is_some());
     }
 
     #[test]

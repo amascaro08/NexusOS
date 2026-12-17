@@ -30,6 +30,10 @@ pub trait ArtworkSource {
     fn color(&self, _urls: &[String]) -> Option<nexus_platform::color::Rgb> {
         None
     }
+    /// NexusOS: the living-background colours of an already decoded candidate.
+    fn palette(&self, _urls: &[String]) -> Option<[nexus_platform::color::Rgb; 4]> {
+        None
+    }
 }
 
 impl ArtworkSource for crate::artwork::ArtworkCache {
@@ -41,6 +45,9 @@ impl ArtworkSource for crate::artwork::ArtworkCache {
     }
     fn color(&self, urls: &[String]) -> Option<nexus_platform::color::Rgb> {
         crate::artwork::ArtworkCache::color(self, urls)
+    }
+    fn palette(&self, urls: &[String]) -> Option<[nexus_platform::color::Rgb; 4]> {
+        crate::artwork::ArtworkCache::palette(self, urls)
     }
 }
 

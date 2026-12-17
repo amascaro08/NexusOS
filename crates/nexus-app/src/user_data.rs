@@ -53,6 +53,10 @@ pub struct UserData {
     pub history: Vec<PlayRecord>,
     /// NexusOS: consoles connected to with Remote Play, most recent first.
     pub consoles: Vec<ConsoleRecord>,
+    /// NexusOS: how the last session went per place and link kind (see
+    /// [`SessionHealth`]), for Home's connection light. Keys look like
+    /// `console:<server id>|wifi` or `cloud|wired`; no network names are kept.
+    pub session_health: std::collections::BTreeMap<String, SessionHealth>,
     /// Bumped on every change; not persisted.
     #[serde(skip)]
     pub revision: u64,
@@ -66,7 +70,33 @@ pub struct ConsoleRecord {
     pub name: String,
     pub last_used: u64,
     pub sessions: u32,
+    /// Unix seconds when the last Remote Play session to it ended (0 when unknown).
+    pub last_ended: u64,
 }
+
+/// NexusOS: how one past session went: how long it was connected and for how much of
+/// that the stream struggled (lag, jitter, loss or a low frame rate).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionHealth {
+    pub seconds: u64,
+    pub rough_seconds: u64,
+    /// Unix seconds when it ended.
+    pub at: u64,
+}
+
+impl SessionHealth {
+    pub fn rough_share(&self) -> f64 {
+        if self.seconds > 0 {
+            self.rough_seconds as f64 / self.seconds as f64
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Most session-health entries kept.
+const MAX_SESSION_HEALTH: usize = 32;
 
 impl UserData {
     pub fn is_favorite(&self, title_id: &str) -> bool {
@@ -133,6 +163,34 @@ impl UserData {
         record.sessions = record.sessions.saturating_add(1);
         self.consoles.insert(0, record);
         self.consoles.truncate(16);
+        self.revision += 1;
+    }
+
+    /// NexusOS: a Remote Play session to `server_id` ended at `now`.
+    pub fn console_session_ended(&mut self, server_id: &str, now: u64) {
+        if let Some(record) = self.consoles.iter_mut().find(|r| r.server_id == server_id) {
+            record.last_ended = now;
+            self.revision += 1;
+        }
+    }
+
+    /// NexusOS: remembers how a session went (sessions under 30 s say too little).
+    pub fn record_session_health(&mut self, key: &str, health: SessionHealth) {
+        if key.is_empty() || health.seconds < 30 {
+            return;
+        }
+        self.session_health.insert(key.to_owned(), health);
+        while self.session_health.len() > MAX_SESSION_HEALTH {
+            let oldest = self
+                .session_health
+                .iter()
+                .min_by_key(|(_, h)| h.at)
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => self.session_health.remove(&k),
+                None => break,
+            };
+        }
         self.revision += 1;
     }
 

@@ -9,6 +9,7 @@
 //! [`DashAction`]s for the app shell to carry out.
 
 pub(crate) mod capture_panel;
+pub mod living;
 pub mod guide;
 pub mod osk;
 pub mod screens;
@@ -209,6 +210,8 @@ struct Background {
     current: Vec<String>,
     previous: Vec<String>,
     since: f64,
+    /// Home's living colours (see `living`).
+    living: living::Living,
 }
 
 pub struct Dashboard {
@@ -835,6 +838,42 @@ impl Dashboard {
         let id = self.details.as_ref().or(self.selected.as_ref());
         let card = id.and_then(|id| cx.library.item_by_id(id));
         let urls: Vec<String> = card.map(|c| kit::hero_urls(c).to_vec()).unwrap_or_default();
+        // Home without a game page open: the living colour field, from the tile you're
+        // on or else what you played last.
+        let living = self.tab == Tab::Home && self.details.is_none() && cx.authenticated;
+        if living {
+            let palette = card
+                .and_then(|c| cx.artwork.palette(&kit::box_art_urls(c)))
+                .or_else(|| {
+                    screens::last_played(cx).and_then(|l| {
+                        // Ask for the art so its colours become known.
+                        let _ = cx.artwork.request(
+                            &l.art,
+                            crate::artwork::ArtworkKind::Hero,
+                            800,
+                        );
+                        cx.artwork.palette(&l.art)
+                    })
+                })
+                .map(living::to_f)
+                .unwrap_or(living::FALLBACK);
+            self.bg.living.target(palette, now);
+            let drifting = !cx.settings.reduced_motion
+                && !cx.gaming_active
+                && !cx.stream_minimised
+                && !self.overlay_open()
+                && ui.input(|i| i.viewport().focused.unwrap_or(true));
+            // Still: a fixed moment of the drift. Moving: about 20 frames a second,
+            // which is plenty for a drift this slow.
+            let t = if drifting { now as f32 } else { 40.0 };
+            living::paint(ui, area, self.bg.living.current(now), t, style::BG, 1.0);
+            if self.bg.living.blending(now) {
+                ui.ctx().request_repaint();
+            } else if drifting {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
         if urls != self.bg.current {
             self.bg.previous = std::mem::replace(&mut self.bg.current, urls);
             self.bg.since = now;
@@ -848,8 +887,9 @@ impl Dashboard {
             ui.ctx().request_repaint();
         }
         let tint = style::tint_from(card.and_then(|c| cx.artwork.color(&kit::box_art_urls(c))));
-        // Accent glow behind everything.
-        crate::ui::widgets::radial_glow(
+        // Accent glow behind everything (the living field already carries the colour).
+        if !living {
+            crate::ui::widgets::radial_glow(
             ui,
             pos2(
                 area.right() - area.width() * 0.25,
@@ -858,7 +898,9 @@ impl Dashboard {
             vec2(area.width() * 0.6, area.height() * 0.7),
             tint.gamma_multiply(0.55),
             1.0,
-        );
+            );
+        }
+        let art = if living { 0.35 } else { 0.55 };
         if !self.bg.previous.is_empty() && t < 1.0 {
             remote_image_opacity(
                 ui,
@@ -867,7 +909,7 @@ impl Dashboard {
                 crate::artwork::ArtworkKind::Hero,
                 area,
                 0.0,
-                0.55 * (1.0 - t),
+                art * (1.0 - t),
             );
         }
         if !self.bg.current.is_empty() {
@@ -878,24 +920,30 @@ impl Dashboard {
                 crate::artwork::ArtworkKind::Hero,
                 area,
                 0.0,
-                0.55 * t,
+                art * t,
             );
         }
-        // Scrims: darker on the left and bottom where text sits.
+        // Scrims: darker on the left and bottom where text sits (lighter over the
+        // living field, which is already dark).
+        let (left, mid, right, bottom) = if living {
+            (150, 80, 10, 170)
+        } else {
+            (235, 150, 40, 230)
+        };
         crate::ui::widgets::horizontal_gradient(
             ui,
             area,
             &[
-                (0.0, Color32::from_black_alpha(235)),
-                (0.45, Color32::from_black_alpha(150)),
-                (1.0, Color32::from_black_alpha(40)),
+                (0.0, Color32::from_black_alpha(left)),
+                (0.45, Color32::from_black_alpha(mid)),
+                (1.0, Color32::from_black_alpha(right)),
             ],
         );
         style::vgradient(
             ui,
             Rect::from_min_max(pos2(area.left(), area.center().y), area.max),
             Color32::TRANSPARENT,
-            Color32::from_black_alpha(230),
+            Color32::from_black_alpha(bottom),
         );
     }
 

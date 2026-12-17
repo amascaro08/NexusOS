@@ -325,17 +325,29 @@ fn home_hero(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut 
     } else {
         "Pick up a game from the cloud, or connect to your Xbox.".to_owned()
     };
+    let last = if cx.stream_minimised {
+        None
+    } else {
+        last_played(cx)
+    };
     ui.label(
         egui::RichText::new(title)
             .font(style::bold(style::TITLE + 4.0))
             .color(TEXT),
     );
-    ui.label(
-        egui::RichText::new(subtitle)
-            .font(style::font(style::BODY))
-            .color(style::dim()),
-    );
+    if last.is_none() {
+        ui.label(
+            egui::RichText::new(subtitle)
+                .font(style::font(style::BODY))
+                .color(style::dim()),
+        );
+    }
     ui.add_space(12.0);
+    if let Some(last) = &last {
+        resume_card(ui, dash, cx, last, quick.as_ref(), actions);
+        ui.add_space(14.0);
+        return;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         if cx.stream_minimised {
@@ -392,6 +404,215 @@ fn home_hero(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut 
         }
     });
     ui.add_space(14.0);
+}
+
+/// What Home offers to resume (the Jump back in card), from this device's history.
+pub(super) fn last_played(cx: &DashCtx<'_>) -> Option<crate::living_home::LastPlayed> {
+    let lib = cx.library;
+    crate::living_home::last_played(
+        cx.user,
+        &lib.all_items,
+        lib.shelf_items(SHELF_MRU),
+        cx.consoles,
+        &cx.social.titles,
+        unix_now(),
+    )
+}
+
+pub(super) fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The connection light for playing on `server_id` (or in the cloud).
+pub(super) fn health_for(cx: &DashCtx<'_>, server_id: Option<&str>) -> crate::living_home::Health {
+    use crate::living_home::{Link, Target, connection_health};
+    let link = Link::of(cx.platform);
+    match server_id {
+        Some(id) => {
+            let console = cx.consoles.consoles.iter().find(|c| c.server_id == id);
+            connection_health(Target::Console(id), console, link, cx.user, unix_now())
+        }
+        None => connection_health(Target::Cloud, None, link, cx.user, unix_now()),
+    }
+}
+
+pub(super) fn light_color(level: crate::living_home::Level) -> Color32 {
+    use crate::living_home::Level;
+    match level {
+        Level::Good => style::GREEN_BRIGHT,
+        Level::Fair => style::WARN,
+        Level::Poor => style::DANGER,
+        Level::Unknown => style::TEXT_FAINT,
+    }
+}
+
+/// A coloured dot and what it means ("Smooth last time on Wi-Fi"), plus an optional
+/// trailing note.
+pub(super) fn light_row(ui: &mut Ui, health: &crate::living_home::Health, extra: Option<&str>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (r, _) = ui.allocate_exact_size(vec2(12.0, 18.0), egui::Sense::hover());
+        style::dot(ui, r.center(), light_color(health.level));
+        let text = match extra {
+            Some(e) if !e.is_empty() => format!("{} · {e}", health.text),
+            _ => health.text.clone(),
+        };
+        ui.label(
+            egui::RichText::new(text)
+                .font(style::font(style::CAPTION + 0.5))
+                .color(style::dim()),
+        );
+    });
+}
+
+/// Jump back in: what you played last, where, how long ago, and how the connection
+/// looks, with Resume one press away (as in the iOS app).
+fn resume_card(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    last: &crate::living_home::LastPlayed,
+    quick: Option<&QuickConsole>,
+    actions: &mut Vec<DashAction>,
+) {
+    use crate::living_home::Place;
+    let width = ui.available_width().min(940.0);
+    let height = 232.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    let radius = CornerRadius::same(style::RADIUS);
+    ui.painter().rect_filled(rect, radius, style::SURFACE);
+    let art = Rect::from_min_max(pos2(rect.left() + width * 0.36, rect.top()), rect.max);
+    if !last.art.is_empty() {
+        crate::ui::widgets::remote_image_opacity(
+            ui,
+            cx.artwork,
+            &last.art,
+            crate::artwork::ArtworkKind::Hero,
+            art,
+            f32::from(style::RADIUS),
+            0.92,
+        );
+        let fade = Rect::from_min_max(art.min, pos2(art.left() + art.width() * 0.55, art.bottom()));
+        crate::ui::widgets::horizontal_gradient(
+            ui,
+            fade,
+            &[
+                (0.0, style::SURFACE),
+                (0.45, style::SURFACE.gamma_multiply(0.6)),
+                (1.0, Color32::TRANSPARENT),
+            ],
+        );
+    }
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(1.0, style::BORDER_HOT),
+        egui::StrokeKind::Inside,
+    );
+
+    let server_id = match &last.place {
+        Place::Console { server_id, .. } => Some(server_id.as_str()),
+        Place::Cloud => None,
+    };
+    let health = health_for(cx, server_id);
+    let profile = StreamProfile::from_id(&cx.settings.stream_profile).label();
+    let inner = rect.shrink2(vec2(26.0, 22.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.label(
+            egui::RichText::new("JUMP BACK IN")
+                .font(style::semibold(style::CAPTION))
+                .color(style::GREEN_BRIGHT),
+        );
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(&last.title)
+                    .font(style::bold(style::SECTION + 5.0))
+                    .color(TEXT),
+            )
+            .truncate(),
+        );
+        ui.label(
+            egui::RichText::new(last.subtitle(unix_now()))
+                .font(style::font(style::BODY - 1.0))
+                .color(TEXT),
+        );
+        light_row(ui, &health, Some(profile));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            match &last.place {
+                Place::Console {
+                    server_id,
+                    name,
+                    wake,
+                } => {
+                    let waking = cx.consoles.waking.as_deref() == Some(server_id.as_str())
+                        || dash.pending_connect.as_deref() == Some(server_id.as_str());
+                    let (label, icon) = if waking {
+                        (format!("Waking {name}…"), Icon::Clock)
+                    } else if *wake {
+                        ("Wake & resume".to_owned(), Icon::Sparkle)
+                    } else {
+                        ("Resume".to_owned(), Icon::Play)
+                    };
+                    let r = ui
+                        .add_enabled_ui(!waking, |ui| {
+                            style::button(ui, &label, Some(icon), true, 56.0)
+                        })
+                        .inner;
+                    if r.gained_focus() && !*wake {
+                        actions.push(DashAction::PrewarmRemotePlay);
+                    }
+                    if r.clicked() {
+                        actions.push(if *wake {
+                            DashAction::WakeAndConnect(server_id.clone())
+                        } else {
+                            DashAction::ConnectConsole {
+                                server_id: server_id.clone(),
+                                name: name.clone(),
+                            }
+                        });
+                    }
+                }
+                Place::Cloud => {
+                    if let Some(card) = &last.card
+                        && style::button(ui, "Resume", Some(Icon::Play), true, 56.0).clicked()
+                    {
+                        actions.push(DashAction::Play(card.clone()));
+                    }
+                    if let Some(q) = quick {
+                        let label = if q.wake {
+                            format!("Wake & play on {}", q.name)
+                        } else {
+                            format!("Play on {}", q.name)
+                        };
+                        if style::button(ui, &label, Some(Icon::Gamepad), false, 56.0).clicked() {
+                            actions.push(if q.wake {
+                                DashAction::WakeAndConnect(q.server_id.clone())
+                            } else {
+                                DashAction::ConnectConsole {
+                                    server_id: q.server_id.clone(),
+                                    name: q.name.clone(),
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            if let Some(card) = &last.card
+                && style::button(ui, "Details", Some(Icon::Info), false, 56.0).clicked()
+            {
+                dash.open_details(ui.ctx(), &card.title_id);
+            }
+            if style::button(ui, "Browse cloud games", Some(Icon::Cloud), false, 56.0).clicked() {
+                dash.set_tab(ui.ctx(), Tab::Cloud);
+            }
+        });
+    });
 }
 
 fn pending_connection(
@@ -4054,12 +4275,14 @@ mod tests {
                 name: "Old".into(),
                 last_used: 1,
                 sessions: 1,
+                ..ConsoleRecord::default()
             },
             ConsoleRecord {
                 server_id: "B".into(),
                 name: "Lounge".into(),
                 last_used: 9,
                 sessions: 3,
+                ..ConsoleRecord::default()
             },
         ];
         assert_eq!(quick_console(&user, &consoles).unwrap().server_id, "B");

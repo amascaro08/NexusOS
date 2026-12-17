@@ -566,6 +566,8 @@ struct Inner {
     download_permits: Arc<tokio::sync::Semaphore>,
     /// NexusOS: dominant colour of each decoded image, by URL (dynamic backgrounds/RGB).
     colors: Mutex<std::collections::HashMap<String, Option<nexus_platform::color::Rgb>>>,
+    /// NexusOS: four background colours of each decoded image, by URL (living Home).
+    palettes: Mutex<std::collections::HashMap<String, Option<[nexus_platform::color::Rgb; 4]>>>,
 }
 
 /// `ArtworkProvider` + `RemoteImage.qml` as one object the library views poll each frame.
@@ -617,6 +619,7 @@ impl ArtworkCache {
                 tick: AtomicU64::new(0),
                 decode_tx,
                 colors: Mutex::new(std::collections::HashMap::new()),
+                palettes: Mutex::new(std::collections::HashMap::new()),
             }),
         }
     }
@@ -636,6 +639,12 @@ impl ArtworkCache {
     pub fn color(&self, urls: &[String]) -> Option<nexus_platform::color::Rgb> {
         let colors = self.inner.colors.lock();
         urls.iter().find_map(|u| colors.get(u).copied().flatten())
+    }
+
+    /// NexusOS: the living-background colours of an already decoded candidate.
+    pub fn palette(&self, urls: &[String]) -> Option<[nexus_platform::color::Rgb; 4]> {
+        let palettes = self.inner.palettes.lock();
+        urls.iter().find_map(|u| palettes.get(u).copied().flatten())
     }
 
     pub fn request(&self, urls: &[String], kind: ArtworkKind, max_pixel_size: u32) -> ArtworkState {
@@ -865,6 +874,14 @@ impl ArtworkCache {
                 colors.clear();
             }
             colors.insert(key.url.clone(), color);
+            drop(colors);
+            let palette =
+                nexus_platform::color::art_palette(rgba.as_raw(), size[0], size[1], step);
+            let mut palettes = inner.palettes.lock();
+            if palettes.len() > 4096 {
+                palettes.clear();
+            }
+            palettes.insert(key.url.clone(), palette);
         }
         let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
         let texture = inner.ctx.load_texture(

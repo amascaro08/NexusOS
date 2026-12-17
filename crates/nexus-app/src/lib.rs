@@ -20,6 +20,7 @@ pub mod home_layout;
 pub mod image_profiles;
 pub mod intelligence;
 pub mod library;
+pub mod living_home;
 pub mod local_game;
 pub mod maintenance;
 pub mod network_check;
