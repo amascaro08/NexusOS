@@ -2,7 +2,7 @@
 
 The in-app updater shows the section for each version. Newest first.
 
-## Unreleased: mouse and keyboard
+## 0.6.11
 
 - **Play with a keyboard and mouse on iPad.** WASD moves, the mouse looks, left click
   is RT and right click is LT, Space is A, and the rest of the controller is on keys
