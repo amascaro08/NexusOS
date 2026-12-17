@@ -41,6 +41,7 @@ struct GameDetailView: View {
                 .padding(.bottom, 32)
             }
             .ignoresSafeArea(edges: .top)
+            .accessibilityIdentifier("gameDetail")
         }
         .background(Theme.background)
         .navigationBarTitleDisplayMode(.inline)

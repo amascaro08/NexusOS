@@ -46,6 +46,9 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: NexusOS/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme:
+      testTargets:
+        - NexusOSUITests
     info:
       path: NexusOS/Info.plist
       properties:
@@ -96,3 +99,17 @@ targets:
           - altstore
         NSPhotoLibraryAddUsageDescription: NexusOS saves the screenshots you take during a game to your photo library.
         ITSAppUsesNonExemptEncryption: false
+  # Demo-mode UI tests (CI: scripts/ui-tests.sh).
+  NexusOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: NexusOSUITests
+    dependencies:
+      - target: NexusOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nexusos.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: NexusOS
+        TARGETED_DEVICE_FAMILY: "1,2"

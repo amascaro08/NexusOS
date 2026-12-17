@@ -36,6 +36,7 @@ struct SocialView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.background)
         .navigationTitle("Social")
+        .accessibilityIdentifier("socialView")
         .refreshable { model.refreshSocial() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { AccountButton(showSettings: $showSettings) }
