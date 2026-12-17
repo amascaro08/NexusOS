@@ -100,9 +100,66 @@ fn friend_card(
     cx: &DashCtx<'_>,
     friend: &nexus_xbox::social::Friend,
 ) -> egui::Response {
-    let (rect, response) = style::target(ui, vec2(260.0, 92.0), &friend.gamertag);
+    friend_tile(ui, cx, friend, None, vec2(260.0, 92.0))
+}
+
+/// A friend: avatar with presence, gamertag and what they're doing. With `join` (the
+/// cloud game they're in, from your library) the game's art sits behind and a "Play
+/// together" badge shows.
+fn friend_tile(
+    ui: &mut Ui,
+    cx: &DashCtx<'_>,
+    friend: &nexus_xbox::social::Friend,
+    join: Option<&nexus_proto::models::LibraryCard>,
+    size: Vec2,
+) -> egui::Response {
+    let (rect, response) = style::target(ui, size, &friend.gamertag);
     let hot = response.has_focus() || response.hovered();
     style::card(ui, rect, hot);
+    if let Some(card) = join {
+        let art = crate::living_home::card_art(card);
+        if cx.hero_art()
+            && crate::ui::widgets::remote_image_opacity(
+                ui,
+                cx.artwork,
+                &art,
+                crate::artwork::ArtworkKind::Hero,
+                rect,
+                f32::from(style::RADIUS),
+                0.55,
+            )
+        {
+            crate::ui::widgets::horizontal_gradient(
+                ui,
+                rect,
+                &[
+                    (0.0, Color32::from_black_alpha(210)),
+                    (0.6, Color32::from_black_alpha(120)),
+                    (1.0, Color32::from_black_alpha(40)),
+                ],
+            );
+        }
+        let badge_font = style::semibold(11.5);
+        let text = "Play together";
+        let w = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), badge_font.clone(), TEXT)
+            .size()
+            .x;
+        let badge = Rect::from_min_size(
+            pos2(rect.right() - w - 22.0, rect.top() + 8.0),
+            vec2(w + 14.0, 20.0),
+        );
+        ui.painter()
+            .rect_filled(badge, CornerRadius::same(3), style::GREEN);
+        ui.painter().text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            text,
+            badge_font,
+            TEXT,
+        );
+    }
     let c = pos2(rect.left() + 46.0, rect.center().y);
     avatar(
         ui,
@@ -158,20 +215,54 @@ fn friend_card(
 }
 
 /// Home's "Friends online" rail; nothing when no friend is online.
-pub fn friends_online_rail(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>) {
+/// Friends you can play with come first; A plays together when you can (the cloud
+/// game they're in), otherwise opens their profile; X always opens the profile.
+pub fn friends_online_rail(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    cx: &DashCtx<'_>,
+    actions: &mut Vec<DashAction>,
+) {
     if !cx.settings.social_enabled {
         return;
     }
-    let online: Vec<&nexus_xbox::social::Friend> = cx.social.online_friends().take(12).collect();
-    if online.is_empty() {
+    let all = &cx.library.all_items;
+    let everyone: Vec<&nexus_xbox::social::Friend> = cx.social.online_friends().collect();
+    if everyone.is_empty() {
         return;
     }
-    style::heading(ui, &format!("Friends online · {}", online.len()));
+    let in_game = everyone
+        .iter()
+        .filter(|f| !f.playing_title_id.is_empty())
+        .count();
+    let online = everyone.len();
+    let ordered = crate::living_home::order_friends(everyone, all);
+    style::heading(
+        ui,
+        &if in_game > 0 {
+            format!("Friends online · {online} online · {in_game} in a game")
+        } else {
+            format!("Friends online · {online} online")
+        },
+    );
     let mut open = None;
-    rail(ui, "home-friends", 104.0, |ui| {
-        for friend in online {
-            if friend_card(ui, cx, friend).clicked() {
+    rail(ui, "home-friends", 124.0, |ui| {
+        for friend in ordered.into_iter().take(12) {
+            let join = crate::living_home::join_target(friend, all);
+            let r = friend_tile(ui, cx, friend, join, vec2(280.0, 112.0));
+            if r.has_focus()
+                && (ui.input(|i| i.key_pressed(egui::Key::X) || i.key_pressed(egui::Key::F13)))
+            {
                 open = Some(friend.xuid.clone());
+            }
+            if r.clicked() {
+                match join {
+                    Some(card) => actions.push(DashAction::PlayTogether {
+                        card: Box::new(card.clone()),
+                        gamertag: friend.gamertag.clone(),
+                    }),
+                    None => open = Some(friend.xuid.clone()),
+                }
             }
         }
     });
@@ -434,6 +525,31 @@ fn friend_page(
                 style::font(13.5),
                 style::dim(),
                 head.width() - 130.0,
+            );
+        }
+        if let Some(f) = friend
+            && let Some(card) = crate::living_home::join_target(f, &cx.library.all_items)
+        {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                if style::button(
+                    ui,
+                    &format!("Play together · {}", card.name),
+                    Some(Icon::Play),
+                    true,
+                    48.0,
+                )
+                .clicked()
+                {
+                    actions.push(DashAction::PlayTogether {
+                        card: Box::new(card.clone()),
+                        gamertag: f.gamertag.clone(),
+                    });
+                }
+            });
+            info(
+                ui,
+                "Starts the game they're in. Once it's running, join them from the Xbox guide.",
             );
         }
         group_label(ui, "Games · you vs them");

@@ -121,7 +121,10 @@ impl UiSounds {
         }
         if sound == Sound::Move {
             let now = Instant::now();
-            if self.last_move.is_some_and(|t| now.duration_since(t) < MOVE_GAP) {
+            if self
+                .last_move
+                .is_some_and(|t| now.duration_since(t) < MOVE_GAP)
+            {
                 return;
             }
             self.last_move = Some(now);
@@ -165,7 +168,11 @@ mod tests {
         let peak = pcm.iter().map(|v| v.unsigned_abs()).max().unwrap();
         assert!(peak < (i16::MAX as u16) / 6, "quiet: {peak}");
         // Fades to silence.
-        assert!(pcm[pcm.len() - 200..].iter().all(|v| v.unsigned_abs() < 400));
+        assert!(
+            pcm[pcm.len() - 200..]
+                .iter()
+                .all(|v| v.unsigned_abs() < 400)
+        );
     }
 
     #[test]

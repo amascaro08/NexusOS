@@ -158,6 +158,7 @@ pub fn focus_outline(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
     }
     if response.has_focus() {
         let t = crate::theme::animate(ui.ctx(), response.id.with("pulse"), true, 0.15);
+        let rect = glide(ui.ctx(), response.id, rect);
         // Outer glow only (never painted over the element's own content/artwork).
         for i in 1..=5u8 {
             let k = f32::from(i);
@@ -176,6 +177,67 @@ pub fn focus_outline(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
         );
         focus_nav::ring_drawn(ui.ctx(), response.id);
     }
+}
+
+/// How long the focus ring takes to slide from one item to the next.
+const GLIDE_SECS: f64 = 0.12;
+
+#[derive(Clone, Copy)]
+struct Glide {
+    id: Id,
+    from: Rect,
+    to: Rect,
+    since: f64,
+    frame: u64,
+}
+
+/// The focus ring slides from the previous item to the new one (as in the iOS app),
+/// instead of jumping. It snaps with Reduce motion, after a pause, or across a long
+/// distance (a new page or tab).
+fn glide(ctx: &egui::Context, id: Id, rect: Rect) -> Rect {
+    let key = self::id("focus-glide");
+    let now = ctx.input(|i| i.time);
+    let frame = ctx.cumulative_frame_nr();
+    let prev: Option<Glide> = ctx.data(|d| d.get_temp(key));
+    let next = match prev {
+        Some(g) if g.id == id => Glide {
+            to: rect,
+            frame,
+            ..g
+        },
+        Some(g)
+            if !crate::theme::reduced_motion(ctx)
+                && frame.saturating_sub(g.frame) <= 2
+                && g.to.center().distance(rect.center()) < 900.0 =>
+        {
+            Glide {
+                id,
+                from: glide_at(&g, now),
+                to: rect,
+                since: now,
+                frame,
+            }
+        }
+        _ => Glide {
+            id,
+            from: rect,
+            to: rect,
+            since: f64::NEG_INFINITY,
+            frame,
+        },
+    };
+    ctx.data_mut(|d| d.insert_temp(key, next));
+    if now - next.since < GLIDE_SECS {
+        ctx.request_repaint();
+    }
+    glide_at(&next, now)
+}
+
+fn glide_at(g: &Glide, now: f64) -> Rect {
+    let t = ((now - g.since) / GLIDE_SECS).clamp(0.0, 1.0) as f32;
+    // Ease out: quick start, gentle landing.
+    let e = 1.0 - (1.0 - t) * (1.0 - t);
+    Rect::from_min_max(g.from.min.lerp(g.to.min, e), g.from.max.lerp(g.to.max, e))
 }
 
 /// Registers a response for controller navigation and returns whether it is focused

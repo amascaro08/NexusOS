@@ -9,8 +9,8 @@
 //! [`DashAction`]s for the app shell to carry out.
 
 pub(crate) mod capture_panel;
-pub mod living;
 pub mod guide;
+pub mod living;
 pub mod osk;
 pub mod screens;
 pub mod search;
@@ -105,11 +105,28 @@ pub struct DashCtx<'a> {
     pub unclean_exit: bool,
 }
 
+impl DashCtx<'_> {
+    /// Large hero art is allowed (off with static artwork, high contrast and battery
+    /// saver on battery).
+    pub fn hero_art(&self) -> bool {
+        background_artwork(
+            self.settings,
+            self.platform.and_then(|p| p.battery.as_ref()),
+        )
+    }
+}
+
 // Short-lived per-frame actions; boxing the settings copy would only add noise.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum DashAction {
     Play(LibraryCard),
+    /// Start the cloud game a friend is playing ("Play together"). NexusOS can't join
+    /// their session directly yet, so the shell adds a tip to join from the Xbox guide.
+    PlayTogether {
+        card: Box<LibraryCard>,
+        gamertag: String,
+    },
     ToggleFavorite(String),
     ConnectConsole {
         server_id: String,
@@ -182,7 +199,7 @@ pub fn page_fade(elapsed: f64, reduced_motion: bool) -> f32 {
     0.35 + 0.65 * (1.0 - (1.0 - t).powi(3))
 }
 
-fn background_artwork(
+pub(super) fn background_artwork(
     settings: &AppSettings,
     battery: Option<&nexus_platform::power::BatteryStatus>,
 ) -> bool {
@@ -847,11 +864,9 @@ impl Dashboard {
                 .or_else(|| {
                     screens::last_played(cx).and_then(|l| {
                         // Ask for the art so its colours become known.
-                        let _ = cx.artwork.request(
-                            &l.art,
-                            crate::artwork::ArtworkKind::Hero,
-                            800,
-                        );
+                        let _ = cx
+                            .artwork
+                            .request(&l.art, crate::artwork::ArtworkKind::Hero, 800);
                         cx.artwork.palette(&l.art)
                     })
                 })
@@ -890,14 +905,14 @@ impl Dashboard {
         // Accent glow behind everything (the living field already carries the colour).
         if !living {
             crate::ui::widgets::radial_glow(
-            ui,
-            pos2(
-                area.right() - area.width() * 0.25,
-                area.top() + area.height() * 0.3,
-            ),
-            vec2(area.width() * 0.6, area.height() * 0.7),
-            tint.gamma_multiply(0.55),
-            1.0,
+                ui,
+                pos2(
+                    area.right() - area.width() * 0.25,
+                    area.top() + area.height() * 0.3,
+                ),
+                vec2(area.width() * 0.6, area.height() * 0.7),
+                tint.gamma_multiply(0.55),
+                1.0,
             );
         }
         let art = if living { 0.35 } else { 0.55 };

@@ -81,7 +81,10 @@ pub fn ago(at: u64, now: u64) -> String {
         90..3_600 => plural((s / 60).max(2), "minute"),
         3_600..86_400 => plural(s / 3_600, "hour"),
         86_400..172_800 => "yesterday".to_owned(),
-        _ => plural(s / 86_400, "day"),
+        172_800..1_209_600 => plural(s / 86_400, "day"),
+        1_209_600..5_184_000 => plural(s / 604_800, "week"),
+        5_184_000..63_072_000 => plural(s / 2_592_000, "month"),
+        _ => plural(s / 31_536_000, "year"),
     }
 }
 
@@ -99,7 +102,10 @@ pub fn card_art(card: &LibraryCard) -> Vec<String> {
 }
 
 /// A cloud game by its Xbox Live title id.
-pub fn card_by_xbox_title<'a>(all: &'a [LibraryCard], xbox_title_id: &str) -> Option<&'a LibraryCard> {
+pub fn card_by_xbox_title<'a>(
+    all: &'a [LibraryCard],
+    xbox_title_id: &str,
+) -> Option<&'a LibraryCard> {
     if xbox_title_id.is_empty() {
         return None;
     }
@@ -141,7 +147,10 @@ pub fn last_played(
         .consoles
         .iter()
         .filter_map(|r| {
-            let entry = consoles.consoles.iter().find(|c| c.server_id == r.server_id);
+            let entry = consoles
+                .consoles
+                .iter()
+                .find(|c| c.server_id == r.server_id);
             match entry {
                 Some(c) if c.remote_play => Some((r, c.name.clone(), !c.is_on() && c.can_wake)),
                 Some(_) => None,
@@ -163,12 +172,12 @@ pub fn last_played(
             let played = titles
                 .iter()
                 .filter_map(|t| unix(&t.last_played).map(|at| (at, t)))
-                .filter(|(at, _)| {
-                    *at + 300 >= record.last_used && *at <= end.saturating_add(900)
-                })
+                .filter(|(at, _)| *at + 300 >= record.last_used && *at <= end.saturating_add(900))
                 .max_by_key(|(at, _)| *at)
                 .map(|(_, t)| t);
-            let card = played.and_then(|t| card_by_xbox_title(all, &t.title_id)).cloned();
+            let card = played
+                .and_then(|t| card_by_xbox_title(all, &t.title_id))
+                .cloned();
             let title = match (&card, played) {
                 (Some(c), _) => c.name.clone(),
                 (None, Some(t)) => t.name.clone(),
@@ -248,7 +257,9 @@ pub enum Link {
     Unknown,
     Offline,
     Wired,
-    WiFi { signal: Option<u8> },
+    WiFi {
+        signal: Option<u8>,
+    },
 }
 
 impl Link {
@@ -396,7 +407,7 @@ impl SessionMeter {
             return;
         };
         let dt = now - last;
-        if !(dt >= 1.0) {
+        if dt.is_nan() || dt < 1.0 {
             return;
         }
         let dt = dt.min(5.0);
@@ -518,6 +529,9 @@ mod tests {
         assert_eq!(ago(1_000, 1_000 + 7_300), "2 hours ago");
         assert_eq!(ago(1_000, 1_000 + 90_000), "yesterday");
         assert_eq!(ago(1_000, 1_000 + 3 * 86_400), "3 days ago");
+        assert_eq!(ago(1_000, 1_000 + 20 * 86_400), "2 weeks ago");
+        assert_eq!(ago(1_000, 1_000 + 100 * 86_400), "3 months ago");
+        assert_eq!(ago(1_000, 1_000 + 1_128 * 86_400), "3 years ago");
     }
 
     #[test]
@@ -586,7 +600,8 @@ mod tests {
         let last = last_played(&u, &all, &[], &snapshot(vec![c]), &[], 3_000).unwrap();
         assert_eq!(last.place, Place::Cloud);
         // Nothing played here: the service's recently played list.
-        let last = last_played(&UserData::default(), &all, &all, &snapshot(vec![]), &[], 0).unwrap();
+        let last =
+            last_played(&UserData::default(), &all, &all, &snapshot(vec![]), &[], 0).unwrap();
         assert_eq!(last.at, None);
         assert_eq!(last.subtitle(10), "Xbox Cloud Gaming");
         assert!(last_played(&UserData::default(), &all, &[], &snapshot(vec![]), &[], 0).is_none());
@@ -606,13 +621,22 @@ mod tests {
             Level::Unknown
         );
         let h = connection_health(Target::Console("F4"), Some(&c), wifi, &u, 0);
-        assert_eq!((h.level, h.text.as_str()), (Level::Good, "Good connection · Wi-Fi"));
+        assert_eq!(
+            (h.level, h.text.as_str()),
+            (Level::Good, "Good connection · Wi-Fi")
+        );
         let weak = Link::WiFi { signal: Some(30) };
-        assert_eq!(connection_health(Target::Cloud, None, weak, &u, 0).level, Level::Fair);
+        assert_eq!(
+            connection_health(Target::Cloud, None, weak, &u, 0).level,
+            Level::Fair
+        );
         let mut on_wifi = c.clone();
         on_wifi.wireless_warning = true;
         let h = connection_health(Target::Console("F4"), Some(&on_wifi), wifi, &u, 0);
-        assert_eq!((h.level, h.text.as_str()), (Level::Fair, "Your Xbox is on Wi-Fi"));
+        assert_eq!(
+            (h.level, h.text.as_str()),
+            (Level::Fair, "Your Xbox is on Wi-Fi")
+        );
 
         // A choppy session on Wi-Fi turns it red, only for that place and link kind.
         let key = health_key(Target::Console("F4"), wifi).unwrap();
@@ -626,7 +650,10 @@ mod tests {
             },
         );
         let h = connection_health(Target::Console("F4"), Some(&c), wifi, &u, 2_000);
-        assert_eq!((h.level, h.text.as_str()), (Level::Poor, "Choppy last time on Wi-Fi"));
+        assert_eq!(
+            (h.level, h.text.as_str()),
+            (Level::Poor, "Choppy last time on Wi-Fi")
+        );
         assert_eq!(
             connection_health(Target::Console("F4"), Some(&c), Link::Wired, &u, 2_000).level,
             Level::Good
@@ -641,7 +668,10 @@ mod tests {
             },
         );
         let h = connection_health(Target::Console("F4"), Some(&on_wifi), wifi, &u, 2_000);
-        assert_eq!((h.level, h.text.as_str()), (Level::Good, "Smooth last time on Wi-Fi"));
+        assert_eq!(
+            (h.level, h.text.as_str()),
+            (Level::Good, "Smooth last time on Wi-Fi")
+        );
         let later = 1_000 + HEALTH_MEMORY_SECS + 1;
         assert_eq!(
             connection_health(Target::Console("F4"), Some(&on_wifi), wifi, &u, later).level,

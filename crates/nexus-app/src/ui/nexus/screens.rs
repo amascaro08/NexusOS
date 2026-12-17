@@ -195,7 +195,9 @@ pub fn home(ui: &mut Ui, dash: &mut Dashboard, cx: &DashCtx<'_>, actions: &mut V
                         game_rail(ui, dash, cx, "home-jump", &recent, true, true, actions);
                     }
                 }
-                Section::FriendsOnline => super::social_view::friends_online_rail(ui, dash, cx),
+                Section::FriendsOnline => {
+                    super::social_view::friends_online_rail(ui, dash, cx, actions)
+                }
                 Section::Favourites => {
                     let favs: Vec<&LibraryCard> = lib
                         .all_items
@@ -479,13 +481,13 @@ fn resume_card(
     actions: &mut Vec<DashAction>,
 ) {
     use crate::living_home::Place;
-    let width = ui.available_width().min(940.0);
+    let width = ui.available_width().min(1180.0);
     let height = 232.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let radius = CornerRadius::same(style::RADIUS);
     ui.painter().rect_filled(rect, radius, style::SURFACE);
     let art = Rect::from_min_max(pos2(rect.left() + width * 0.36, rect.top()), rect.max);
-    if !last.art.is_empty() {
+    if !last.art.is_empty() && cx.hero_art() {
         crate::ui::widgets::remote_image_opacity(
             ui,
             cx.artwork,
@@ -608,7 +610,11 @@ fn resume_card(
             {
                 dash.open_details(ui.ctx(), &card.title_id);
             }
-            if style::button(ui, "Browse cloud games", Some(Icon::Cloud), false, 56.0).clicked() {
+            // The Cloud Gaming tab is one press away anyway: leave this out when the
+            // row would spill out of the card.
+            if ui.available_width() > 300.0
+                && style::button(ui, "Browse cloud games", Some(Icon::Cloud), false, 56.0).clicked()
+            {
                 dash.set_tab(ui.ctx(), Tab::Cloud);
             }
         });
@@ -1268,6 +1274,19 @@ pub fn details(
         style::font(14.0),
         style::GREEN_BRIGHT,
     );
+    if steam_id.is_none() {
+        // The connection light for the cloud.
+        y += 28.0;
+        let health = health_for(cx, None);
+        style::dot(ui, pos2(tx + 5.0, y + 12.0), light_color(health.level));
+        ui.painter().text(
+            pos2(tx + 18.0, y + 12.0),
+            Align2::LEFT_CENTER,
+            &health.text,
+            style::font(13.5),
+            style::dim(),
+        );
+    }
     y = art.bottom().max(y + 30.0) + 26.0;
 
     // Buttons.
@@ -1681,22 +1700,27 @@ fn console_card(
         style::semibold(13.5),
         TEXT,
     );
-    let mut note = String::new();
     if !c.remote_play {
-        note = "Remote features are off on this console".into();
-    } else if c.wireless_warning {
-        note = "Xbox uses Wi-Fi. Keep its signal stable for smoother playback.".into();
-    } else if c.out_of_home_warning {
-        note = "Away from home: quality depends on both networks".into();
-    }
-    if !note.is_empty() {
         crate::ui::widgets::paint_wrapped(
             ui,
             p + vec2(0.0, 86.0),
-            &note,
+            "Remote features are off on this console",
             style::font(13.0),
             style::WARN,
             size.x - 40.0,
+            2,
+        );
+    } else {
+        // The connection light: how playing on this console is likely to go.
+        let health = health_for(cx, Some(&c.server_id));
+        style::dot(ui, p + vec2(5.0, 96.0), light_color(health.level));
+        crate::ui::widgets::paint_wrapped(
+            ui,
+            p + vec2(18.0, 88.0),
+            &health.text,
+            style::font(13.0),
+            style::dim(),
+            size.x - 58.0,
             2,
         );
     }
@@ -2577,7 +2601,13 @@ pub fn settings(
                 changed = true;
             }
             if s.ui_sounds
-                && toggle_row_desc(ui, "Startup sound", "A short chime when NexusOS opens.", s.startup_sound).clicked()
+                && toggle_row_desc(
+                    ui,
+                    "Startup sound",
+                    "A short chime when NexusOS opens.",
+                    s.startup_sound,
+                )
+                .clicked()
             {
                 s.startup_sound = !s.startup_sound;
                 changed = true;

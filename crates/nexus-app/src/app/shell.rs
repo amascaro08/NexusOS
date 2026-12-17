@@ -1642,6 +1642,20 @@ impl App {
         self.dash_action_inner(ctx, action, false);
     }
     fn dash_action_inner(&mut self, ctx: &egui::Context, action: DashAction, bypass_profile: bool) {
+        let action = match action {
+            DashAction::PlayTogether { card, gamertag } => {
+                let settings = self.controllers.settings.read().clone();
+                self.nexus.notifications.push(
+                    crate::notifications::Category::Connection,
+                    format!("Join {gamertag} from the Xbox guide once you're in."),
+                    ctx.input(|i| i.time),
+                    settings.notification_dnd,
+                    false,
+                );
+                DashAction::Play(*card)
+            }
+            other => other,
+        };
         let is_launch = matches!(
             &action,
             DashAction::Play(_) | DashAction::ConnectConsole { .. } | DashAction::WakeAndConnect(_)
@@ -1720,6 +1734,8 @@ impl App {
             return;
         }
         match action {
+            // Turned into `Play` at the top of this function.
+            DashAction::PlayTogether { .. } => {}
             DashAction::Play(card) => {
                 if self.controllers.stream.with(|s| s.active) {
                     self.nexus

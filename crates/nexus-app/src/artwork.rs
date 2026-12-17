@@ -875,8 +875,7 @@ impl ArtworkCache {
             }
             colors.insert(key.url.clone(), color);
             drop(colors);
-            let palette =
-                nexus_platform::color::art_palette(rgba.as_raw(), size[0], size[1], step);
+            let palette = nexus_platform::color::art_palette(rgba.as_raw(), size[0], size[1], step);
             let mut palettes = inner.palettes.lock();
             if palettes.len() > 4096 {
                 palettes.clear();

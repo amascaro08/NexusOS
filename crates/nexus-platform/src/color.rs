@@ -213,7 +213,12 @@ pub fn art_palette(rgba: &[u8], width: usize, height: usize, step: usize) -> Opt
         let (h, s, v) = c.to_hsv();
         Rgb::from_hsv(h, (s * 1.15 + 0.06).min(0.85), (v * 0.72).clamp(0.20, 0.52))
     };
-    Some([tame(picks[0]), tame(picks[1]), tame(picks[2]), tame(picks[3])])
+    Some([
+        tame(picks[0]),
+        tame(picks[1]),
+        tame(picks[2]),
+        tame(picks[3]),
+    ])
 }
 
 /// Downsamples an NV12 frame to an `out_w × out_h` RGBA thumbnail (nearest sample,
@@ -312,11 +317,21 @@ mod tests {
     #[test]
     fn art_palette_keeps_hues_and_stays_dark() {
         // Left half red, right half blue.
-        let img = image(|x, _| if x < 8 { [220, 30, 30] } else { [30, 40, 220] }, 16, 8);
+        let img = image(
+            |x, _| if x < 8 { [220, 30, 30] } else { [30, 40, 220] },
+            16,
+            8,
+        );
         let p = art_palette(&img, 16, 8, 1).unwrap();
         let hues: Vec<f32> = p[..3].iter().map(|c| c.to_hsv().0).collect();
-        assert!(hues.iter().any(|h| *h < 20.0 || *h > 340.0), "red kept: {hues:?}");
-        assert!(hues.iter().any(|h| (200.0..260.0).contains(h)), "blue kept: {hues:?}");
+        assert!(
+            hues.iter().any(|h| *h < 20.0 || *h > 340.0),
+            "red kept: {hues:?}"
+        );
+        assert!(
+            hues.iter().any(|h| (200.0..260.0).contains(h)),
+            "blue kept: {hues:?}"
+        );
         for c in p {
             assert!(c.to_hsv().2 <= 0.53, "dark enough for white text: {c:?}");
         }
