@@ -173,6 +173,13 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The AppImage this process runs from, if it is one.
 pub fn running_appimage() -> Result<PathBuf, String> {
+    if cfg!(target_os = "macos") {
+        return Err(
+            "The Mac app doesn't update itself: download the newest NexusOS DMG from GitHub \
+             Releases and drag it over the old copy in Applications."
+                .into(),
+        );
+    }
     if std::env::var_os("NEXUSOS_RECOVERY").is_some() {
         return Err("This is a recovery copy; use the installed main AppImage to update.".into());
     }

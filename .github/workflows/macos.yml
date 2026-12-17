@@ -1,0 +1,160 @@
+name: macOS
+
+# Builds the desktop app for Apple silicon Macs as NexusOS.app in a DMG. Separate from the
+# Linux CI and releases: it runs when desktop code or the Mac packaging changes, or by hand.
+#
+# Publishing: run this workflow by hand with `publish` ticked. It creates the release
+# macos-vX.Y.Z (X.Y.Z from Cargo.toml) with NexusOS-vX.Y.Z-macos-arm64.dmg. Mac releases
+# are never marked "latest": the Linux updater reads releases/latest.
+#
+# The app is ad-hoc signed only (no Apple Developer ID, not notarised).
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "crates/**"
+      - "vendor/**"
+      - "assets/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "packaging/macos/**"
+      - "scripts/build-openssl-macos.sh"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths:
+      - "packaging/macos/**"
+      - ".github/workflows/macos.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the DMG as release macos-vX.Y.Z"
+        type: boolean
+        default: false
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "NexusOS $version on $(sw_vers -productVersion) $(uname -m)"
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Tools
+        run: brew install cmake pkg-config
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: macos-cargo-
+
+      - name: Cache OpenSSL
+        uses: actions/cache@v4
+        with:
+          path: build/openssl
+          key: openssl-macos-${{ runner.arch }}-${{ hashFiles('scripts/build-openssl-macos.sh') }}
+
+      # Static, so the app doesn't need Homebrew's OpenSSL on the user's Mac.
+      - name: Static OpenSSL (PC streaming)
+        run: PREFIX="$PWD/build/openssl" bash scripts/build-openssl-macos.sh
+
+      # No FFmpeg: video is decoded by VideoToolbox on the Mac. MetalFX upscaling is on.
+      - name: Build
+        run: |
+          export PKG_CONFIG_PATH="$PWD/build/openssl/lib/pkgconfig"
+          export OPENSSL_DIR="$PWD/build/openssl" OPENSSL_STATIC=1
+          cargo build --locked --release -p nexus-app --no-default-features --features vsr,metalfx
+
+      - name: Smoke test the release binary
+        env:
+          NEXUSOS_MEMORY_TOKENS: "1"
+        run: |
+          otool -L target/release/nexusos
+          ./target/release/nexusos --version
+          ./target/release/nexusos --diagnose
+
+      # Every screen for a few frames. The runner may have no usable display, so this
+      # doesn't fail the build; its log says whether the UI came up.
+      - name: UI smoke run
+        continue-on-error: true
+        env:
+          NEXUSOS_MEMORY_TOKENS: "1"
+        run: ./target/release/nexusos --smoke --windowed
+
+      - name: App and DMG
+        run: bash packaging/macos/build-dmg.sh target/release/nexusos "${{ steps.version.outputs.version }}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexusOS-macos-arm64
+          path: dist/*.dmg
+          retention-days: 30
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NexusOS-macos-arm64
+          path: dist
+      - name: Publish release (not marked latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="macos-v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::$tag is already released"
+            exit 1
+          fi
+          dmg="dist/NexusOS-v$VERSION-macos-arm64.dmg"
+          [ -f "$dmg" ] || { echo "::error::$dmg missing"; exit 1; }
+          (cd dist && sha256sum "$(basename "$dmg")" > SHA256SUMS-macOS)
+          cat > notes.md <<EOF
+          NexusOS $VERSION for Apple silicon Macs (M1 or newer, macOS 13 or later).
+
+          Open the DMG and drag NexusOS to Applications.
+
+          This build isn't signed by an Apple developer account, so the first time you open
+          it macOS says it can't check it. Click Done, open System Settings > Privacy &
+          Security, scroll down to the line about NexusOS and click Open Anyway, then confirm.
+          After that it opens normally.
+
+          The Mac app doesn't update itself: download the newer DMG from Releases and drag it
+          over the old copy. Handheld-only features (Ally battery, fan, power modes, Gaming
+          Mode session) don't apply on a Mac.
+          EOF
+          gh release create "$tag" "$dmg" dist/SHA256SUMS-macOS \
+            --title "NexusOS for Mac $VERSION" \
+            --notes-file notes.md --latest=false --target "$GITHUB_SHA"

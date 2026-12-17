@@ -125,6 +125,22 @@ in the sandbox; hhd-based RGB works), the Steam shortcut and the NexusOS session
 NexusOS deliberately does not request `--talk-name=org.freedesktop.Flatpak` (host command
 execution) to work around these.
 
+## Mac (Apple silicon)
+
+`NexusOS-vX.Y.Z-macos-arm64.dmg` from the `macos-vX.Y.Z` release runs on M1 and newer Macs
+with macOS 13 or later. Open the DMG and drag NexusOS to Applications.
+
+The app is ad-hoc signed, not signed with an Apple Developer ID or notarised. The first time
+you open it, macOS says it can't check it: click Done, open System Settings > Privacy &
+Security, click Open Anyway next to the NexusOS line and confirm. Sign-in tokens go in the
+login Keychain, which may ask once to allow NexusOS.
+
+Video is decoded by VideoToolbox (no FFmpeg) and MetalFX upscaling is available. The Mac app
+doesn't update itself: download the newer DMG and drag it over the old copy. Handheld and
+Bazzite features (Ally battery and fan, power modes, Gaming Mode session, Steam shortcut)
+don't apply on a Mac. The DMG is built by `.github/workflows/macos.yml`
+(`packaging/macos/build-dmg.sh`).
+
 ## Building from source
 
 See [DEVELOPMENT.md](DEVELOPMENT.md).
