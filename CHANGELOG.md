@@ -30,6 +30,14 @@ Smoother streams on the ROG Ally, and a log line for every stutter.
    goes to your Downloads folder).
 3. Look for lines that start with *stutter:* and *slow system status read*.
 
+### Risks and rollback
+
+The cause of the stutter isn't proven: this release removes the most likely Linux-only
+source and adds the logs to confirm it. While streaming, the battery and temperature
+shown in the guide can be up to 30 seconds old, and a volume or brightness change made
+outside NexusOS shows only after the stream. Roll back to 0.9.9 in Settings → Updates
+if anything breaks.
+
 ## 0.9.9 — 2026-12-17
 
 Play with a mouse and keyboard, and change the keys.
