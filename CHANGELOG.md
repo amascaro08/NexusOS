@@ -2,6 +2,53 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.9.8 — 2026-12-17
+
+The living Home from the iOS app, on Linux.
+
+- **A slowly drifting colour background on Home**, taken from the box art of the
+  selected game or, with nothing selected, the game you played last. It stays still
+  with Reduce motion on, while a game is running, behind menus and when the window
+  isn't focused.
+- **A Jump back in card at the top of Home** shows your last game or Xbox and how long
+  ago it was ("On Living Room · 2 hours ago"), with Resume, Wake & resume or Play on
+  your Xbox one press away.
+- **A connection light** (green, amber or red, with a few words) on that card, on each
+  Xbox in My Xbox and on cloud game pages. It looks at your Wi-Fi signal or wired
+  link, whether the Xbox is on Wi-Fi or away from home, and how your last session to
+  the same place went. Only the target and the link kind are kept, never a network
+  name.
+- **A short startup chime** the first time the dashboard opens, and **a light controller
+  rumble** when you press A or B in menus. Each has its own toggle in Settings →
+  Accessibility, under Navigation sounds. Menu sounds and rumble stay off while a game
+  is on screen.
+- **The focus ring slides** from one item to the next instead of jumping (it still
+  jumps with Reduce motion on).
+- **The Friends online row** puts friends you can join first, counts who's online and
+  in a game, and shows the art of the game each friend is playing. A on a joinable
+  friend starts their cloud game and reminds you to join them from the Xbox guide;
+  the same button is on their profile. X opens the profile.
+
+### Test on the ROG Ally
+
+1. Open NexusOS: you should hear a short rising chime once, and Home should show the
+   Jump back in card over a slowly moving colour background.
+2. Move along the rows with the D-pad: the white focus ring should glide, and A and B
+   should give a light buzz. Turn off *Controller rumble in menus* and *Startup sound*
+   in Settings → Accessibility and check both stop.
+3. Check the light on the card and in My Xbox, then stream a game for a few minutes:
+   no menu sounds or rumble during play, and afterwards the card should say how long
+   ago you played and the light may mention how smooth the last session was.
+
+### Risks and rollback
+
+Streaming, input mapping and sign-in are unchanged; menu rumble never runs while a
+stream owns the controller. The moving background repaints Home about 20 times a
+second while it drifts, so watch battery and fan noise on the Ally; Reduce motion
+stops it. If anything misbehaves, roll back with Settings → Updates → alternate
+build → v0.9.7, the retained previous AppImage, or
+`~/.local/bin/nexusos-recovery previous`.
+
 ## 0.9.7 — 2026-12-16
 
 A console-style look, to match the iOS app.
