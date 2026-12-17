@@ -993,7 +993,15 @@ final class AppModel: ObservableObject {
     /// Wakes consoles that are asleep when NexusOS opens (setting), once per opening.
     private var wokeOnOpen = false
 
+    /// A line in the engine log (Share log), for events only the app sees.
+    func note(_ text: String) {
+        engine?.send(["cmd": "note", "text": text])
+    }
+
     func appBecameActive() {
+        // The Xbox logins last a few hours; renew them if they ran out while the app
+        // was in the background (the engine logs each step).
+        if auth == .signedIn { engine?.send(["cmd": "resume"]) }
         wokeOnOpen = false
         wakeOnOpenIfWanted()
         getReady()
@@ -1095,6 +1103,13 @@ final class AppModel: ObservableObject {
             cloudAvailable = event["cloud"] as? Bool ?? true
             lastError = nil
             refreshAll()
+        case "tokensRenewed":
+            // Back from the background with a renewed login: reload what may have
+            // failed or gone stale while it was expired.
+            if event.bool("resume") {
+                lastError = nil
+                refreshAll()
+            }
         case "consoles":
             loadingConsoles = false
             let items = event["items"] as? [[String: Any]] ?? []
