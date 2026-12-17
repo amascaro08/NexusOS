@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.12",
+          "buildVersion": "21",
+          "date": "2026-12-17",
+          "localizedDescription": "- **Stays signed in.** The Xbox sign-in lasts a few hours, and after the app sat in\n  the background for a while everything failed until you closed and reopened it.\n  NexusOS now renews the sign-in when you come back to it and before a game starts,\n  and if Xbox still turns a request down it renews once and tries again. You only\n  have to sign in again if Microsoft ends the sign-in itself. Share log shows each\n  renewal.\n- **Games open from Search.** Opening a game from a genre in Search (like Racing)\n  could land on the Social tab instead of the game.\n- **TV mode with AirPlay.** With Screen Mirroring to a TV, the game now gets the TV\n  to itself, full screen, and the phone shows \"Playing on your display\" with your\n  controls. Before, iOS just mirrored the phone's screen. Share log notes when a\n  display connects.\n- **Layout versions in the log.** Official touch layout versions show in Share log\n  instead of being hidden as addresses.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.12/NexusOS-iOS-v0.6.12.ipa",
+          "size": 7331035,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.11",
           "buildVersion": "20",
           "date": "2026-12-17",
