@@ -1,0 +1,380 @@
+// NexusOS — GPL-3.0-only.
+//! Writes a log line for every stutter the 1 Hz stutter monitor sees, and for every
+//! second the screen itself stopped updating, with what the device was doing at that
+//! moment: which of NexusOS's threads used the CPU, how fast the CPU and GPU were
+//! clocked, frame arrival, decode time and network losses, beside the second before.
+//! The first seconds after the first picture are logged too, stutter or not.
+//!
+//! Everything here is read once a second on the UI thread, so it stays cheap: the
+//! per-thread CPU read is one small `/proc` file per thread, and clocks are read only
+//! when a line is written (the GPU clock file asks the firmware).
+
+use std::time::Instant;
+
+use nexus_platform::SysRoot;
+use nexus_platform::status::StatusSnapshot;
+use nexus_platform::thread_cpu;
+
+use crate::presentation::Window;
+use crate::state::StreamSnapshot;
+use crate::stutter::{Sample, StutterReport};
+
+const LOG: &str = "Stutter";
+/// Seconds after the first picture that are logged every second.
+const OPENING_SECONDS: u32 = 10;
+/// Stutter lines per stream before the log goes quiet (a summary still follows).
+const MAX_LINES: u32 = 150;
+/// How many of the busiest threads each line names.
+const THREADS: usize = 5;
+
+/// One second of observations, kept so the next line can show the second before it.
+#[derive(Debug, Clone, Default)]
+struct Second {
+    summary: String,
+}
+
+pub struct StutterLog {
+    root: SysRoot,
+    ticks_per_second: u64,
+    active: bool,
+    first_picture: bool,
+    opening_left: u32,
+    threads: Option<(Instant, thread_cpu::Sample)>,
+    ui_count: u64,
+    seen_events: u64,
+    previous: Option<Second>,
+    lines: u32,
+    stutters: u32,
+    screen_gaps: u32,
+    worst_screen_gap_ms: f64,
+    started: Option<Instant>,
+}
+
+impl Default for StutterLog {
+    fn default() -> Self {
+        Self {
+            root: SysRoot::default(),
+            ticks_per_second: thread_cpu::ticks_per_second(),
+            active: false,
+            first_picture: false,
+            opening_left: OPENING_SECONDS,
+            threads: None,
+            ui_count: 0,
+            seen_events: 0,
+            previous: None,
+            lines: 0,
+            stutters: 0,
+            screen_gaps: 0,
+            worst_screen_gap_ms: 0.0,
+            started: None,
+        }
+    }
+}
+
+/// What one second looked like, written as plain words for the log.
+#[derive(Debug, Clone, Default)]
+pub struct Observed<'a> {
+    pub ui: Window,
+    pub expected_fps: i32,
+    pub busiest: &'a [(String, f64)],
+    pub sample: Option<&'a Sample>,
+    pub before: Option<&'a Sample>,
+    pub decode_avg_ms: f64,
+    pub decode_max_ms: f64,
+    pub bitrate_kbps: i32,
+    pub cpu_busy_percent: Option<f64>,
+    pub gpu_busy_percent: Option<u8>,
+    pub thermal_celsius: Option<f64>,
+    pub wifi_signal_percent: Option<u8>,
+}
+
+/// One line describing a second.
+pub fn describe(o: &Observed<'_>) -> String {
+    let mut parts = vec![format!(
+        "screen {} frames (expected {}), longest gap {:.0} ms, longest UI frame {:.1} ms",
+        o.ui.frames, o.expected_fps, o.ui.max_gap_ms, o.ui.max_cpu_ms
+    )];
+    if let Some(s) = o.sample {
+        let lost = o
+            .before
+            .map_or(0, |b| s.packets_missing.saturating_sub(b.packets_missing));
+        let nacks = o
+            .before
+            .map_or(0, |b| s.nack_requests.saturating_sub(b.nack_requests));
+        let incomplete = o.before.map_or(0, |b| {
+            s.incomplete_frames.saturating_sub(b.incomplete_frames)
+        });
+        parts.push(format!(
+            "video in {:.0} fps, longest arrival gap {} ms, decoded {:.0} fps",
+            s.input_fps, s.input_gap_ms, s.delivered_fps
+        ));
+        parts.push(format!(
+            "decode {:.1} ms avg / {:.1} ms max, queue wait {:.1} ms",
+            o.decode_avg_ms, o.decode_max_ms, s.queue_wait_ms
+        ));
+        let mut network = format!(
+            "network {} packets lost, {} resend asks, {} broken frames",
+            lost, nacks, incomplete
+        );
+        if let Some(rtt) = s.rtt_ms {
+            network.push_str(&format!(", ping {rtt:.0} ms"));
+        }
+        if let Some(jitter) = s.network_interarrival_jitter_ms {
+            network.push_str(&format!(", jitter {jitter:.1} ms"));
+        }
+        if o.bitrate_kbps > 0 {
+            network.push_str(&format!(", {:.1} Mbps", f64::from(o.bitrate_kbps) / 1000.0));
+        }
+        if let Some(signal) = o.wifi_signal_percent {
+            network.push_str(&format!(", Wi-Fi signal {signal}%"));
+        }
+        parts.push(network);
+    }
+    let mut system = String::from("system");
+    if let Some(cpu) = o.cpu_busy_percent {
+        system.push_str(&format!(" CPU {cpu:.0}%"));
+    }
+    if let Some(gpu) = o.gpu_busy_percent {
+        system.push_str(&format!(" GPU {gpu}%"));
+    }
+    if let Some(t) = o.thermal_celsius {
+        system.push_str(&format!(" {t:.0}°C"));
+    }
+    if system.len() > "system".len() {
+        parts.push(format!("{system} (5 s sample)"));
+    }
+    if !o.busiest.is_empty() {
+        parts.push(format!(
+            "threads {}",
+            o.busiest
+                .iter()
+                .take(THREADS)
+                .map(|(name, percent)| format!("{name} {percent:.0}%"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    parts.join("; ")
+}
+
+impl StutterLog {
+    /// Call once a second while a stream view is open, after the stutter monitor
+    /// observed the same second.
+    pub fn second(
+        &mut self,
+        report: Option<&StutterReport>,
+        stream: &StreamSnapshot,
+        platform: Option<&StatusSnapshot>,
+        presentation: &crate::presentation::Monitor,
+        expected_fps: i32,
+    ) {
+        let now = Instant::now();
+        let (ui_count, ui) = presentation.take_window(self.ui_count);
+        if !self.active {
+            *self = Self {
+                active: true,
+                started: Some(now),
+                ui_count,
+                seen_events: report.map_or(0, |r| r.total_events),
+                ..Self::default()
+            };
+            self.threads = Some((now, thread_cpu::Sample::now(&self.root)));
+            return;
+        }
+        self.ui_count = ui_count;
+        let threads = thread_cpu::Sample::now(&self.root);
+        let busiest = self
+            .threads
+            .as_ref()
+            .map(|(at, earlier)| {
+                threads.busiest_since(
+                    earlier,
+                    now.saturating_duration_since(*at).as_secs_f64(),
+                    self.ticks_per_second,
+                )
+            })
+            .unwrap_or_default();
+        self.threads = Some((now, threads));
+
+        let samples = report.map(|r| &r.samples);
+        let sample = samples.and_then(|s| s.back());
+        let before = samples.and_then(|s| s.len().checked_sub(2).and_then(|i| s.get(i)));
+        let load = platform.map(|p| p.load);
+        let observed = Observed {
+            ui,
+            expected_fps,
+            busiest: &busiest,
+            sample,
+            before,
+            decode_avg_ms: stream.decode_ms_avg,
+            decode_max_ms: stream.decode_ms_max,
+            bitrate_kbps: stream.stats.bitrate_kbps,
+            cpu_busy_percent: load.and_then(|l| l.system_cpu_busy_percent),
+            gpu_busy_percent: load.and_then(|l| l.amd_gpu_busy_percent),
+            thermal_celsius: load.and_then(|l| l.highest_thermal_zone_celsius),
+            wifi_signal_percent: platform
+                .and_then(|p| p.network.as_ref())
+                .and_then(|n| n.signal_percent),
+        };
+        let summary = describe(&observed);
+
+        let total_events = report.map_or(self.seen_events, |r| r.total_events);
+        let new_events = total_events.saturating_sub(self.seen_events);
+        self.seen_events = total_events;
+        let threshold_ms = report.map_or(50, |r| r.threshold_ms) as f64;
+        let picture = stream.video_frame_serial > 0;
+        // A screen gap only counts once pictures flow; menus and loading pause the UI.
+        let screen_gap = picture && stream.connected() && ui.max_gap_ms >= threshold_ms;
+        if screen_gap {
+            self.screen_gaps += 1;
+            self.worst_screen_gap_ms = self.worst_screen_gap_ms.max(ui.max_gap_ms);
+        }
+
+        if picture && !self.first_picture {
+            self.first_picture = true;
+            let since = self
+                .started
+                .map(|at| now.saturating_duration_since(at).as_secs_f64())
+                .unwrap_or_default();
+            tracing::info!(target: LOG,
+                "first picture about {since:.1} s after the stream view opened; logging the next {OPENING_SECONDS} s");
+        }
+
+        let stutter = new_events > 0 || screen_gap;
+        if stutter {
+            self.stutters += 1;
+        }
+        if stutter && self.lines < MAX_LINES {
+            self.lines += 1;
+            let what = report
+                .and_then(|r| r.events.back())
+                .filter(|_| new_events > 0)
+                .map(|e| {
+                    format!(
+                        "{:?} {} ms (evidence: {:?}{})",
+                        e.observation,
+                        e.gap_ms,
+                        e.evidence,
+                        e.secondary_evidence
+                            .map(|s| format!(", {s:?}"))
+                            .unwrap_or_default()
+                    )
+                })
+                .unwrap_or_else(|| format!("screen stopped updating for {:.0} ms", ui.max_gap_ms));
+            let clocks = format!(
+                "CPU {} MHz, GPU {} MHz",
+                thread_cpu::cpu_mhz(&self.root).map_or("?".into(), |m| m.to_string()),
+                thread_cpu::gpu_mhz(&self.root).map_or("?".into(), |m| m.to_string()),
+            );
+            let before = self
+                .previous
+                .as_ref()
+                .map_or("not sampled", |p| p.summary.as_str());
+            tracing::warn!(target: LOG,
+                "stutter: {what}. This second: {summary}; {clocks}. Second before: {before}");
+            if self.lines == MAX_LINES {
+                tracing::info!(target: LOG, "{MAX_LINES} stutters logged; only the summary follows");
+            }
+        } else if self.first_picture && self.opening_left > 0 {
+            self.opening_left -= 1;
+            tracing::info!(target: LOG, "opening second: {summary}");
+        }
+        self.previous = Some(Second { summary });
+    }
+
+    /// Call when the stream view closes. Logs one summary line.
+    pub fn finish(&mut self) {
+        if !self.active {
+            return;
+        }
+        let minutes = self
+            .started
+            .map(|at| at.elapsed().as_secs_f64() / 60.0)
+            .unwrap_or_default();
+        tracing::info!(target: LOG,
+            "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms)",
+            self.stutters, self.screen_gaps, self.worst_screen_gap_ms);
+        *self = Self::default();
+    }
+
+    pub fn active(&self) -> bool {
+        self.active
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(lost: u32, nacks: u32) -> Sample {
+        serde_json::from_value(serde_json::json!({
+            "second": 3, "input_gap_ms": 96, "assembly_gap_ms": 90, "input_fps": 52.0,
+            "decoded_available_fps": null, "delivered_fps": 51.0, "queue_wait_ms": 0.4,
+            "decode_call_ms": 3.1, "packets_missing": lost, "nack_requests": nacks,
+            "incomplete_frames": 0, "queue_drops": 0, "decode_errors": 0,
+            "pacer_input_drops": 0, "rtt_ms": 18.0, "gpu_execution_ms": null,
+            "frame_age_ms": null, "render_completion_upper_bound_ms": null,
+            "battery_percent": null, "battery_power_sensor_watts": null, "ac_online": null,
+            "wifi_signal_percent": null, "observed_ap_changes": null,
+            "observed_ipv4_changes": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_line_names_the_screen_the_video_the_network_and_the_threads() {
+        let now = sample(12, 3);
+        let before = sample(10, 1);
+        let busiest = vec![("UI".to_owned(), 71.0), ("nexus-platform".to_owned(), 40.0)];
+        let line = describe(&Observed {
+            ui: Window {
+                frames: 41,
+                max_gap_ms: 180.0,
+                max_cpu_ms: 150.2,
+            },
+            expected_fps: 60,
+            busiest: &busiest,
+            sample: Some(&now),
+            before: Some(&before),
+            decode_avg_ms: 3.0,
+            decode_max_ms: 9.5,
+            bitrate_kbps: 18_500,
+            cpu_busy_percent: Some(35.0),
+            gpu_busy_percent: Some(40),
+            thermal_celsius: Some(61.0),
+            wifi_signal_percent: Some(70),
+        });
+        assert!(
+            line.contains("screen 41 frames (expected 60), longest gap 180 ms"),
+            "{line}"
+        );
+        assert!(line.contains("longest arrival gap 96 ms"), "{line}");
+        assert!(line.contains("2 packets lost, 2 resend asks"), "{line}");
+        assert!(line.contains("ping 18 ms"), "{line}");
+        assert!(line.contains("18.5 Mbps"), "{line}");
+        assert!(line.contains("system CPU 35% GPU 40% 61°C"), "{line}");
+        assert!(
+            line.ends_with("threads UI 71%, nexus-platform 40%"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_line_without_stream_numbers_still_reads() {
+        let line = describe(&Observed {
+            expected_fps: 60,
+            ..Default::default()
+        });
+        assert_eq!(
+            line,
+            "screen 0 frames (expected 60), longest gap 0 ms, longest UI frame 0.0 ms"
+        );
+    }
+
+    #[test]
+    fn finishing_an_unstarted_log_is_quiet() {
+        let mut log = StutterLog::default();
+        log.finish();
+        assert!(!log.active());
+    }
+}

@@ -2,6 +2,32 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+Smoother streams on the ROG Ally, and a log line for every stutter.
+
+- **Less background work while a stream plays.** The status bar used to read the
+  battery, temperatures, volume, brightness, performance profile and power limit every
+  5 seconds. On handhelds some of those reads go through the firmware and can hold up a
+  CPU core, others open a system connection or start a program. During a stream they now
+  wait 30 seconds (10 seconds with Adaptive power, which needs fresh battery and load
+  numbers), and volume, brightness and profile are read only when you change them.
+- **Slow status reads are logged** with the time each part took, so a slow battery or
+  power-limit read shows up by name.
+- **Every stutter gets a line in the log** (target *Stutter*): what was seen (a gap in
+  arriving video, video stopping, or the screen itself not updating), with the frames
+  drawn, the longest gap, decode time, packets lost and resend requests, ping, bitrate,
+  Wi-Fi signal, CPU and GPU load and clocks, and which NexusOS threads used the CPU that
+  second, next to the same numbers for the second before. The first 10 seconds after the
+  first picture are logged every second, and a summary line follows when the stream ends.
+
+### Test on the ROG Ally
+
+1. Play a stream for 10 minutes or more, long enough to see a few stutters.
+2. Right after a stutter, open Settings → Diagnostics and choose Save logs (the file
+   goes to your Downloads folder).
+3. Look for lines that start with *stutter:* and *slow system status read*.
+
 ## 0.9.9 — 2026-12-17
 
 Play with a mouse and keyboard, and change the keys.

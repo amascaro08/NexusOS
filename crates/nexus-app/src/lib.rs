@@ -54,6 +54,7 @@ pub mod storage;
 pub mod stream;
 pub mod stream_watchdog;
 pub mod stutter;
+pub mod stutter_log;
 pub mod theme;
 pub mod timestamp_pacer;
 pub mod ui;

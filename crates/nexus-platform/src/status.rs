@@ -19,6 +19,43 @@ use crate::power::{self, BatteryStatus};
 
 const LOG: &str = "Platform";
 const POLL: Duration = Duration::from_secs(5);
+/// While a stream plays, only what the adaptive power policy needs stays on the 5 s
+/// beat (it wants battery and load newer than 12.5 s). Everything else waits: battery
+/// and thermal reads go through ACPI firmware on handhelds and can stall a core, the
+/// profile and power-limit reads open D-Bus connections, and the volume read spawns a
+/// process. iOS does none of this, and Linux streams stutter at random moments.
+const STREAM_POLL_ADAPTIVE: Duration = Duration::from_secs(10);
+const STREAM_POLL: Duration = Duration::from_secs(30);
+/// A refresh slower than this is logged with the time each part took.
+const SLOW_REFRESH: Duration = Duration::from_millis(15);
+
+const MODE_IDLE: u8 = 0;
+const MODE_STREAMING: u8 = 1;
+const MODE_STREAMING_ADAPTIVE: u8 = 2;
+
+fn poll_interval(mode: u8) -> Duration {
+    match mode {
+        MODE_STREAMING => STREAM_POLL,
+        MODE_STREAMING_ADAPTIVE => STREAM_POLL_ADAPTIVE,
+        _ => POLL,
+    }
+}
+
+/// Runs `f` and adds how long it took, in milliseconds, to `parts`.
+fn timed<T>(parts: &mut Vec<(&'static str, f64)>, name: &'static str, f: impl FnOnce() -> T) -> T {
+    let start = std::time::Instant::now();
+    let value = f();
+    parts.push((name, start.elapsed().as_secs_f64() * 1000.0));
+    value
+}
+
+fn describe_parts(parts: &[(&'static str, f64)]) -> String {
+    parts
+        .iter()
+        .map(|(name, ms)| format!("{name} {ms:.1} ms"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct PowerAck {
@@ -127,6 +164,7 @@ fn publish_battery(
 
 pub struct PlatformMonitor {
     battery_invalidated: Arc<std::sync::atomic::AtomicBool>,
+    stream_mode: Arc<std::sync::atomic::AtomicU8>,
     snapshot: Arc<RwLock<StatusSnapshot>>,
     tx: Option<Sender<PlatformCommand>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -162,6 +200,8 @@ impl PlatformMonitor {
         }));
         let battery_invalidated = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let invalidated = Arc::clone(&battery_invalidated);
+        let stream_mode = Arc::new(std::sync::atomic::AtomicU8::new(MODE_IDLE));
+        let mode = Arc::clone(&stream_mode);
         let (tx, rx) = mpsc::channel();
         let shared = Arc::clone(&snapshot);
         let thread = std::thread::Builder::new()
@@ -181,12 +221,20 @@ impl PlatformMonitor {
                 let mut load_observer = crate::load::Observer::default();
                 let mut last_load: Option<std::time::Instant> = None;
                 let mut discharge = crate::discharge::Tracker::default();
-                let mut refresh =
-                    |shared: &RwLock<StatusSnapshot>, reset_battery: bool, battery_only: bool| {
+                let mut refresh = |shared: &RwLock<StatusSnapshot>,
+                                   reset_battery: bool,
+                                   battery_only: bool,
+                                   streaming: u8| {
+                        // Streaming: a timer refresh reads only what the power policy
+                        // needs; a command (volume, brightness, profile) still refreshes all.
+                        let light = streaming != MODE_IDLE;
+                        let needs_power = light && streaming == MODE_STREAMING_ADAPTIVE;
+                        let refresh_started = std::time::Instant::now();
+                        let mut parts: Vec<(&'static str, f64)> = Vec::with_capacity(8);
                         if reset_battery {
                             discharge.reset();
                         }
-                        let battery = power::read_battery(&root);
+                        let battery = timed(&mut parts, "battery", || power::read_battery(&root));
                         let battery_sampled_at = std::time::Instant::now();
                         let battery_discharge =
                             discharge.observe(started.elapsed().as_secs_f64(), battery.as_ref());
@@ -204,22 +252,29 @@ impl PlatformMonitor {
                         }
                         let load = if last_load.is_none_or(|at| at.elapsed() >= POLL) {
                             last_load = Some(std::time::Instant::now());
-                            Some(load_observer.sample(&root))
+                            Some(timed(&mut parts, "load", || load_observer.sample(&root)))
                         } else {
                             None
                         };
-                        let network = network::read_network(&root);
-                        let volume = audio::get_volume(mixer);
-                        let backlight = display::read_backlight(&root);
-                        let profiles = perf::read_profiles();
-                        let tdp = perf::read_tdp();
+                        let network = timed(&mut parts, "network", || network::read_network(&root));
+                        let volume = (!light).then(|| timed(&mut parts, "volume", || audio::get_volume(mixer)));
+                        let backlight = (!light).then(|| timed(&mut parts, "backlight", || display::read_backlight(&root)));
+                        let profiles = (!light).then(|| timed(&mut parts, "profiles", perf::read_profiles));
+                        let tdp = (!light || needs_power).then(|| timed(&mut parts, "power limit", perf::read_tdp));
                         let observation =
                             if last_wifi_observation.is_none_or(|at| at.elapsed() >= POLL) {
                                 last_wifi_observation = Some(std::time::Instant::now());
-                                nm.as_ref().map(|nm| nm.link())
+                                nm.as_ref().map(|nm| timed(&mut parts, "wifi link", || nm.link()))
                             } else {
                                 None
                             };
+                        let took = refresh_started.elapsed();
+                        if took >= SLOW_REFRESH {
+                            tracing::warn!(target: LOG,
+                                took_ms = took.as_secs_f64() * 1000.0,
+                                streaming = light,
+                                "slow system status read: {}", describe_parts(&parts));
+                        }
                         let mut s = shared.write();
                         if let Some(load) = load {
                             s.load = load;
@@ -241,7 +296,9 @@ impl PlatformMonitor {
                         } else if observation.is_some() {
                             s.wifi_link = None; // D-Bus failure is unknown, not a link-loss event.
                         }
-                        s.tdp = tdp;
+                        if let Some(tdp) = tdp {
+                            s.tdp = tdp;
+                        }
                         publish_battery(
                             &mut s,
                             &invalidated,
@@ -251,18 +308,34 @@ impl PlatformMonitor {
                             battery_sampled_at,
                         );
                         s.network = network;
-                        s.volume = volume;
-                        s.backlight = backlight;
-                        s.profiles = profiles;
+                        if let Some(volume) = volume {
+                            s.volume = volume;
+                        }
+                        if let Some(backlight) = backlight {
+                            s.backlight = backlight;
+                        }
+                        if let Some(profiles) = profiles {
+                            s.profiles = profiles;
+                        }
                     };
-                refresh(&shared, false, false);
+                refresh(&shared, false, false, MODE_IDLE);
                 on_change();
+                let mut last_mode = MODE_IDLE;
                 loop {
-                    let command = match rx.recv_timeout(POLL) {
+                    let streaming = mode.load(std::sync::atomic::Ordering::Acquire);
+                    if streaming != last_mode {
+                        tracing::info!(target: LOG,
+                            interval_s = poll_interval(streaming).as_secs(),
+                            "system status reads every {} s{}", poll_interval(streaming).as_secs(),
+                            if streaming == MODE_IDLE { "" } else { " while streaming (volume, brightness and profile only on request)" });
+                        last_mode = streaming;
+                    }
+                    let command = match rx.recv_timeout(poll_interval(streaming)) {
                         Ok(c) => Some(c),
                         Err(RecvTimeoutError::Timeout) => None,
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
+                    let command_was_timer = command.is_none();
                     let reset_battery = command.as_ref().is_some_and(resets_battery);
                     let battery_only = command == Some(PlatformCommand::ResetBatteryObservation);
                     let power_request = match command.as_ref() { Some(PlatformCommand::AdaptiveTdp { watts, requested_at, .. }) => Some((*watts, *requested_at)), _ => None };
@@ -326,7 +399,9 @@ impl PlatformMonitor {
                             None
                         }
                     };
-                    refresh(&shared, reset_battery, battery_only);
+                    // A command always gets a full refresh so its result shows at once.
+                    let streaming = if command_was_timer { mode.load(std::sync::atomic::Ordering::Acquire) } else { MODE_IDLE };
+                    refresh(&shared, reset_battery, battery_only, streaming);
                     if let Some((watts, requested_at)) = power_request {
                         shared.write().power_ack = Some(PowerAck { requested_at, watts, accepted: error.is_none() });
                     }
@@ -348,10 +423,23 @@ impl PlatformMonitor {
             .ok();
         Self {
             battery_invalidated,
+            stream_mode,
             snapshot,
             tx: Some(tx),
             thread,
         }
+    }
+
+    /// Tells the monitor whether a stream is playing, so it can stay out of the way.
+    /// `adaptive` keeps battery, load and the power limit fresh for adaptive power.
+    pub fn set_streaming(&self, streaming: bool, adaptive: bool) {
+        let mode = match (streaming, adaptive) {
+            (false, _) => MODE_IDLE,
+            (true, false) => MODE_STREAMING,
+            (true, true) => MODE_STREAMING_ADAPTIVE,
+        };
+        self.stream_mode
+            .store(mode, std::sync::atomic::Ordering::Release);
     }
 
     pub fn snapshot(&self) -> StatusSnapshot {
@@ -398,6 +486,28 @@ mod tests {
     use crate::testutil::write;
 
     #[test]
+    fn streaming_slows_the_status_reads() {
+        assert_eq!(poll_interval(MODE_IDLE), POLL);
+        // Adaptive power needs battery and load newer than 12.5 s.
+        assert!(poll_interval(MODE_STREAMING_ADAPTIVE) < Duration::from_millis(12_500));
+        assert!(poll_interval(MODE_STREAMING) >= Duration::from_secs(30));
+    }
+
+    #[test]
+    fn slow_reads_name_each_part() {
+        let mut parts = Vec::new();
+        let value = timed(&mut parts, "battery", || 7);
+        assert_eq!(value, 7);
+        parts.push(("volume", 41.25));
+        let text = describe_parts(&parts);
+        assert!(text.starts_with("battery "), "{text}");
+        assert!(
+            text.ends_with("volume 41.2 ms") || text.ends_with("volume 41.3 ms"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn reset_blocks_in_flight_battery_publication_and_does_not_extend_serialized_telemetry() {
         let dir = tempfile::tempdir().unwrap();
         let root = SysRoot::new(dir.path());
@@ -423,6 +533,7 @@ mod tests {
         let monitor = PlatformMonitor {
             snapshot: Arc::new(RwLock::new(snapshot)),
             battery_invalidated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            stream_mode: Arc::new(std::sync::atomic::AtomicU8::new(MODE_IDLE)),
             tx: None,
             thread: None,
         };

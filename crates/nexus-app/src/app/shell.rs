@@ -53,6 +53,7 @@ pub struct NexusShell {
     seen_diag: u64,
     seen_stutter: u64,
     pub stutter: crate::stutter::Monitor,
+    stutter_log: crate::stutter_log::StutterLog,
     pub intelligence: crate::intelligence::Adviser,
     pub observations: crate::observation_history::Notebook,
     observation_review: Option<crate::observation_history::Review>,
@@ -152,6 +153,7 @@ impl NexusShell {
             seen_diag: 0,
             seen_stutter: 0,
             stutter: Default::default(),
+            stutter_log: Default::default(),
             intelligence: Default::default(),
             observations: Default::default(),
             observation_review: None,
@@ -442,6 +444,12 @@ impl App {
             }
         }
 
+        if let Some(platform) = &self.nexus.platform {
+            platform.set_streaming(
+                streaming,
+                settings.power_mode == crate::power_policy::Mode::Adaptive,
+            );
+        }
         // Connected: the stream's threads all exist now (audio starts with the stream).
         self.power_tick(&settings);
         let connected = self.controllers.stream.with(|s| s.connected());
@@ -2643,6 +2651,7 @@ impl App {
 
 impl App {
     pub(super) fn finish_stutter_report(&mut self) {
+        self.nexus.stutter_log.finish();
         if let Some(report) = self.nexus.stutter.finish() {
             if let Some(reporter) = &self.nexus.reporter {
                 reporter.send(crate::reporting::Command::Capture(Box::new(report.clone())));
@@ -2782,6 +2791,13 @@ impl App {
                 now,
                 &self.controllers.stream.read(),
                 platform.as_ref(),
+            );
+            self.nexus.stutter_log.second(
+                self.nexus.stutter.report(),
+                &self.controllers.stream.read(),
+                platform.as_ref(),
+                crate::presentation::monitor(),
+                settings.preferred_frame_rate,
             );
             let battery = platform
                 .as_ref()

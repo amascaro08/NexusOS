@@ -73,20 +73,32 @@ struct Boundary {
     last_us: AtomicU64,
     max_gap_us: AtomicU64,
     max_cpu_us: AtomicU64,
+    /// Like the two above, but cleared by each [`Monitor::take_window`].
+    window_gap_us: AtomicU64,
+    window_cpu_us: AtomicU64,
+}
+
+/// UI frames submitted since the previous [`Monitor::take_window`] call. Queue
+/// submissions, not what the compositor showed.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Window {
+    pub frames: u64,
+    pub max_gap_ms: f64,
+    pub max_cpu_ms: f64,
 }
 impl Boundary {
     fn record(&self, now_us: u64, cpu_seconds: f32) {
         let previous = self.last_us.swap(now_us, Ordering::Relaxed);
         let count = self.count.fetch_add(1, Ordering::Relaxed);
         if count > 0 {
-            self.max_gap_us
-                .fetch_max(now_us.saturating_sub(previous), Ordering::Relaxed);
+            let gap = now_us.saturating_sub(previous);
+            self.max_gap_us.fetch_max(gap, Ordering::Relaxed);
+            self.window_gap_us.fetch_max(gap, Ordering::Relaxed);
         }
         if cpu_seconds.is_finite() && cpu_seconds >= 0.0 {
-            self.max_cpu_us.fetch_max(
-                (f64::from(cpu_seconds) * 1_000_000.0) as u64,
-                Ordering::Relaxed,
-            );
+            let cpu = (f64::from(cpu_seconds) * 1_000_000.0) as u64;
+            self.max_cpu_us.fetch_max(cpu, Ordering::Relaxed);
+            self.window_cpu_us.fetch_max(cpu, Ordering::Relaxed);
         }
     }
 }
@@ -115,6 +127,18 @@ impl Default for Monitor {
     }
 }
 impl Monitor {
+    /// UI submissions since the last call: count, longest gap between two, and the
+    /// longest CPU time one took. `since_count` is the count the last call returned.
+    pub fn take_window(&self, since_count: u64) -> (u64, Window) {
+        let count = self.submits.count.load(Ordering::Relaxed);
+        let window = Window {
+            frames: count.saturating_sub(since_count),
+            max_gap_ms: self.submits.window_gap_us.swap(0, Ordering::Relaxed) as f64 / 1000.0,
+            max_cpu_ms: self.submits.window_cpu_us.swap(0, Ordering::Relaxed) as f64 / 1000.0,
+        };
+        (count, window)
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let now = Instant::now();
         let mut aggregate = self.aggregate.lock();
@@ -196,6 +220,23 @@ pub fn monitor() -> &'static Arc<Monitor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_reports_the_longest_gap_since_the_last_take() {
+        let monitor = Monitor::default();
+        monitor.submits.record(1_000, 0.002);
+        monitor.submits.record(17_000, 0.003);
+        monitor.submits.record(90_000, 0.001);
+        let (count, window) = monitor.take_window(0);
+        assert_eq!(count, 3);
+        assert_eq!(window.frames, 3);
+        assert_eq!(window.max_gap_ms, 73.0);
+        assert_eq!(window.max_cpu_ms, 3.0);
+        monitor.submits.record(106_000, 0.001);
+        let (count, window) = monitor.take_window(count);
+        assert_eq!((count, window.frames), (4, 1));
+        assert_eq!(window.max_gap_ms, 16.0);
+    }
     #[test]
     fn explicit_and_auto_preferences_fall_back_only_to_supported_modes() {
         use wgpu::PresentMode::*;

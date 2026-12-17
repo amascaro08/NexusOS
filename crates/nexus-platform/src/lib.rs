@@ -43,6 +43,7 @@ pub mod sleep;
 pub mod status;
 pub mod storage_info;
 pub mod system_updates;
+pub mod thread_cpu;
 pub mod wifi;
 
 use std::path::{Path, PathBuf};
