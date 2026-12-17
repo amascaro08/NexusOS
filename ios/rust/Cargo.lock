@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-diagnostics"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "regex",
 ]
@@ -1802,7 +1802,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-media"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-proto"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "bytes",
  "serde",
@@ -1833,7 +1833,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-stream"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "bytes",
  "crossbeam-channel",
@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-webrtc"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-xbox"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

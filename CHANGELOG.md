@@ -2,7 +2,7 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.9.10 — 2026-12-17
 
 Smoother streams on the ROG Ally, and a log line for every stutter.
 
