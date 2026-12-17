@@ -108,6 +108,9 @@ struct CloudView: View {
 
 /// Search across the cloud catalogue.
 struct SearchView: View {
+    /// The old system search tab (for the UI tests that compare the two).
+    static var legacyTab: Bool { UserDefaults.standard.bool(forKey: "legacySearchTab") }
+
     @EnvironmentObject private var model: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var query = ""
@@ -154,6 +157,8 @@ struct SearchView: View {
         }
         .background(Theme.background)
         .navigationTitle("Search")
-        .searchable(text: $query, prompt: "Games, publishers, genres")
+        .searchable(text: $query,
+                    placement: Self.legacyTab ? .automatic : .navigationBarDrawer(displayMode: .always),
+                    prompt: "Games, publishers, genres")
     }
 }

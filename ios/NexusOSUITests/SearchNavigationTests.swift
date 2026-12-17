@@ -10,9 +10,10 @@ final class SearchNavigationTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(tab: String) -> XCUIApplication {
+    private func launch(tab: String, legacy: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-demoTab", tab]
+        if legacy { app.launchArguments += ["-legacySearchTab", "YES"] }
         app.launch()
         return app
     }
@@ -32,36 +33,59 @@ final class SearchNavigationTests: XCTestCase {
         return false
     }
 
-    private func expectGamePage(_ app: XCUIApplication, _ name: String, file: StaticString = #filePath,
-                                line: UInt = #line) {
+    /// Taps the Search tab in the tab bar (or the iPad's bar), as a person would.
+    private func openSearchTab(_ app: XCUIApplication) -> Bool {
+        let inTabBar = app.tabBars.buttons["Search"]
+        let tab = inTabBar.exists ? inTabBar : app.buttons["Search"].firstMatch
+        guard waitHittable(tab) else { return false }
+        tab.tap()
+        return true
+    }
+
+    /// True when the game page is showing and the Social tab is not.
+    private func gamePageShown(_ app: XCUIApplication, _ name: String) -> Bool {
         let page = app.descendants(matching: .any)["gameDetail"]
-        let opened = page.waitForExistence(timeout: 6)
+        let opened = page.waitForExistence(timeout: 6) && page.isHittable
+        let social = app.descendants(matching: .any)["socialView"]
+        let onSocial = social.exists && social.isHittable
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "after opening \(name)"
         shot.lifetime = .keepAlways
         add(shot)
-        if !opened { print(app.debugDescription) }
-        XCTAssertTrue(opened && page.isHittable, "\(name)'s page did not open", file: file, line: line)
-        let social = app.descendants(matching: .any)["socialView"]
-        XCTAssertFalse(social.exists && social.isHittable,
-                       "Opening \(name) switched to the Social tab", file: file, line: line)
+        print("RESULT \(name): page \(opened ? "shown" : "not shown"), Social \(onSocial ? "shown" : "not shown")")
+        if !opened || onSocial { print(app.debugDescription) }
+        return opened && !onSocial
     }
 
-    /// The reported path: Search, a genre, then a game.
-    func testGenreThenGameOpensGamePage() {
-        let app = launch(tab: "search")
-        let genre = app.buttons["Racing & flying"]
-        XCTAssertTrue(waitHittable(genre), "Racing & flying genre not shown")
-        genre.tap()
-        let game = element(app, labelled: "Neon Drift")
-        XCTAssertTrue(waitHittable(game), "Neon Drift not in the results")
-        game.tap()
-        expectGamePage(app, "Neon Drift")
+    /// Search tab, a genre, then a game. Returns whether its page opened.
+    private func genreThenGame(_ app: XCUIApplication, genre: String, game: String) -> Bool {
+        let button = app.buttons[genre]
+        XCTAssertTrue(waitHittable(button), "\(genre) genre not shown")
+        button.tap()
+        let poster = element(app, labelled: game)
+        XCTAssertTrue(waitHittable(poster), "\(game) not in the results")
+        poster.tap()
+        return gamePageShown(app, game)
+    }
+
+    /// The reported path: from Social, the Search tab, a genre, then a game.
+    func testFromSocialGenreThenGameOpensGamePage() {
+        let app = launch(tab: "social")
+        XCTAssertTrue(openSearchTab(app), "Search tab not found")
+        XCTAssertTrue(genreThenGame(app, genre: "Racing & flying", game: "Neon Drift"))
+    }
+
+    /// The same from Home, with another genre.
+    func testFromHomeGenreThenGameOpensGamePage() {
+        let app = launch(tab: "home")
+        XCTAssertTrue(openSearchTab(app), "Search tab not found")
+        XCTAssertTrue(genreThenGame(app, genre: "Strategy", game: "Pocket Kingdoms"))
     }
 
     /// Typing a search, then opening a result.
     func testTypedSearchOpensGamePage() {
-        let app = launch(tab: "search")
+        let app = launch(tab: "home")
+        XCTAssertTrue(openSearchTab(app), "Search tab not found")
         let field = app.searchFields.firstMatch
         XCTAssertTrue(waitHittable(field), "Search field not shown")
         field.tap()
@@ -69,18 +93,19 @@ final class SearchNavigationTests: XCTestCase {
         let game = element(app, labelled: "Hollow Crown")
         XCTAssertTrue(waitHittable(game), "Hollow Crown not in the results")
         game.tap()
-        expectGamePage(app, "Hollow Crown")
+        XCTAssertTrue(gamePageShown(app, "Hollow Crown"))
     }
 
-    /// Another genre, to check it isn't one category only.
-    func testOtherGenreOpensGamePage() {
-        let app = launch(tab: "search")
-        let genre = app.buttons["Strategy"]
-        XCTAssertTrue(waitHittable(genre), "Strategy genre not shown")
-        genre.tap()
-        let game = element(app, labelled: "Pocket Kingdoms")
-        XCTAssertTrue(waitHittable(game), "Pocket Kingdoms not in the results")
-        game.tap()
-        expectGamePage(app, "Pocket Kingdoms")
+    /// The old system search tab, for comparison only: logs what happens, never fails.
+    func testLegacySearchTabForComparison() {
+        let app = launch(tab: "social", legacy: true)
+        guard openSearchTab(app) else { return print("RESULT legacy: Search tab not found") }
+        let button = app.buttons["Racing & flying"]
+        guard waitHittable(button) else { return print("RESULT legacy: genre not shown") }
+        button.tap()
+        let poster = element(app, labelled: "Neon Drift")
+        guard waitHittable(poster) else { return print("RESULT legacy: game not shown") }
+        poster.tap()
+        print("RESULT legacy: \(gamePageShown(app, "Neon Drift (old search tab)") ? "page opened" : "page did NOT open")")
     }
 }

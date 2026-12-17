@@ -200,7 +200,11 @@ struct MainTabs: View {
                 }
                 .defaultVisibility(.hidden, for: .tabBar)
             }
-            Tab(value: "search", role: .search) {
+            // A plain tab, not the system search tab: opening a game from the system
+            // search tab could switch to another tab (0.6.9 landed on Social).
+            // -legacySearchTab YES brings the old tab back, for the UI tests.
+            Tab("Search", systemImage: "magnifyingglass", value: "search",
+                role: SearchView.legacyTab ? .search : nil) {
                 section("search") { SearchView() }
             }
         }
@@ -259,7 +263,7 @@ struct MainTabs: View {
         let paths = $paths
         let regular = sizeClass == .regular
         PadNavigator.shared.shell = PadShell(
-            tabs: ["home", "cloud", "xbox", "social"] + (regular ? ["settings"] : []),
+            tabs: ["home", "cloud", "xbox", "social"] + (regular ? ["settings"] : []) + ["search"],
             tab: tab,
             openSettings: {
                 if regular { tab.wrappedValue = "settings" } else { showSettings.wrappedValue = true }

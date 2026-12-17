@@ -32,7 +32,7 @@ run() { # pattern name
     -resultBundlePath "build/uitest-$2.xcresult" \
     CODE_SIGNING_ALLOWED=NO > "uitest-$2.log" 2>&1
   local rc=$?
-  grep -E "Test Case|error:|XCTAssert|failed|passed|Neon|Hollow|Pocket" "uitest-$2.log" | grep -v "^\s*$" | head -80
+  grep -E "Test Case|error:|XCTAssert|RESULT" "uitest-$2.log" | grep -v "^\s*$" | head -80
   tail -n 5 "uitest-$2.log"
   if [ $rc -ne 0 ]; then
     status=1
