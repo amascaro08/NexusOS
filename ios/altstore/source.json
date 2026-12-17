@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.11",
+          "buildVersion": "20",
+          "date": "2026-12-17",
+          "localizedDescription": "- **Play with a keyboard and mouse on iPad.** WASD moves, the mouse looks, left click\n  is RT and right click is LT, Space is A, and the rest of the controller is on keys\n  nearby. Cloud games made for a mouse and keyboard get them as they are instead.\n  The pointer hides and stays in the game while you play full screen. F1 or the `\n  key opens the quick menu.\n- **Change the keys.** Settings > Mouse & keyboard has the key map (tap an action,\n  press a key or mouse button), mouse look speed, invert, and a choice of Auto,\n  Always as a controller, or Off. Your keys match the Linux app's defaults.\n- **Use the menus with a keyboard.** Arrow keys move, Return selects, Esc goes back,\n  [ and ] switch tabs and F1 or ` goes home.\n- Touch controls step aside for the rest of a game once you use the keyboard or mouse.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.11/NexusOS-iOS-v0.6.11.ipa",
+          "size": 7300518,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.9",
           "buildVersion": "18",
           "date": "2026-12-16",
