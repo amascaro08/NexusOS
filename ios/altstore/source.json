@@ -19,6 +19,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.6.13",
+          "buildVersion": "22",
+          "date": "2026-12-17",
+          "localizedDescription": "- **TV mode with AirPlay, for real this time.** iOS 27 changed how an app asks for\n  its own picture on a TV, so 0.6.12 still only mirrored your screen. NexusOS now\n  asks the new way: with Screen Mirroring on, the game fills the TV and the phone\n  shows \"Playing on your display\" with your controls, whether you start mirroring\n  before or during a game. Share log notes when the app asks for the TV and when it\n  connects.",
+          "downloadURL": "https://github.com/amascaro08/NexusOS/releases/download/ios-v0.6.13/NexusOS-iOS-v0.6.13.ipa",
+          "size": 7337257,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "0.6.12",
           "buildVersion": "21",
           "date": "2026-12-17",
