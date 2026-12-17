@@ -8,7 +8,8 @@
 //! `qt/src/app/GamepadInputSource.{h,cpp}`, `NativeGamepad.{h,mm}` and the key table in
 //! `qt/qml/StreamView.qml`.
 
-pub mod mkb;
+/// Mouse and keyboard play (lives in nexus-proto so the iOS engine shares it).
+pub use nexus_proto::input::mkb;
 pub mod native;
 pub mod pc;
 pub mod poller;

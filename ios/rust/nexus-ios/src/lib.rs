@@ -43,6 +43,7 @@ use serde_json::{Value, json};
 
 const LOG: &str = "NexusIOS";
 
+pub mod mkb;
 mod official_touch;
 mod pacer;
 mod touch_bundle;
@@ -249,6 +250,8 @@ struct Inner {
     /// The running game's official touch layouts.
     touch: Mutex<official_touch::TouchState>,
     stop: AtomicBool,
+    /// The running stream is a cloud game (native mouse and keyboard can go to it).
+    cloud_stream: AtomicBool,
 }
 
 /// Opaque handle owned by the Swift host.
@@ -350,6 +353,7 @@ impl Inner {
                     return self.error("stream", "No console selected");
                 }
                 self.touch_reset();
+                self.cloud_stream.store(false, Ordering::Relaxed);
                 self.controller.set_settings(self.settings.lock().clone());
                 self.controller.start_home_stream(&server_id, &text("name"));
             }
@@ -365,6 +369,7 @@ impl Inner {
                     );
                 }
                 self.touch_cloud(&title_id);
+                self.cloud_stream.store(true, Ordering::Relaxed);
                 self.controller.set_settings(self.settings.lock().clone());
                 self.controller
                     .start_cloud_stream(&title_id, &text("name"), &text("hero"));
@@ -735,6 +740,41 @@ impl Inner {
     }
 }
 
+impl Inner {
+    /// NexusOS: one key of a native mouse-and-keyboard cloud game.
+    fn keyboard(&self, vkey: u8, pressed: bool) {
+        if vkey == 0
+            || !self.cloud_stream.load(Ordering::Relaxed)
+            || !self.controller.input_active()
+        {
+            return;
+        }
+        self.controller
+            .input_queue()
+            .lock()
+            .enqueue_keyboard_frame(nexus_proto::input::models::KeyboardFrame { vkey, pressed });
+        self.controller.orchestrator().input_ready();
+    }
+
+    /// NexusOS: mouse movement (y down), wheel (120 a notch, up positive) and buttons of
+    /// a native mouse-and-keyboard cloud game.
+    fn mouse(&self, dx: i32, dy: i32, wheel: i32, buttons: u8) {
+        if !self.cloud_stream.load(Ordering::Relaxed) || !self.controller.input_active() {
+            return;
+        }
+        self.controller.input_queue().lock().enqueue_mouse_frame(
+            nexus_proto::input::models::MouseFrame {
+                dx,
+                dy,
+                wheel_y: wheel,
+                buttons,
+                ..Default::default()
+            },
+        );
+        self.controller.orchestrator().input_ready();
+    }
+}
+
 /// Median round trip and mean absolute difference between neighbours.
 pub fn rtt_and_jitter(samples: &[f64]) -> (f64, f64) {
     if samples.is_empty() {
@@ -861,6 +901,7 @@ impl NexusCore {
             pacing,
             touch: Mutex::new(Default::default()),
             stop: AtomicBool::new(false),
+            cloud_stream: AtomicBool::new(false),
         });
         let pump = {
             let inner = Arc::clone(&inner);
@@ -1050,6 +1091,39 @@ pub unsafe extern "C" fn nexus_core_gamepad(
             [left_x, left_y, right_x, right_y],
             [left_trigger, right_trigger],
         );
+    }
+}
+
+/// NexusOS: a key for a cloud game with native mouse and keyboard (Windows key code,
+/// see `nexus_key_vk`). Ignored outside cloud streams.
+///
+/// # Safety
+/// `core` must come from `nexus_core_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_core_keyboard(core: *mut NexusCore, vkey: u8, pressed: bool) {
+    // SAFETY: caller contract.
+    if let Some(core) = unsafe { core.as_ref() } {
+        core.inner.keyboard(vkey, pressed);
+    }
+}
+
+/// NexusOS: mouse input for a cloud game with native mouse and keyboard: movement in
+/// pixels (y down), the wheel (120 per notch, up positive) and the held buttons
+/// (1 left, 2 right, 4 middle, 8 back, 16 forward). Ignored outside cloud streams.
+///
+/// # Safety
+/// `core` must come from `nexus_core_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_core_mouse(
+    core: *mut NexusCore,
+    dx: i32,
+    dy: i32,
+    wheel: i32,
+    buttons: u8,
+) {
+    // SAFETY: caller contract.
+    if let Some(core) = unsafe { core.as_ref() } {
+        core.inner.mouse(dx, dy, wheel, buttons);
     }
 }
 

@@ -183,6 +183,13 @@ struct StreamPrefs: Codable, Equatable {
     var interfaceSounds = true
     /// A short chime when NexusOS opens.
     var startupSound = true
+    /// Keyboard and mouse play: Auto, always as a controller, or off.
+    var mkbMode = KeyboardMouseMode.auto
+    /// Mouse look speed (0.25 … 4) and direction, when the mouse acts as a stick.
+    var mouseSensitivity = 1.0
+    var mouseInvertY = false
+    /// Changed keys (key name → action); empty means the default keys.
+    var keyMap: [String: String] = [:]
 
     init() {}
     init(from decoder: Decoder) throws {
@@ -220,6 +227,10 @@ struct StreamPrefs: Codable, Equatable {
         wakeOnOpen = (try? c.decode(Bool.self, forKey: .wakeOnOpen)) ?? d.wakeOnOpen
         interfaceSounds = (try? c.decode(Bool.self, forKey: .interfaceSounds)) ?? d.interfaceSounds
         startupSound = (try? c.decode(Bool.self, forKey: .startupSound)) ?? d.startupSound
+        mkbMode = (try? c.decode(KeyboardMouseMode.self, forKey: .mkbMode)) ?? d.mkbMode
+        mouseSensitivity = (try? c.decode(Double.self, forKey: .mouseSensitivity)) ?? d.mouseSensitivity
+        mouseInvertY = (try? c.decode(Bool.self, forKey: .mouseInvertY)) ?? d.mouseInvertY
+        keyMap = (try? c.decode([String: String].self, forKey: .keyMap)) ?? d.keyMap
     }
 
     /// One-tap picture presets for the in-stream menu.
@@ -420,6 +431,7 @@ final class AppModel: ObservableObject {
         // Controllers keep working while the game plays in Picture in Picture.
         GCController.shouldMonitorBackgroundEvents = true
         controllers.engine = self.engine
+        controllers.mkb.onKeyMapChanged = { [weak self] map in self?.prefs.keyMap = map }
         applyPrefs()
         if Demo.on {
             Demo.load(into: self)
@@ -791,6 +803,7 @@ final class AppModel: ObservableObject {
         lifecycle = "startingSession"
         streaming = target
         UIApplication.shared.isIdleTimerDisabled = true
+        controllers.mkb.begin(target)
         controllers.start()
         controllers.recenterGyro()
         applyPrefs()
@@ -806,6 +819,7 @@ final class AppModel: ObservableObject {
         userStopped = true
         engine?.send(["cmd": "stop"])
         controllers.stop()
+        controllers.mkb.end()
         rumble.stopAll()
         achievementTask?.cancel()
         achievementWatch = nil
@@ -833,6 +847,8 @@ final class AppModel: ObservableObject {
                                          stickDeadzone: Float(prefs.stickDeadzone),
                                          triggerDeadzone: Float(prefs.triggerDeadzone))
         renderer.setPicture(sharpness: Float(prefs.sharpness), fill: prefs.fillScreen)
+        controllers.mkb.configure(mode: prefs.mkbMode, sensitivity: prefs.mouseSensitivity,
+                                  invertY: prefs.mouseInvertY, keyMap: prefs.keyMap)
         rumble.controllers = prefs.rumbleController
         rumble.phoneFallback = prefs.rumblePhone
         engine?.send([

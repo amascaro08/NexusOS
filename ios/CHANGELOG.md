@@ -2,6 +2,20 @@
 
 The in-app updater shows the section for each version. Newest first.
 
+## Unreleased: mouse and keyboard
+
+- **Play with a keyboard and mouse on iPad.** WASD moves, the mouse looks, left click
+  is RT and right click is LT, Space is A, and the rest of the controller is on keys
+  nearby. Cloud games made for a mouse and keyboard get them as they are instead.
+  The pointer hides and stays in the game while you play full screen. F1 or the `
+  key opens the quick menu.
+- **Change the keys.** Settings > Mouse & keyboard has the key map (tap an action,
+  press a key or mouse button), mouse look speed, invert, and a choice of Auto,
+  Always as a controller, or Off. Your keys match the Linux app's defaults.
+- **Use the menus with a keyboard.** Arrow keys move, Return selects, Esc goes back,
+  [ and ] switch tabs and F1 or ` goes home.
+- Touch controls step aside for the rest of a game once you use the keyboard or mouse.
+
 ## 0.6.9
 
 - **Xbox's own touch layouts.** When a game that has an official touch layout starts,

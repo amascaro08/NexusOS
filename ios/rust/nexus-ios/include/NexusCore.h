@@ -65,6 +65,48 @@ void nexus_core_gamepad(NexusCore *core, uint8_t index, uint16_t buttons,
                         float left_x, float left_y, float right_x, float right_y,
                         float left_trigger, float right_trigger);
 
+/// NexusOS: a key for a cloud game with native mouse and keyboard (Windows key code
+/// from nexus_key_vk). Ignored outside cloud streams.
+void nexus_core_keyboard(NexusCore *core, uint8_t vkey, bool pressed);
+/// NexusOS: mouse movement in pixels (y down), the wheel (120 per notch, up positive)
+/// and held buttons (1 left, 2 right, 4 middle, 8 back, 16 forward) for a cloud game
+/// with native mouse and keyboard. Ignored outside cloud streams.
+void nexus_core_mouse(NexusCore *core, int32_t dx, int32_t dy, int32_t wheel, uint8_t buttons);
+
+/// NexusOS: the keyboard and mouse as a controller (same keys as the Linux app).
+typedef struct NexusMkb NexusMkb;
+/// A sampled controller. Sticks use GameController semantics (up = +1).
+typedef struct NexusPadState {
+    uint16_t buttons;
+    float left_x, left_y, right_x, right_y;
+    float left_trigger, right_trigger;
+} NexusPadState;
+NexusMkb *nexus_mkb_new(void);
+void nexus_mkb_free(NexusMkb *mkb);
+/// {"sensitivity":1.0,"invertY":false,"keyMap":{"Space":"a"}}; missing fields stay.
+void nexus_mkb_configure(NexusMkb *mkb, const char *config_json);
+/// {"keyMap":{…},"isDefault":true,"actions":[{"id","label","keys":[…]}]};
+/// free with nexus_string_free.
+char *nexus_mkb_describe(const NexusMkb *mkb);
+/// Binds a key name to an action; false when refused (F1, unknown action).
+bool nexus_mkb_rebind(NexusMkb *mkb, const char *action, const char *key);
+void nexus_mkb_reset_keys(NexusMkb *mkb);
+/// A key or mouse button by name; returns whether the game uses it.
+bool nexus_mkb_key(NexusMkb *mkb, const char *name, bool pressed);
+void nexus_mkb_wheel(NexusMkb *mkb, float notches, double now);
+/// Mouse movement, x right and y down.
+void nexus_mkb_motion(NexusMkb *mkb, float dx, float dy);
+void nexus_mkb_release_all(NexusMkb *mkb);
+/// Samples the controller; false when at rest with nothing pending.
+bool nexus_mkb_sample(NexusMkb *mkb, double now, NexusPadState *out);
+/// Key-map name of a HID usage (GCKeyCode), static, or NULL.
+const char *nexus_key_name_for_hid(uint16_t usage);
+/// Windows key code for a key name, or 0.
+uint8_t nexus_key_vk(const char *name);
+/// A key name as people read it; free with nexus_string_free.
+char *nexus_key_display_name(const char *name);
+void nexus_string_free(char *ptr);
+
 /// Stops any stream and frees the engine.
 void nexus_core_free(NexusCore *core);
 

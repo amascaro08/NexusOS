@@ -63,24 +63,7 @@ pub struct TickReport {
 /// Maps the `setKey` names to protocol buttons. Port of the anonymous `buttonMap()`.
 /// The trigger names (`left-trigger` / `right-trigger`) are handled by `set_key` itself.
 pub fn button_from_name(name: &str) -> Option<GamepadButtons> {
-    Some(match name {
-        "a" => GamepadButtons::A,
-        "b" => GamepadButtons::B,
-        "x" => GamepadButtons::X,
-        "y" => GamepadButtons::Y,
-        "menu" => GamepadButtons::MENU,
-        "view" => GamepadButtons::VIEW,
-        "nexus" => GamepadButtons::NEXUS,
-        "dpad-up" => GamepadButtons::DPAD_UP,
-        "dpad-down" => GamepadButtons::DPAD_DOWN,
-        "dpad-left" => GamepadButtons::DPAD_LEFT,
-        "dpad-right" => GamepadButtons::DPAD_RIGHT,
-        "left-shoulder" => GamepadButtons::LEFT_SHOULDER,
-        "right-shoulder" => GamepadButtons::RIGHT_SHOULDER,
-        "left-thumb" => GamepadButtons::LEFT_THUMB,
-        "right-thumb" => GamepadButtons::RIGHT_THUMB,
-        _ => return None,
-    })
+    nexus_proto::input::mkb::button_for(name)
 }
 
 /// Trigger side for [`GamepadInputSource::set_trigger`] (the C++ `"left"` / `"right"`).

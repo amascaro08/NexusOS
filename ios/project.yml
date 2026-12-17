@@ -76,6 +76,9 @@ targets:
         # ProMotion: allow 120 Hz for controller sampling on iPhone.
         CADisableMinimumFrameDurationOnPhone: true
         GCSupportsControllerUserInteraction: true
+        # Mouse and keyboard play: GameController delivers mouse movement and iPadOS
+        # can lock the pointer to the game only with indirect input events on.
+        UIApplicationSupportsIndirectInputEvents: true
         # A game streaming app: lets iPadOS and iOS 18 turn on Game Mode while it is
         # full screen, which cuts background work and Bluetooth controller latency.
         LSApplicationCategoryType: public.app-category.games

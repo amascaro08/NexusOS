@@ -387,7 +387,7 @@ final class PadMode: ObservableObject {
 final class PadNavigator: ObservableObject {
     static let shared = PadNavigator()
 
-    /// A controller is connected (anchors only exist then).
+    /// A controller or keyboard is connected (anchors only exist then).
     @Published private(set) var connected = false
     let mode = PadMode()
     var shell: PadShell?
@@ -422,6 +422,7 @@ final class PadNavigator: ObservableObject {
     private init() {
         let center = NotificationCenter.default
         for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect,
+                     .GCKeyboardDidConnect, .GCKeyboardDidDisconnect,
                      UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
@@ -456,6 +457,7 @@ final class PadNavigator: ObservableObject {
 
     private func refresh() {
         let pads = Self.demoPad || GCController.controllers().contains { $0.extendedGamepad != nil }
+            || GCKeyboard.coalesced != nil
         if pads != connected { connected = pads }
         let run = pads && UIApplication.shared.applicationState != .background
         if run, link == nil {
@@ -543,7 +545,29 @@ final class PadNavigator: ObservableObject {
             if simd_length(s) > simd_length(stick) { stick = s }
         }
         if let controllers = AppModel.shared?.controllers { b = controllers.remapped(b) }
+        b.formUnion(readKeyboard())
         return (b, stick)
+    }
+
+    /// The keyboard in the menus: arrows move, Return selects, Esc goes back, Page Up and
+    /// Page Down (or [ and ]) switch tabs, F1 or ` goes home. Nothing while typing in a
+    /// text field or while Settings waits for a key.
+    private func readKeyboard() -> PadButtons {
+        guard let keys = GCKeyboard.coalesced?.keyboardInput,
+              AppModel.shared?.controllers.mkb.listening == nil else { return [] }
+        func down(_ code: GCKeyCode) -> Bool { keys.button(forKeyCode: code)?.isPressed == true }
+        var b: PadButtons = []
+        if down(.upArrow) { b.insert(.dpadUp) }
+        if down(.downArrow) { b.insert(.dpadDown) }
+        if down(.leftArrow) { b.insert(.dpadLeft) }
+        if down(.rightArrow) { b.insert(.dpadRight) }
+        if down(.returnOrEnter) || down(.keypadEnter) { b.insert(.a) }
+        if down(.escape) { b.insert(.b) }
+        if down(.pageUp) || down(.openBracket) { b.insert(.leftShoulder) }
+        if down(.pageDown) || down(.closeBracket) { b.insert(.rightShoulder) }
+        if down(.F1) || down(.graveAccentAndTilde) { b.insert(.nexus) }
+        guard !b.isEmpty, !TextEntry.active else { return [] }
+        return b
     }
 
     /// The Xbox and Menu buttons come to the app instead of iOS while a controller is
@@ -1067,4 +1091,22 @@ private final class PadDisplayTarget: NSObject {
     @objc func tick() {
         MainActor.assumeIsolated { owner?.tick() }
     }
+}
+
+
+/// Whether a text field has the keyboard (so menu keys leave it alone).
+enum TextEntry {
+    private static weak var found: UIResponder?
+
+    static var active: Bool {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.nexusReportFirstResponder), to: nil, from: nil, for: nil)
+        return found is UITextInput
+    }
+
+    fileprivate static func report(_ responder: UIResponder) { found = responder }
+}
+
+extension UIResponder {
+    @objc fileprivate func nexusReportFirstResponder() { TextEntry.report(self) }
 }

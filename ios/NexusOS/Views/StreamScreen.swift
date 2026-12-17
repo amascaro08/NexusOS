@@ -50,7 +50,7 @@ struct StreamScreen: View {
         switch model.prefs.touchControls {
         case .off: return false
         case .always: return true
-        case .automatic: return !controllers.hasController
+        case .automatic: return !controllers.hasController && !controllers.mkb.usedThisStream
         }
     }
 
@@ -126,9 +126,12 @@ struct StreamScreen: View {
                 .presentationBackground(.regularMaterial)
         }
         .background {
-            Button("End stream") { model.stop() }
-                .keyboardShortcut(.escape, modifiers: [])
-                .opacity(0)
+            // Esc ends the stream, unless the keyboard plays (then Esc is the game's).
+            if model.prefs.mkbMode == .off {
+                Button("End stream") { model.stop() }
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .opacity(0)
+            }
         }
     }
 

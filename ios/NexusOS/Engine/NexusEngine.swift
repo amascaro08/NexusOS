@@ -73,6 +73,19 @@ final class NexusEngine {
         nexus_core_gamepad(core, UInt8(clamping: index), buttons,
                            left.x, left.y, right.x, right.y, leftTrigger, rightTrigger)
     }
+
+    /// A key for cloud games that take a real keyboard (Windows virtual-key code).
+    func keyboard(vkey: UInt8, pressed: Bool) {
+        guard let core, vkey != 0 else { return }
+        nexus_core_keyboard(core, vkey, pressed)
+    }
+
+    /// Mouse movement (x right, y down), wheel (+120 a notch up) and buttons
+    /// (1 left, 2 right, 4 middle, 8 back, 16 forward) for cloud games that take a mouse.
+    func mouse(dx: Int32, dy: Int32, wheel: Int32, buttons: UInt8) {
+        guard let core else { return }
+        nexus_core_mouse(core, dx, dy, wheel, buttons)
+    }
 }
 
 /// Button bits of the xCloud input protocol (mirrors `NexusCore.h`).

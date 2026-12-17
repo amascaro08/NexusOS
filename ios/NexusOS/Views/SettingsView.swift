@@ -35,6 +35,11 @@ struct SettingsView: View {
                                 value: controllers.pads.first?.name ?? "None connected")
                 }
                 .padFocusable(radius: 10, lift: PadLift.none) { page = .controllers }
+                NavigationLink { KeyboardMouseSettings() } label: {
+                    SettingsRow(icon: "keyboard.fill", color: .mint, title: "Mouse & keyboard",
+                                value: model.prefs.mkbMode.label)
+                }
+                .padFocusable(radius: 10, lift: PadLift.none) { page = .keyboard }
                 NavigationLink { TouchSettings() } label: {
                     SettingsRow(icon: "hand.tap.fill", color: .orange, title: "Touch controls",
                                 value: model.prefs.touchControls == .off ? "Off" : "On")
@@ -90,6 +95,7 @@ struct SettingsView: View {
             case .account: AccountSettings()
             case .picture: PictureSettings()
             case .controllers: ControllerSettings()
+            case .keyboard: KeyboardMouseSettings()
             case .touch: TouchSettings()
             case .motion: MotionSettings()
             case .updates: UpdateSettings()
@@ -112,7 +118,7 @@ struct SettingsView: View {
 }
 
 enum SettingsPage: Hashable {
-    case account, picture, controllers, touch, motion, updates, about
+    case account, picture, controllers, keyboard, touch, motion, updates, about
 }
 
 /// An iOS Settings-style row: a coloured icon tile, a title and an optional value.
@@ -326,6 +332,88 @@ struct ControllerSettings: View {
         .navigationTitle("Controllers")
         .navigationDestination(isPresented: $remap) { RemapView() }
         .padDismissable()
+    }
+}
+
+/// Play with a keyboard and mouse (iPad), and change the keys.
+struct KeyboardMouseSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var controllers: ControllerInput
+
+    var body: some View {
+        let mkb = controllers.mkb
+        // Read again on every redraw: binding a key changes the saved key map.
+        let map = mkb.describe()
+        Form {
+            Section {
+                LabeledContent("Keyboard", value: mkb.keyboardConnected ? "Connected" : "Not connected")
+                LabeledContent("Mouse or trackpad", value: mkb.mouseConnected ? "Connected" : "Not connected")
+            } header: {
+                Text("Connected")
+            } footer: {
+                Text("Pair a Bluetooth keyboard and mouse in iPad Settings, or attach a Magic Keyboard.")
+            }
+
+            Section {
+                Picker("Play with keys", selection: $model.prefs.mkbMode) {
+                    ForEach(KeyboardMouseMode.allCases) { Text($0.label).tag($0) }
+                }
+                .padPicker($model.prefs.mkbMode, KeyboardMouseMode.allCases)
+            } footer: {
+                Text(model.prefs.mkbMode.detail)
+            }
+
+            if model.prefs.mkbMode != .off {
+                Section {
+                    PercentSlider(title: "Look speed", value: $model.prefs.mouseSensitivity, range: 0.25...4)
+                    Toggle("Invert mouse look", isOn: $model.prefs.mouseInvertY)
+                } header: {
+                    Text("Mouse look")
+                } footer: {
+                    Text("How fast the mouse turns the camera when it acts as the right stick. Games made for a mouse use their own setting.")
+                }
+
+                Section {
+                    ForEach(map.actions) { action in
+                        Button {
+                            mkb.listen(for: action.id)
+                        } label: {
+                            LabeledContent(action.label, value: keysText(action, listening: mkb.listening))
+                        }
+                        .foregroundStyle(.primary)
+                        .padFocusable(radius: 10, lift: PadLift.none) { mkb.listen(for: action.id) }
+                    }
+                } header: {
+                    Text("Keys")
+                } footer: {
+                    Text("Tap an action, then press the key or mouse button for it. F1 or the ` key opens the menu while playing.")
+                }
+
+                Section {
+                    Button("Reset keys to default", role: .destructive) { mkb.resetKeys() }
+                        .padFocusable(radius: 10, lift: PadLift.none) { mkb.resetKeys() }
+                        .disabled(map.isDefault)
+                }
+            }
+
+            Section {
+                LabeledContent("Move", value: "Arrow keys")
+                LabeledContent("Select · Back", value: "Return · Esc")
+                LabeledContent("Switch tabs", value: "[ · ] or Page Up · Page Down")
+                LabeledContent("Home", value: "F1 or `")
+                LabeledContent("Menu while playing", value: "F1 or `")
+            } header: {
+                Text("Using the app with a keyboard")
+            }
+        }
+        .navigationTitle("Mouse & keyboard")
+        .onDisappear { mkb.cancelListening() }
+        .padDismissable()
+    }
+
+    private func keysText(_ action: KeyAction, listening: String?) -> String {
+        if listening == action.id { return "Press a key…" }
+        return action.keys.isEmpty ? "Not set" : action.keys.joined(separator: ", ")
     }
 }
 

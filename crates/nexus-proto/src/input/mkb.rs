@@ -4,7 +4,7 @@
 //!
 //! - **Native**: cloud games that list mouse and keyboard support get the real keys and
 //!   mouse movement (the protocol's mouse and keyboard reports, see
-//!   `nexus_proto::input::keys`). The host does that itself; this module only decides
+//!   [`super::keys`]). The host does that itself; this module only decides
 //!   when ([`MkbMode::native_for`]).
 //! - **Controller**: everything else (Remote Play, PC streaming, cloud games without
 //!   mouse and keyboard support) sees a virtual controller. [`MkbController`] turns key
@@ -12,12 +12,12 @@
 //!   and sticks through a remappable [`KeyMap`].
 //!
 //! Key names are egui's `Key::name()` spellings plus the mouse names in
-//! `nexus_proto::input::keys::MOUSE_NAMES`; the iOS app uses the same names.
+//! [`super::keys::MOUSE_NAMES`]; the iOS app uses the same names.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nexus_proto::input::keys::is_mouse_name;
-use nexus_proto::input::models::Vec2;
+use super::keys::is_mouse_name;
+use super::models::{GamepadButtons, Vec2};
 
 // ----------------------------------------------------------------------------- mode
 
@@ -628,10 +628,80 @@ fn clamp_unit(v: Vec2) -> Vec2 {
     }
 }
 
+/// The controller button an action presses (sticks and triggers have none).
+pub fn button_for(action: &str) -> Option<GamepadButtons> {
+    Some(match action {
+        "a" => GamepadButtons::A,
+        "b" => GamepadButtons::B,
+        "x" => GamepadButtons::X,
+        "y" => GamepadButtons::Y,
+        "menu" => GamepadButtons::MENU,
+        "view" => GamepadButtons::VIEW,
+        "nexus" => GamepadButtons::NEXUS,
+        "dpad-up" => GamepadButtons::DPAD_UP,
+        "dpad-down" => GamepadButtons::DPAD_DOWN,
+        "dpad-left" => GamepadButtons::DPAD_LEFT,
+        "dpad-right" => GamepadButtons::DPAD_RIGHT,
+        "left-shoulder" => GamepadButtons::LEFT_SHOULDER,
+        "right-shoulder" => GamepadButtons::RIGHT_SHOULDER,
+        "left-thumb" => GamepadButtons::LEFT_THUMB,
+        "right-thumb" => GamepadButtons::RIGHT_THUMB,
+        _ => return None,
+    })
+}
+
+/// The whole virtual controller, for hosts that send full controller states (iOS)
+/// instead of individual changes.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PadState {
+    pub buttons: GamepadButtons,
+    /// Sticks, up = +1.
+    pub left: Vec2,
+    pub right: Vec2,
+    pub left_trigger: f32,
+    pub right_trigger: f32,
+}
+
+impl PadState {
+    /// Applies the controller's changes.
+    pub fn apply(&mut self, out: &[MkbOutput]) {
+        for output in out {
+            match *output {
+                MkbOutput::Button { name, pressed } => {
+                    let value = if pressed { 1.0 } else { 0.0 };
+                    match name {
+                        "left-trigger" => self.left_trigger = value,
+                        "right-trigger" => self.right_trigger = value,
+                        _ => {
+                            if let Some(bit) = button_for(name) {
+                                if pressed {
+                                    self.buttons.0 |= bit.0;
+                                } else {
+                                    self.buttons.0 &= !bit.0;
+                                }
+                            }
+                        }
+                    }
+                }
+                MkbOutput::LeftStick(v) => self.left = v,
+                MkbOutput::RightStick(v) => self.right = v,
+            }
+        }
+    }
+
+    /// Nothing pressed or moved.
+    pub fn at_rest(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::button_from_name;
+
+    fn button_from_name(action: &str) -> Option<GamepadButtons> {
+        button_for(action)
+    }
 
     fn controller() -> MkbController {
         MkbController::new(KeyMap::default(), MouseLook::new(1.0, false))
@@ -878,5 +948,23 @@ mod tests {
         let map = KeyMap::default();
         assert_eq!(map.keys_for("y"), vec!["1", "WheelUp", "WheelDown"]);
         assert_eq!(map.keys_for("right-thumb"), vec!["V", "MouseMiddle"]);
+    }
+
+    #[test]
+    fn pad_state_follows_the_controller() {
+        let mut c = controller();
+        let mut pad = PadState::default();
+        let mut out = Vec::new();
+        c.key("Space", true, &mut out);
+        c.key("W", true, &mut out);
+        c.key("MouseLeft", true, &mut out);
+        pad.apply(&out);
+        assert_eq!(pad.buttons, GamepadButtons::A);
+        assert_eq!(pad.left, Vec2::new(0.0, 1.0));
+        assert_eq!(pad.right_trigger, 1.0);
+        out.clear();
+        c.release_all(&mut out);
+        pad.apply(&out);
+        assert!(pad.at_rest(), "{pad:?}");
     }
 }

@@ -1,8 +1,10 @@
 // NexusOS for iPhone and iPad
 // Copyright (C) NexusOS contributors. Licensed under GPL-3.0-only.
 
+import Combine
 import CoreMotion
 import GameController
+import NexusCore
 import simd
 import UIKit
 
@@ -80,12 +82,17 @@ struct PadInfo: Identifiable, Equatable {
 @MainActor
 final class ControllerInput: ObservableObject {
     @Published private(set) var pads: [PadInfo] = []
-    weak var engine: NexusEngine?
+    weak var engine: NexusEngine? {
+        didSet { mkb.engine = engine }
+    }
     let touch = TouchPadState()
+    /// A keyboard and mouse (iPad), as a controller or as they are.
+    let mkb = KeyboardMouseInput()
     var tuning = InputTuning()
 
     private var link: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
+    private var mkbChanges: AnyCancellable?
     private var batteryTimer: Timer?
     private let motion = CMMotionManager()
     private var gyroIdleSince: CFTimeInterval = 0
@@ -110,6 +117,9 @@ final class ControllerInput: ObservableObject {
             })
         }
         refresh()
+        mkb.onGuide = { [weak self] in self?.onGuide?() }
+        // Views that watch the controllers also redraw for the keyboard and mouse.
+        mkbChanges = mkb.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         batteryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -235,12 +245,24 @@ final class ControllerInput: ObservableObject {
         let padLT = pads.first?.leftTrigger.value ?? 0
         let gyro = gyroOutput(aiming: max(padLT, touch.active ? touch.leftTrigger : 0) > 0.3)
 
-        if pads.isEmpty, touch.active {
-            var left = touch.left + lookL, right = touch.right + lookR
+        // The keyboard and mouse as a controller ride on player one.
+        let keys = mkb.frame(now: now)
+
+        if pads.isEmpty, touch.active || keys != nil {
+            var b: PadButtons = []
+            var left = SIMD2<Float>(0, 0), right = SIMD2<Float>(0, 0)
+            var lt: Float = 0, rt: Float = 0
+            if touch.active {
+                b = touch.buttons
+                left = touch.left + lookL
+                right = touch.right + lookR
+                lt = touch.leftTrigger
+                rt = touch.rightTrigger
+            }
+            if let keys { merge(keys, &b, &left, &right, &lt, &rt) }
             apply(gyro, &left, &right)
-            engine.gamepad(index: 0, buttons: touch.buttons.rawValue, left: clampStick(left),
-                           right: clampStick(right), leftTrigger: touch.leftTrigger,
-                           rightTrigger: touch.rightTrigger)
+            engine.gamepad(index: 0, buttons: b.rawValue, left: clampStick(left),
+                           right: clampStick(right), leftTrigger: lt, rightTrigger: rt)
             return
         }
         // While the menus have the controller (the quick menu, or browsing with the
@@ -297,11 +319,23 @@ final class ControllerInput: ObservableObject {
                     left += lookL
                     right += lookR
                 }
+                if let keys { merge(keys, &b, &left, &right, &lt, &rt) }
                 apply(gyro, &left, &right)
             }
             engine.gamepad(index: index, buttons: b.rawValue, left: clampStick(left), right: clampStick(right),
                            leftTrigger: lt, rightTrigger: rt)
         }
+    }
+
+    /// Adds the keyboard-and-mouse controller to another (the stronger stick wins).
+    private func merge(_ keys: NexusPadState, _ b: inout PadButtons, _ left: inout SIMD2<Float>,
+                       _ right: inout SIMD2<Float>, _ lt: inout Float, _ rt: inout Float) {
+        b.formUnion(PadButtons(rawValue: keys.buttons))
+        let kl = SIMD2(keys.left_x, keys.left_y), kr = SIMD2(keys.right_x, keys.right_y)
+        if simd_length(kl) > simd_length(left) { left = kl }
+        if simd_length(kr) > simd_length(right) { right = kr }
+        lt = max(lt, keys.left_trigger)
+        rt = max(rt, keys.right_trigger)
     }
 
     /// Nothing pressed and the sticks and triggers near the middle.
