@@ -195,6 +195,27 @@ pub fn boost_stream_threads() -> usize {
     0
 }
 
+/// Nice level for background helpers (artwork decoding) so they yield to the stream.
+pub const BACKGROUND_NICE: i32 = 10;
+
+/// Moves the calling thread behind normal-priority threads (nice [`BACKGROUND_NICE`]).
+/// Raising a nice level needs no privileges. Returns whether the kernel took it.
+#[cfg(target_os = "linux")]
+pub fn lower_current_thread() -> bool {
+    // SAFETY: gettid has no preconditions.
+    let tid = unsafe { libc::syscall(libc::SYS_gettid) };
+    let Ok(tid) = u32::try_from(tid) else {
+        return false;
+    };
+    // SAFETY: setpriority on our own thread id with a valid nice level.
+    unsafe { libc::setpriority(libc::PRIO_PROCESS, tid, BACKGROUND_NICE) == 0 }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn lower_current_thread() -> bool {
+    false
+}
+
 /// One line for `--diagnose`.
 pub fn status() -> String {
     let rtkit = std::path::Path::new("/usr/libexec/rtkit-daemon").exists()
@@ -208,6 +229,25 @@ pub fn status() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_background_thread_lowers_only_itself() {
+        let main = effective_nice(u64::from(std::process::id())).unwrap();
+        let lowered = std::thread::spawn(|| {
+            let ok = lower_current_thread();
+            // SAFETY: gettid has no preconditions.
+            let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u64;
+            (ok, effective_nice(tid))
+        })
+        .join()
+        .unwrap();
+        // A sandbox may already run us above nice 10; then the request can't lower it.
+        if main < BACKGROUND_NICE {
+            assert_eq!(lowered, (true, Some(BACKGROUND_NICE)));
+        }
+        assert_eq!(effective_nice(u64::from(std::process::id())), Some(main));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

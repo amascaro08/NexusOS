@@ -12,6 +12,8 @@ Smoother streams on the ROG Ally, and a log line for every stutter.
   CPU core, others open a system connection or start a program. During a stream they now
   wait 30 seconds (10 seconds with Adaptive power, which needs fresh battery and load
   numbers), and volume, brightness and profile are read only when you change them.
+- **Cover art decodes at low priority**, so loading the dashboard's pictures never takes
+  CPU time from a stream.
 - **Slow status reads are logged** with the time each part took, so a slow battery or
   power-limit read shows up by name.
 - **Every stutter gets a line in the log** (target *Stutter*): what was seen (a gap in

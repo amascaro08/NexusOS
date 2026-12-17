@@ -599,6 +599,8 @@ impl ArtworkCache {
             let spawned = std::thread::Builder::new()
                 .name(format!("artwork-decode-{i}"))
                 .spawn(move || {
+                    // Decoding cover art must never take CPU time from a stream.
+                    nexus_platform::priority::lower_current_thread();
                     while let Ok(task) = rx.recv() {
                         task();
                     }
