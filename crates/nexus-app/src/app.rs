@@ -155,6 +155,8 @@ pub struct App {
     system_gestures: nexus_input::system_gestures::SystemGestureGuard,
     /// `streamLoader.active` in the previous frame, to notice the view going away.
     stream_was_active: bool,
+    /// NexusOS: the streamed title id and whether it lists native mouse and keyboard.
+    mkb_title: (String, bool),
     /// The last settings save error, logged once.
     save_error_logged: bool,
     /// The route drawn last frame, to log screen changes once.
@@ -386,6 +388,7 @@ impl App {
             pad_menu: false,
             system_gestures: nexus_input::system_gestures::SystemGestureGuard::new(),
             stream_was_active: false,
+            mkb_title: (String::new(), false),
             save_error_logged: false,
             last_route: None,
             guest: false,
@@ -724,7 +727,24 @@ impl App {
                 self.controllers.stream.send(StreamCommand::StopStreaming);
                 self.pad_nav.suspend();
             }
+            let title_id = self.controllers.stream.with(|s| s.title_id.clone());
+            if title_id != self.mkb_title.0 {
+                let supports = !title_id.is_empty()
+                    && self.controllers.library.with(|l| {
+                        l.all_items.iter().any(|card| {
+                            card.title_id == title_id
+                                && nexus_input::mkb::supports_native_mkb(
+                                    &card.supported_input_types,
+                                )
+                        })
+                    });
+                self.mkb_title = (title_id, supports);
+            }
+            self.stream_view.set_title_supports_mkb(self.mkb_title.1);
             self.stream_view.show(ui, self.artwork.as_ref());
+            if self.stream_view.take_guide_request() {
+                self.set_guide(&ctx, true);
+            }
             if self.nexus.guide_open {
                 self.show_guide(ui);
             }
@@ -814,6 +834,44 @@ impl App {
     /// uses, instead of egui's own (which gets stuck between rows and lands on buttons
     /// nested in a tile). The handled key presses are removed from `raw_input`.
     pub fn keyboard_navigation(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // NexusOS: F1 opens and closes the guide everywhere, in a stream too (it frees the
+        // mouse there); Page Up and Page Down switch tabs like LB and RB.
+        // Settings › Mouse & keyboard waiting for a key gets every key itself.
+        if self.nexus.dashboard.mkb_listening() {
+            return;
+        }
+        let mut actions = Vec::new();
+        let in_stream = self.controllers.stream.with(|s| s.active)
+            && !self.nexus.guide_open
+            && !self.nexus.minimised;
+        raw_input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let action = match key {
+                Key::F1 => NavAction::Guide,
+                Key::PageUp if !in_stream => NavAction::PrevTab,
+                Key::PageDown if !in_stream => NavAction::NextTab,
+                _ => return true,
+            };
+            if modifiers.any() {
+                return true;
+            }
+            if *pressed && !*repeat {
+                actions.push(action);
+            }
+            false
+        });
+        for action in actions {
+            let _ = self.nexus_nav(ctx, action);
+        }
         // In a stream the arrow keys are the virtual controller's D-pad (unless the guide
         // or the dashboard is shown over it).
         if self.controllers.stream.with(|s| s.active)
@@ -1706,6 +1764,58 @@ mod tests {
         h.run_steps(3);
         assert!(fixture.controllers.settings.read().notification_dnd);
         assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+    }
+
+    #[test]
+    fn mouse_and_keyboard_settings_change_a_key_and_reset() {
+        use crate::ui::nexus::screens::SettingsSection;
+        let (fixture, mut app) = detached(AuthState::Authenticated);
+        let ctx = egui::Context::default();
+        app.nexus
+            .dashboard
+            .open_settings_section(&ctx, SettingsSection::MouseKeyboard);
+        let mut h = harness(&mut app);
+        h.run_steps(3);
+        h.get_by_label("Always as a controller").click_accesskit();
+        h.run_steps(2);
+        assert_eq!(fixture.controllers.settings.read().mkb_mode, "controller");
+        assert!(crate::ui::focus_nav::unreachable_by_controller(&h).is_empty());
+
+        h.get_by_label("Look up").click_accesskit();
+        h.run_steps(2);
+        h.get_by_label("Waiting for a key");
+        h.key_press(egui::Key::J);
+        h.run_steps(3);
+        assert!(h.query_by_label("Waiting for a key").is_none());
+        assert_eq!(
+            fixture
+                .controllers
+                .settings
+                .read()
+                .key_map
+                .get("J")
+                .map(String::as_str),
+            Some("right-stick-up")
+        );
+        // F1 can't be taken: it cancels.
+        h.get_by_label("Look down").click_accesskit();
+        h.run_steps(2);
+        h.key_press(egui::Key::F1);
+        h.run_steps(3);
+        assert!(h.query_by_label("Waiting for a key").is_none());
+        assert!(
+            !fixture
+                .controllers
+                .settings
+                .read()
+                .key_map
+                .contains_key("F1")
+        );
+
+        h.get_by_label("Reset keys to default").click_accesskit();
+        h.run_steps(3);
+        assert!(fixture.controllers.settings.read().key_map.is_empty());
+        assert!(h.query_by_label("Reset keys to default").is_none());
     }
 
     #[test]

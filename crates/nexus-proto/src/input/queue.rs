@@ -6,7 +6,7 @@
 //! injected one-shot frames are kept in order and emitted ahead of the polled
 //! ones; timing metadata is appended as-is.
 
-use super::models::{FrameTimingMetadata, GamepadInputFrame};
+use super::models::{FrameTimingMetadata, GamepadInputFrame, KeyboardFrame, MouseFrame};
 use super::packet;
 
 /// The two `InputQueue` calls the input channel makes: `makeInitialMetadata()`
@@ -27,6 +27,10 @@ pub struct InputQueue {
     injected: Vec<GamepadInputFrame>,
     pending: Vec<GamepadInputFrame>,
     timing: Vec<FrameTimingMetadata>,
+    /// Native mouse reports; consecutive moves with the same buttons are merged.
+    mouse: Vec<MouseFrame>,
+    /// Native key changes, in order (never coalesced, so no press is lost).
+    keyboard: Vec<KeyboardFrame>,
 }
 
 impl InputQueue {
@@ -58,6 +62,29 @@ impl InputQueue {
         self.timing.push(frame);
     }
 
+    /// Queues a native mouse report. Relative movement and wheel since the last queued
+    /// report are added together while the held buttons stay the same, so a fast mouse
+    /// can't overflow a packet; a button change starts a new report.
+    pub fn enqueue_mouse_frame(&mut self, frame: MouseFrame) {
+        if let Some(last) = self.mouse.last_mut()
+            && last.buttons == frame.buttons
+            && !last.absolute
+            && !frame.absolute
+        {
+            last.dx = last.dx.saturating_add(frame.dx);
+            last.dy = last.dy.saturating_add(frame.dy);
+            last.wheel_x = last.wheel_x.saturating_add(frame.wheel_x);
+            last.wheel_y = last.wheel_y.saturating_add(frame.wheel_y);
+            return;
+        }
+        self.mouse.push(frame);
+    }
+
+    /// Queues a native key change.
+    pub fn enqueue_keyboard_frame(&mut self, frame: KeyboardFrame) {
+        self.keyboard.push(frame);
+    }
+
     /// Builds a packet with every queued frame and clears the queue.
     /// `None` when nothing was queued (the sequence number still advances, as in C++).
     pub fn flush(&mut self, now_ms: u64) -> Option<Vec<u8>> {
@@ -65,15 +92,23 @@ impl InputQueue {
         let mut gamepad_frames = std::mem::take(&mut self.injected);
         gamepad_frames.append(&mut self.pending);
         let timing_frames = std::mem::take(&mut self.timing);
+        let mouse_frames = std::mem::take(&mut self.mouse);
+        let keyboard_frames = std::mem::take(&mut self.keyboard);
 
-        if gamepad_frames.is_empty() && timing_frames.is_empty() {
+        if gamepad_frames.is_empty()
+            && timing_frames.is_empty()
+            && mouse_frames.is_empty()
+            && keyboard_frames.is_empty()
+        {
             return None;
         }
 
-        Some(packet::gamepad_packet(
+        Some(packet::input_packet(
             sequence,
             &gamepad_frames,
             &timing_frames,
+            &mouse_frames,
+            &keyboard_frames,
             now_ms,
         ))
     }
@@ -92,7 +127,11 @@ impl InputQueue {
 
     /// True when a flush would produce a packet.
     pub fn has_pending(&self) -> bool {
-        !(self.injected.is_empty() && self.pending.is_empty() && self.timing.is_empty())
+        !(self.injected.is_empty()
+            && self.pending.is_empty()
+            && self.timing.is_empty()
+            && self.mouse.is_empty()
+            && self.keyboard.is_empty())
     }
 }
 
@@ -223,5 +262,40 @@ mod tests {
         let packet = queue.flush(0).expect("packet");
         assert_eq!(packet::report_type_of(&packet), 3);
         assert!(queue.flush(0).is_none());
+    }
+
+    #[test]
+    fn mouse_moves_merge_until_the_buttons_change_and_keys_keep_their_order() {
+        use crate::input::models::mouse_buttons::LEFT;
+        use crate::input::packet::{HEADER_SIZE, ReportType, report_type_of};
+        let mut queue = InputQueue::new();
+        let step = MouseFrame {
+            dx: 2,
+            dy: -1,
+            ..MouseFrame::default()
+        };
+        queue.enqueue_mouse_frame(step);
+        queue.enqueue_mouse_frame(step);
+        queue.enqueue_mouse_frame(MouseFrame {
+            buttons: LEFT,
+            ..MouseFrame::default()
+        });
+        for (vkey, pressed) in [(0x57, true), (0x57, false)] {
+            queue.enqueue_keyboard_frame(KeyboardFrame { vkey, pressed });
+        }
+        assert!(queue.has_pending());
+        let packet = queue.flush(0).expect("packet");
+        assert_eq!(
+            report_type_of(&packet),
+            (ReportType::MOUSE | ReportType::KEYBOARD).bits()
+        );
+        let body = &packet[HEADER_SIZE..];
+        assert_eq!(body[0], 2, "two mouse reports: merged move, then the click");
+        assert_eq!(i32::from_le_bytes(body[1..5].try_into().unwrap()), 4);
+        assert_eq!(i32::from_le_bytes(body[5..9].try_into().unwrap()), -2);
+        let keys = &body[1 + 2 * 18..];
+        assert_eq!(keys, &[2, 2, 1, 0x57, 2, 0, 0x57]);
+        assert!(!queue.has_pending());
+        assert!(queue.flush(1).is_none());
     }
 }

@@ -384,6 +384,10 @@ pub enum StreamCommand {
         x: f64,
         y: f64,
     },
+    /// NexusOS: native mouse input for a cloud game that supports mouse and keyboard.
+    SendMouse(nexus_proto::input::models::MouseFrame),
+    /// NexusOS: a native key press or release for such a game.
+    SendKeyboard(nexus_proto::input::models::KeyboardFrame),
     SetTrigger {
         side: TriggerSide,
         value: f64,
@@ -551,6 +555,15 @@ pub struct AppSettings {
     pub session_profiles: crate::session_profiles::Profiles,
     pub intelligence_enabled: bool,
     pub intelligence_preference: crate::intelligence::Preference,
+    /// Mouse and keyboard in games: `auto` (native where the cloud game supports it,
+    /// a mapped controller elsewhere), `controller` or `off` (`nexus_input::mkb::MkbMode`).
+    pub mkb_mode: String,
+    /// Mouse look speed for the mapped controller (1.0 = default).
+    pub mouse_sensitivity: f64,
+    /// Mouse forward looks down on the mapped controller.
+    pub mouse_invert_y: bool,
+    /// Your key map (key name → action id); empty = the default map.
+    pub key_map: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -626,6 +639,10 @@ impl Default for AppSettings {
             session_profiles: Default::default(),
             intelligence_enabled: false,
             intelligence_preference: Default::default(),
+            mkb_mode: "auto".into(),
+            mouse_sensitivity: 1.0,
+            mouse_invert_y: false,
+            key_map: Default::default(),
             auto_reconnect: true,
             smooth_playback: false,
             adaptive_network: false,

@@ -2,6 +2,47 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased — mouse and keyboard
+
+Play with a mouse and keyboard, and change the keys.
+
+- **Cloud games that support a mouse and keyboard get the real thing**: keys and the
+  mouse go to the game as themselves, like on a PC. Which games qualify comes from
+  Microsoft's game list (the games marked for mouse and keyboard).
+- **Every other game, and all of Xbox Remote Play, gets a controller made from the keys
+  and mouse**: W A S D move, the mouse turns the camera, left click is RT, right click is
+  LT, Space is A, Ctrl or C is B, R or E is X, 1 or the wheel is Y, Q and F are the
+  bumpers, Esc is Menu and Tab is View.
+- **Click the game to hand it your mouse** (the pointer hides and stays in the window).
+  **F1 opens the guide and frees the mouse**, in a stream and in the menus. Moving the
+  free mouse brings the stream controls back.
+- **Settings → Mouse & keyboard**: choose Auto, Always as a controller or Off, set the
+  look speed, invert the mouse look, and change any key by selecting an action and
+  pressing the new key or mouse button. *Reset keys to default* puts the defaults back.
+- Page Up and Page Down switch dashboard tabs like LB and RB.
+
+### Test on the ROG Ally
+
+1. With a USB or Bluetooth mouse and keyboard, open Settings → Mouse & keyboard and
+   check that Auto is selected and the key list shows the defaults above.
+2. Start a cloud game that supports mouse and keyboard (Fortnite, Grounded or Halo
+   Infinite). The top bar should read *Mouse and keyboard · F1 guide*. Click the game,
+   then try the mouse and keys. If the game ignores them, switch to *Always as a
+   controller* and try again, and send the log.
+3. Start a cloud game without mouse support, or a Remote Play game. The top bar should
+   read *Keyboard and mouse as a controller*. Click the game: the mouse should turn the
+   camera and left click should fire.
+4. Press F1: the guide should open and the pointer come back.
+5. In Settings, select the A row and press J, then check J acts as A in the game.
+
+### Risks and rollback
+
+The real mouse and keyboard messages follow an open-source description of Microsoft's
+cloud input format and couldn't be tried against a live game before release. If a
+supported game ignores them, *Always as a controller* in Settings avoids them. If the
+keys misbehave in the menus, *Off* in Settings turns mouse and keyboard play off;
+roll back to 0.9.7 in Settings → Updates if anything else breaks.
+
 ## 0.9.8 — 2026-12-17
 
 The living Home from the iOS app, on Linux.

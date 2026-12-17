@@ -17,7 +17,7 @@
 //! caller passes `now_ms` so packets are deterministic in tests; the caller
 //! (the input crate) keeps the monotonic clock.
 
-use super::models::{FrameTimingMetadata, GamepadInputFrame};
+use super::models::{FrameTimingMetadata, GamepadInputFrame, KeyboardFrame, MouseFrame};
 
 /// Report type bits at the head of every outbound input packet.
 ///
@@ -97,6 +97,15 @@ pub const GAMEPAD_ENTRY_SIZE: usize = 23;
 
 /// Bytes per timing entry in a `METADATA` report (after the 1-byte count).
 pub const METADATA_ENTRY_SIZE: usize = 28;
+
+/// Bytes per entry in a `MOUSE` report (after the 1-byte count).
+pub const MOUSE_ENTRY_SIZE: usize = 18;
+
+/// Bytes per entry in a `KEYBOARD` report (after the 1-byte count).
+pub const KEYBOARD_ENTRY_SIZE: usize = 3;
+
+/// `KEYBOARD` entry kind: the key is a Windows virtual-key code.
+const KEY_KIND_VIRTUAL_KEY: u8 = 2;
 
 #[inline]
 fn write_le16(buffer: &mut [u8], offset: usize, value: u16) {
@@ -252,36 +261,85 @@ pub fn gamepad_packet(
     timing_frames: &[FrameTimingMetadata],
     now_ms: u64,
 ) -> Vec<u8> {
+    input_packet(sequence, frames, timing_frames, &[], &[], now_ms)
+}
+
+/// Every outbound report type the client sends on a flush, in wire order:
+/// metadata, gamepad, mouse, keyboard. Empty slices leave their block (and report
+/// bit) out.
+///
+/// The mouse and keyboard layout follows the browser client as documented by
+/// third-party implementations (`MouseFrame`: X, Y, WheelX, WheelY as LE i32,
+/// then buttons and the relative/absolute flag; `KeyboardFrame`: kind, pressed,
+/// virtual key).
+pub fn input_packet(
+    sequence: u32,
+    frames: &[GamepadInputFrame],
+    timing_frames: &[FrameTimingMetadata],
+    mouse_frames: &[MouseFrame],
+    keyboard_frames: &[KeyboardFrame],
+    now_ms: u64,
+) -> Vec<u8> {
     let mut report_type = ReportType::NONE;
-    let metadata_bytes = if timing_frames.is_empty() {
-        Vec::new()
-    } else {
+    let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(4);
+    if !timing_frames.is_empty() {
         report_type |= ReportType::METADATA;
-        encode_metadata(timing_frames, now_ms)
-    };
-
-    let gamepad_bytes = if frames.is_empty() {
-        Vec::new()
-    } else {
-        report_type |= ReportType::GAMEPAD;
-        encode_gamepads(frames)
-    };
-
-    let mut buffer = make_header(
-        report_type,
-        sequence,
-        metadata_bytes.len() + gamepad_bytes.len(),
-        now_ms,
-    );
-    let mut offset = HEADER_SIZE;
-    if !metadata_bytes.is_empty() {
-        buffer[offset..offset + metadata_bytes.len()].copy_from_slice(&metadata_bytes);
-        offset += metadata_bytes.len();
+        blocks.push(encode_metadata(timing_frames, now_ms));
     }
-    if !gamepad_bytes.is_empty() {
-        buffer[offset..offset + gamepad_bytes.len()].copy_from_slice(&gamepad_bytes);
+    if !frames.is_empty() {
+        report_type |= ReportType::GAMEPAD;
+        blocks.push(encode_gamepads(frames));
+    }
+    if !mouse_frames.is_empty() {
+        report_type |= ReportType::MOUSE;
+        blocks.push(encode_mouse(mouse_frames));
+    }
+    if !keyboard_frames.is_empty() {
+        report_type |= ReportType::KEYBOARD;
+        blocks.push(encode_keyboard(keyboard_frames));
+    }
+
+    let payload: usize = blocks.iter().map(Vec::len).sum();
+    let mut buffer = make_header(report_type, sequence, payload, now_ms);
+    let mut offset = HEADER_SIZE;
+    for block in blocks {
+        buffer[offset..offset + block.len()].copy_from_slice(&block);
+        offset += block.len();
     }
     buffer
+}
+
+/// `MOUSE` report body: count byte followed by 18 bytes per frame.
+fn encode_mouse(frames: &[MouseFrame]) -> Vec<u8> {
+    let frames = &frames[..frames.len().min(u8::MAX as usize)];
+    let mut data = vec![0u8; 1 + frames.len() * MOUSE_ENTRY_SIZE];
+    data[0] = count_byte(frames.len());
+    let mut offset = 1;
+    for frame in frames {
+        write_le32(&mut data, offset, frame.dx as u32);
+        write_le32(&mut data, offset + 4, frame.dy as u32);
+        write_le32(&mut data, offset + 8, frame.wheel_x as u32);
+        write_le32(&mut data, offset + 12, frame.wheel_y as u32);
+        data[offset + 16] = frame.buttons;
+        data[offset + 17] = u8::from(frame.absolute);
+        offset += MOUSE_ENTRY_SIZE;
+    }
+    data
+}
+
+/// `KEYBOARD` report body: count byte followed by 3 bytes per key change.
+fn encode_keyboard(frames: &[KeyboardFrame]) -> Vec<u8> {
+    let frames = &frames[..frames.len().min(u8::MAX as usize)];
+    let mut data = vec![0u8; 1 + frames.len() * KEYBOARD_ENTRY_SIZE];
+    data[0] = count_byte(frames.len());
+    let mut offset = 1;
+    for frame in frames {
+        data[offset] = KEY_KIND_VIRTUAL_KEY;
+        data[offset + 1] = u8::from(frame.pressed);
+        data[offset + 2] = frame.vkey;
+        offset += KEYBOARD_ENTRY_SIZE;
+    }
+    data
 }
 
 /// Extracts the sequence number from a packet header; `0` for buffers shorter than 6 bytes.
@@ -571,5 +629,77 @@ mod tests {
         assert_eq!(count_byte(0), 0);
         assert_eq!(count_byte(255), 255);
         assert_eq!(count_byte(300), 255);
+    }
+
+    #[test]
+    fn mouse_and_keyboard_blocks_follow_the_gamepad_block() {
+        let pad = GamepadInputFrame::default();
+        let mouse = MouseFrame {
+            dx: -3,
+            dy: 7,
+            wheel_x: 0,
+            wheel_y: -120,
+            buttons: crate::input::models::mouse_buttons::LEFT,
+            absolute: false,
+        };
+        let key = KeyboardFrame {
+            vkey: 0x57,
+            pressed: true,
+        };
+        let packet = input_packet(9, &[pad], &[], &[mouse], &[key], 0);
+        assert_eq!(
+            report_type_of(&packet),
+            (ReportType::GAMEPAD | ReportType::MOUSE | ReportType::KEYBOARD).bits()
+        );
+        let mouse_at = HEADER_SIZE + 1 + GAMEPAD_ENTRY_SIZE;
+        assert_eq!(packet[mouse_at], 1, "one mouse frame");
+        let m = mouse_at + 1;
+        assert_eq!(i32::from_le_bytes(packet[m..m + 4].try_into().unwrap()), -3);
+        assert_eq!(
+            i32::from_le_bytes(packet[m + 4..m + 8].try_into().unwrap()),
+            7
+        );
+        assert_eq!(
+            i32::from_le_bytes(packet[m + 8..m + 12].try_into().unwrap()),
+            0
+        );
+        assert_eq!(
+            i32::from_le_bytes(packet[m + 12..m + 16].try_into().unwrap()),
+            -120
+        );
+        assert_eq!(packet[m + 16], 1, "left button");
+        assert_eq!(packet[m + 17], 0, "relative");
+        let k = m + MOUSE_ENTRY_SIZE;
+        assert_eq!(&packet[k..], &[1, 2, 1, 0x57]);
+        assert_eq!(
+            packet.len(),
+            HEADER_SIZE + 1 + GAMEPAD_ENTRY_SIZE + 1 + MOUSE_ENTRY_SIZE + 1 + KEYBOARD_ENTRY_SIZE
+        );
+    }
+
+    #[test]
+    fn keyboard_only_packet_has_just_the_keyboard_bit() {
+        let packet = input_packet(
+            1,
+            &[],
+            &[],
+            &[],
+            &[KeyboardFrame {
+                vkey: 0x20,
+                pressed: false,
+            }],
+            0,
+        );
+        assert_eq!(report_type_of(&packet), ReportType::KEYBOARD.bits());
+        assert_eq!(&packet[HEADER_SIZE..], &[1, 2, 0, 0x20]);
+    }
+
+    #[test]
+    fn gamepad_packet_is_unchanged_by_the_new_blocks() {
+        let pad = GamepadInputFrame::default();
+        assert_eq!(
+            gamepad_packet(4, &[pad], &[], 5),
+            input_packet(4, &[pad], &[], &[], &[], 5)
+        );
     }
 }

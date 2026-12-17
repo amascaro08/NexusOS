@@ -238,6 +238,40 @@ pub struct GamepadInputFrame {
     pub triggers: Vec2,
 }
 
+/// Mouse buttons in a [`MouseFrame`] (the browser's `PointerEvent.buttons` bits).
+pub mod mouse_buttons {
+    pub const LEFT: u8 = 1 << 0;
+    pub const RIGHT: u8 = 1 << 1;
+    pub const MIDDLE: u8 = 1 << 2;
+    pub const BACK: u8 = 1 << 3;
+    pub const FORWARD: u8 = 1 << 4;
+}
+
+/// Wheel units per notch in a [`MouseFrame`] (Windows' `WHEEL_DELTA`).
+pub const WHEEL_DELTA: i32 = 120;
+
+/// One native mouse report for titles that take a mouse (`MOUSE` report).
+///
+/// Movement is relative (counts since the last frame) unless `absolute` is set.
+/// `buttons` is the full held set, not the change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MouseFrame {
+    pub dx: i32,
+    pub dy: i32,
+    pub wheel_x: i32,
+    pub wheel_y: i32,
+    pub buttons: u8,
+    pub absolute: bool,
+}
+
+/// One native key change for titles that take a keyboard (`KEYBOARD` report).
+/// `vkey` is a Windows virtual-key code (see [`super::keys`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeyboardFrame {
+    pub vkey: u8,
+    pub pressed: bool,
+}
+
 /// Frame timing markers piggybacked on input packets for server diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FrameTimingMetadata {

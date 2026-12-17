@@ -1261,6 +1261,13 @@ impl HostCore {
     }
 
     /// One `StreamCommand` (a QML invokable).
+    /// NexusOS: native mouse and keyboard go only to cloud games (never Remote Play or
+    /// PC streams), and only while the stream is connected.
+    fn native_input_allowed(&self) -> bool {
+        let s = self.snapshot.read();
+        s.connected() && !s.is_home && !s.is_pc
+    }
+
     fn handle_command(&mut self, command: StreamCommand) {
         match command {
             StreamCommand::StartCloudStream {
@@ -1382,6 +1389,24 @@ impl HostCore {
             }
             StreamCommand::SetRightStick { x, y } => {
                 self.input.send(InputMsg::RightStick { x, y });
+                return;
+            }
+            StreamCommand::SendMouse(frame) => {
+                if self.native_input_allowed() {
+                    self.controller
+                        .input_queue()
+                        .lock()
+                        .enqueue_mouse_frame(frame);
+                }
+                return;
+            }
+            StreamCommand::SendKeyboard(frame) => {
+                if self.native_input_allowed() {
+                    self.controller
+                        .input_queue()
+                        .lock()
+                        .enqueue_keyboard_frame(frame);
+                }
                 return;
             }
             StreamCommand::SetTrigger { side, value } => {

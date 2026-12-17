@@ -2311,6 +2311,7 @@ pub enum SettingsSection {
     Profiles,
     Display,
     Controller,
+    MouseKeyboard,
     System,
     Storage,
     GamingMode,
@@ -2324,7 +2325,7 @@ pub enum SettingsSection {
     HomeScreen,
 }
 impl SettingsSection {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Network,
         Self::Bluetooth,
         Self::Streaming,
@@ -2332,6 +2333,7 @@ impl SettingsSection {
         Self::Profiles,
         Self::Display,
         Self::Controller,
+        Self::MouseKeyboard,
         Self::System,
         Self::Storage,
         Self::GamingMode,
@@ -2354,6 +2356,7 @@ impl SettingsSection {
             "Device",
             &[
                 Self::Controller,
+                Self::MouseKeyboard,
                 Self::Display,
                 Self::System,
                 Self::Accessibility,
@@ -2385,6 +2388,7 @@ impl SettingsSection {
             Self::Profiles => "Session profiles",
             Self::Display => "Display",
             Self::Controller => "Controller",
+            Self::MouseKeyboard => "Mouse & keyboard",
             Self::System => "Power & appearance",
             Self::Storage => "Storage",
             Self::GamingMode => "Gaming Mode",
@@ -2407,6 +2411,7 @@ impl SettingsSection {
             Self::Profiles => "Save, review and restore streaming setups",
             Self::Display => "Supported refresh modes and automatic restoration",
             Self::Controller => "Buttons, paddles and guide shortcuts",
+            Self::MouseKeyboard => "Play with a mouse and keyboard, and change the keys",
             Self::System => "Streaming power limits, brightness and fullscreen",
             Self::Storage => "Filesystem space and reviewed artwork cleanup",
             Self::GamingMode => "Start NexusOS in Bazzite Gaming Mode",
@@ -2429,6 +2434,7 @@ impl SettingsSection {
             Self::Profiles => Icon::Sliders,
             Self::Display => Icon::Monitor,
             Self::Controller => Icon::Gamepad,
+            Self::MouseKeyboard => Icon::Keyboard,
             Self::System => Icon::Battery,
             Self::Storage => Icon::Drive,
             Self::GamingMode => Icon::Tv,
@@ -3138,6 +3144,9 @@ pub fn settings(
                 changed = true;
             }
         }
+        if selected == SettingsSection::MouseKeyboard {
+            changed |= mouse_keyboard_settings(ui, dash, &mut s);
+        }
         if selected == SettingsSection::Display {
             info(ui, "Local image processing · stream quality is unchanged");
             for preset in crate::image_profiles::Preset::ALL {
@@ -3658,6 +3667,190 @@ pub fn settings(
 }
 
 /// Power limits to cycle through: "don't change", then common values in the device range.
+/// Mouse look speeds Settings cycles through.
+pub const MOUSE_SPEEDS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
+/// How long a key row waits for a key.
+pub const REBIND_WAIT_SECS: f64 = 6.0;
+
+/// Settings › Mouse & keyboard. Returns true when a setting changed.
+fn mouse_keyboard_settings(
+    ui: &mut Ui,
+    dash: &mut Dashboard,
+    s: &mut crate::state::AppSettings,
+) -> bool {
+    use nexus_input::mkb::{ACTIONS, KeyMap, MkbMode};
+    use nexus_proto::input::keys::display_name;
+    let mut changed = false;
+    let mut map = KeyMap::from_saved(&s.key_map);
+
+    // A key row is waiting: the next key, mouse button or wheel notch is its new key.
+    if let Some((action, since)) = dash.mkb_rebind {
+        let now = ui.input(|i| i.time);
+        let pressed = ui.input_mut(take_rebind_key);
+        match pressed {
+            Some(key) if map.rebind(action, key) => {
+                s.key_map = map.to_saved();
+                changed = true;
+                dash.mkb_rebind = None;
+            }
+            // F1 (the guide key) can't be bound: it cancels.
+            Some(_) => dash.mkb_rebind = None,
+            None if now - since > REBIND_WAIT_SECS => dash.mkb_rebind = None,
+            None => ui
+                .ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250)),
+        }
+    }
+
+    group_label(ui, "In games");
+    let mode = MkbMode::from_name(&s.mkb_mode);
+    for (choice, detail) in [
+        (
+            MkbMode::Auto,
+            "The real mouse and keyboard in cloud games that support them, a controller everywhere else.",
+        ),
+        (
+            MkbMode::Controller,
+            "Keys and the mouse always act as a controller, using the keys below.",
+        ),
+        (MkbMode::Off, "Only controllers play games."),
+    ] {
+        if option_row(ui, choice.label(), detail, mode == choice).clicked() && mode != choice {
+            s.mkb_mode = choice.as_str().into();
+            changed = true;
+        }
+    }
+    info(
+        ui,
+        "In a stream, click the game to hand it your mouse. F1 opens the guide and frees the mouse. Xbox Remote Play only takes a controller, so there keys and the mouse always act as one.",
+    );
+    if mode != MkbMode::Off {
+        group_label(ui, "Mouse as the right stick");
+        let speed = format!("{:.2}×", s.mouse_sensitivity)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned();
+        let speed = if speed.ends_with('×') {
+            speed
+        } else {
+            format!("{speed}×")
+        };
+        if cycle_row_desc(
+            ui,
+            "Look speed",
+            "How fast the mouse turns the camera when it acts as a controller.",
+            &speed,
+        )
+        .clicked()
+        {
+            let i = MOUSE_SPEEDS
+                .iter()
+                .position(|v| *v > s.mouse_sensitivity + 1e-6)
+                .unwrap_or(0);
+            s.mouse_sensitivity = MOUSE_SPEEDS[i];
+            changed = true;
+        }
+        if toggle_row(ui, "Invert mouse look", s.mouse_invert_y).clicked() {
+            s.mouse_invert_y = !s.mouse_invert_y;
+            changed = true;
+        }
+        group_label(ui, "Keys");
+        info(
+            ui,
+            "Select an action, then press the key or mouse button for it. F1 cancels. These keys apply whenever keys act as a controller.",
+        );
+        for action in ACTIONS {
+            let waiting = dash.mkb_rebind.map(|(a, _)| a) == Some(action.id);
+            let keys = map.keys_for(action.id);
+            let value = if waiting {
+                "Press a key…".to_owned()
+            } else if keys.is_empty() {
+                "Not set".to_owned()
+            } else {
+                keys.iter()
+                    .map(|k| display_name(k))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            if cycle_row(ui, action.label, &value).clicked() && dash.mkb_rebind.is_none() {
+                dash.mkb_rebind = Some((action.id, ui.input(|i| i.time)));
+            }
+        }
+        if !map.is_default() && row_button(ui, "Reset keys to default", Icon::Refresh).clicked() {
+            map = KeyMap::default();
+            s.key_map = map.to_saved();
+            dash.mkb_rebind = None;
+            changed = true;
+        }
+    }
+    if let Some((action, _)) = dash.mkb_rebind {
+        rebind_overlay(ui, nexus_input::mkb::action_label(action).unwrap_or(action));
+    }
+    changed
+}
+
+/// Takes the first key press, mouse button press or wheel notch out of the frame's
+/// input, by key-map name.
+fn take_rebind_key(input: &mut egui::InputState) -> Option<&'static str> {
+    let mut found = None;
+    input.events.retain(|event| {
+        if found.is_some() {
+            return true;
+        }
+        found = match event {
+            egui::Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat: false,
+                ..
+            } => Some(crate::ui::stream_view::key_name(*key, *physical_key)),
+            egui::Event::PointerButton {
+                button,
+                pressed: true,
+                ..
+            } => Some(crate::ui::stream_view::mouse_button_name(*button)),
+            egui::Event::MouseWheel { delta, .. } if delta.y > 0.0 => Some("WheelUp"),
+            egui::Event::MouseWheel { delta, .. } if delta.y < 0.0 => Some("WheelDown"),
+            _ => return true,
+        };
+        false
+    });
+    found
+}
+
+/// Covers the screen while a key row waits, so the click that sets a mouse button
+/// doesn't also press a row.
+fn rebind_overlay(ui: &mut Ui, action: &str) {
+    let screen = ui.ctx().content_rect();
+    egui::Area::new(egui::Id::unique("nexus-mkb-rebind"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ui.ctx(), |ui| {
+            let response = ui.allocate_rect(screen, egui::Sense::click());
+            ui.painter()
+                .rect_filled(screen, 0.0, Color32::from_black_alpha(170));
+            let text = format!("Press the key or mouse button for {action}");
+            ui.painter().text(
+                screen.center() - vec2(0.0, 14.0),
+                Align2::CENTER_CENTER,
+                text,
+                style::font(22.0),
+                TEXT,
+            );
+            ui.painter().text(
+                screen.center() + vec2(0.0, 22.0),
+                Align2::CENTER_CENTER,
+                "F1 cancels",
+                style::font(15.0),
+                TEXT_DIM,
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Label, true, "Waiting for a key")
+            });
+        });
+}
+
 fn tdp_choices(tdp: &nexus_platform::perf::TdpLimits) -> Vec<u32> {
     let mut v = vec![0];
     for w in [6, 8, 10, 12, 15, 18, 20, 25, 30, 35] {

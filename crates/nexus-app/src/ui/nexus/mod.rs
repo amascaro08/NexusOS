@@ -277,6 +277,8 @@ pub struct Dashboard {
     /// Page transitions: the shown page's identity and when it appeared.
     view_key: u64,
     view_since: f64,
+    /// Settings › Mouse & keyboard: the action waiting for a key, and since when.
+    pub mkb_rebind: Option<(&'static str, f64)>,
 }
 
 impl Default for Dashboard {
@@ -286,6 +288,13 @@ impl Default for Dashboard {
 }
 
 impl Dashboard {
+    /// Settings › Mouse & keyboard is waiting for a key: the next key or mouse button
+    /// belongs to it, not to menu navigation.
+    pub fn mkb_listening(&self) -> bool {
+        self.mkb_rebind.is_some()
+            && self.settings_section == Some(screens::SettingsSection::MouseKeyboard)
+    }
+
     pub fn new() -> Self {
         Self {
             tab: Tab::Home,
@@ -323,6 +332,7 @@ impl Dashboard {
             social_asked: Default::default(),
             view_key: 0,
             view_since: f64::NEG_INFINITY,
+            mkb_rebind: None,
         }
     }
 
@@ -558,6 +568,7 @@ impl Dashboard {
             self.focus_memory.insert(Tab::Settings, id);
         }
         self.settings_section = Some(section);
+        self.mkb_rebind = None;
         self.capture_ui.reset();
         self.bluetooth_forget = None;
         self.bluetooth_power_off = None;

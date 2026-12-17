@@ -57,6 +57,7 @@ pub enum Icon {
     Tv,
     Trophy,
     Resume,
+    Keyboard,
 }
 
 /// Paints `icon` centred in `rect` (the shorter side is the icon size).
@@ -300,6 +301,16 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_stroke(c, 8.0 * s, stroke);
             line(p(4.0, 12.0), p(20.0, 12.0));
             painter.add(Shape::ellipse_stroke(c, vec2(3.6, 8.0) * s, stroke));
+        }
+        Icon::Keyboard => {
+            rrect(r(2.5, 6.5, 21.5, 17.5), 2.0);
+            for y in [9.5, 12.0] {
+                for x in [6.0, 9.33, 12.67, 16.0] {
+                    painter.circle_filled(p(x + 0.0, y), 0.9 * s, color);
+                }
+                painter.circle_filled(p(19.0, y), 0.9 * s, color);
+            }
+            line(p(7.5, 14.8), p(16.5, 14.8));
         }
         Icon::Monitor => {
             rrect(r(3.5, 4.5, 20.5, 16.0), 2.0);

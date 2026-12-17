@@ -26,14 +26,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Color32, ColorImage, CornerRadius, EventFilter, Id, Key, KeyboardShortcut, Modifiers, Rect,
-    Response, Role, Sense, TextureHandle, TextureOptions, Vec2, ViewportCommand, WidgetInfo, pos2,
-    vec2,
+    Color32, ColorImage, CornerRadius, CursorGrab, EventFilter, Id, Key, KeyboardShortcut,
+    Modifiers, PointerButton, Rect, Response, Role, Sense, TextureHandle, TextureOptions, Vec2,
+    ViewportCommand, WidgetInfo, pos2, vec2,
 };
 use egui_wgpu::CallbackTrait;
 use nexus_gpu::{UpscalePolicy, Upscaler, VideoRenderer, VideoTexture};
-use nexus_input::keyboard::{KeyAction, key_action, left_stick_from_keys};
+use nexus_input::mkb::{GUIDE_KEY, KeyMap, MkbController, MkbMode, MkbOutput, MouseLook};
 use nexus_media::{ColorInfo, Frame};
+use nexus_proto::input::keys::vk_from_name;
+use nexus_proto::input::models::{KeyboardFrame, MouseFrame};
 use parking_lot::RwLock;
 use tracing::{info, warn};
 
@@ -41,9 +43,7 @@ use super::hud::StreamHud;
 use super::icons;
 use super::kit;
 use super::widgets::{self, ArtworkKind, ArtworkSource, artwork_request_width, aspect_fill_uv};
-use crate::state::{
-    AppSettings, StreamCommand, StreamHandle, StreamSnapshot, TriggerSide, VideoSource,
-};
+use crate::state::{AppSettings, StreamCommand, StreamHandle, StreamSnapshot, VideoSource};
 use crate::theme;
 
 const LOG: &str = "Video";
@@ -66,7 +66,13 @@ const HERO_OPACITY: f32 = 0.55;
 /// with `SetOutput`; size/upscale changes go out immediately.
 const OUTPUT_REPORT_INTERVAL_SECS: f64 = 0.5;
 /// The text shown next to the HUD toggle when no physical controller is connected.
-pub const KEYBOARD_HINT: &str = "Keyboard · WASD / R F triggers";
+pub const KEYBOARD_HINT: &str = "Keyboard and mouse as a controller · F1 guide";
+/// NexusOS: the same chip when the game takes the real mouse and keyboard.
+pub const NATIVE_MKB_HINT: &str = "Mouse and keyboard · F1 guide";
+/// NexusOS: the chip when mouse and keyboard are off in Settings.
+pub const KEYBOARD_OFF_HINT: &str = "Mouse and keyboard off";
+/// NexusOS: the pill that says how to hand the mouse to the game.
+pub const CAPTURE_HINT_TEXT: &str = "Click the game to play with your mouse · F1 frees it";
 /// Accessible labels (`RoundIcon.label`), also what the tests query.
 pub const CLOSE_LABEL: &str = "Close stream";
 pub const HUD_LABEL: &str = "Performance overlay";
@@ -712,74 +718,140 @@ enum GpuStep {
     FallBack,
 }
 
-// ----------------------------------------------------------------------------- keyboard
+// ----------------------------------------------------------------------------- keyboard and mouse
 
-/// `StreamView.keyName(event)`: the QML spelling of an egui key, `None` for keys the
-/// table does not know. Named keys as Qt spells them, letters upper-cased.
-pub fn qml_key_name(key: Key) -> Option<&'static str> {
-    Some(match key {
-        Key::Space => "Space",
-        Key::Enter => "Return",
-        Key::Escape => "Escape",
-        Key::Backspace => "Backspace",
-        Key::ArrowLeft => "Left",
-        Key::ArrowRight => "Right",
-        Key::ArrowUp => "Up",
-        Key::ArrowDown => "Down",
-        Key::ShiftLeft | Key::ShiftRight => "Shift",
-        Key::ControlLeft | Key::ControlRight => "Control",
-        Key::Tab => "Tab",
-        Key::Q => "Q",
-        Key::E => "E",
-        Key::Z => "Z",
-        Key::C => "C",
-        Key::M => "M",
-        Key::R => "R",
-        Key::F => "F",
-        Key::W => "W",
-        Key::A => "A",
-        Key::S => "S",
-        Key::D => "D",
-        _ => return None,
-    })
+/// NexusOS: the key-map name of a key event. The physical key comes first, so the
+/// default WASD layout stays in place on other keyboard layouts; the logical key covers
+/// keys egui reports no physical key for.
+pub fn key_name(key: Key, physical_key: Option<Key>) -> &'static str {
+    physical_key.unwrap_or(key).name()
 }
 
-/// A translated key event: the QML key name and whether it went down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct KeyEvent {
-    name: &'static str,
-    pressed: bool,
+/// The key-map name of a mouse button.
+pub fn mouse_button_name(button: PointerButton) -> &'static str {
+    match button {
+        PointerButton::Primary => "MouseLeft",
+        PointerButton::Secondary => "MouseRight",
+        PointerButton::Middle => "MouseMiddle",
+        PointerButton::Extra1 => "MouseBack",
+        PointerButton::Extra2 => "MouseForward",
+    }
 }
 
-/// Pulls the stream view's keys out of egui's input (so egui never sees them) and returns
-/// them in order. Key repeats are dropped but still consumed. `physical_key` is the
-/// fallback for keys without a logical mapping (the modifier keys).
-fn take_key_events(input: &mut egui::InputState) -> Vec<KeyEvent> {
+/// The protocol's mouse-button bit for a key-map mouse name.
+fn mouse_button_bit(name: &str) -> u8 {
+    use nexus_proto::input::models::mouse_buttons;
+    match name {
+        "MouseLeft" => mouse_buttons::LEFT,
+        "MouseRight" => mouse_buttons::RIGHT,
+        "MouseMiddle" => mouse_buttons::MIDDLE,
+        "MouseBack" => mouse_buttons::BACK,
+        "MouseForward" => mouse_buttons::FORWARD,
+        _ => 0,
+    }
+}
+
+/// Pixels of a pixel-based scroll that count as one wheel notch.
+const PIXELS_PER_NOTCH: f32 = 50.0;
+
+/// A translated input event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum InputEvent {
+    Key {
+        name: &'static str,
+        pressed: bool,
+        repeat: bool,
+    },
+    Button {
+        name: &'static str,
+        pressed: bool,
+    },
+    /// Wheel notches, positive up.
+    Wheel(f32),
+    /// Raw mouse movement, x right and y down.
+    Motion(f32, f32),
+}
+
+/// Pulls the game's input out of egui's (so menus never see it) and returns it in order:
+/// keys `wants_key` accepts plus the guide key, and, while `take_mouse`, mouse buttons,
+/// the wheel and raw mouse movement.
+fn take_input_events(
+    input: &mut egui::InputState,
+    take_mouse: bool,
+    wants_key: impl Fn(&str) -> bool,
+) -> Vec<InputEvent> {
     let mut taken = Vec::new();
-    input.events.retain(|event| {
-        let egui::Event::Key {
+    input.events.retain(|event| match event {
+        egui::Event::Key {
             key,
             physical_key,
             pressed,
             repeat,
             ..
-        } = event
-        else {
-            return true;
-        };
-        let name = qml_key_name(*key).or_else(|| physical_key.and_then(qml_key_name));
-        let Some(name) = name.filter(|n| key_action(n).is_some()) else {
-            return true;
-        };
-        if !(*pressed && *repeat) {
-            taken.push(KeyEvent {
+        } => {
+            let name = key_name(*key, *physical_key);
+            if name != GUIDE_KEY && !wants_key(name) {
+                return true;
+            }
+            taken.push(InputEvent::Key {
                 name,
                 pressed: *pressed,
+                repeat: *repeat,
             });
+            false
         }
-        false
+        egui::Event::PointerButton {
+            button, pressed, ..
+        } if take_mouse => {
+            taken.push(InputEvent::Button {
+                name: mouse_button_name(*button),
+                pressed: *pressed,
+            });
+            false
+        }
+        egui::Event::MouseWheel { unit, delta, .. } if take_mouse => {
+            let notches = match unit {
+                egui::MouseWheelUnit::Point => delta.y / PIXELS_PER_NOTCH,
+                egui::MouseWheelUnit::Line => delta.y,
+                egui::MouseWheelUnit::Page => delta.y * 3.0,
+            };
+            taken.push(InputEvent::Wheel(notches));
+            false
+        }
+        egui::Event::MouseMoved(delta) if take_mouse => {
+            taken.push(InputEvent::Motion(delta.x, delta.y));
+            false
+        }
+        _ => true,
     });
     taken
+}
+
+/// The mouse and keyboard settings the view last applied.
+#[derive(Debug, Clone, PartialEq)]
+struct MkbConfig {
+    mode: MkbMode,
+    sensitivity: f64,
+    invert_y: bool,
+    key_map: std::collections::BTreeMap<String, String>,
+}
+
+impl MkbConfig {
+    fn from_settings(settings: &AppSettings) -> Self {
+        Self {
+            mode: MkbMode::from_name(&settings.mkb_mode),
+            sensitivity: settings.mouse_sensitivity,
+            invert_y: settings.mouse_invert_y,
+            key_map: settings.key_map.clone(),
+        }
+    }
+
+    fn controller(&self) -> (KeyMap, MouseLook) {
+        (
+            KeyMap::from_saved(&self.key_map),
+            MouseLook::new(self.sensitivity as f32, self.invert_y),
+        )
+    }
 }
 
 // ----------------------------------------------------------------------------- view
@@ -812,8 +884,23 @@ pub struct StreamView {
     /// egui time at which the hide timer (re)started.
     controls_since: f64,
     was_connected: bool,
-    /// `root.pressedKeys`: held WASD keys, by QML name.
-    pressed_keys: BTreeSet<&'static str>,
+    /// NexusOS: keys and the mouse as a virtual controller.
+    mkb: MkbController,
+    /// The mouse and keyboard settings `mkb` was built from.
+    mkb_config: MkbConfig,
+    /// The game lists native mouse and keyboard support (set by the app each frame).
+    title_supports_mkb: bool,
+    /// Whether the last frame sent native mouse and keyboard input.
+    native_mkb: bool,
+    /// The mouse is captured for the game (hidden and locked to the window).
+    captured: bool,
+    /// Native mode: held mouse buttons and keys, so they can be let go of.
+    native_buttons: u8,
+    native_keys: BTreeSet<u8>,
+    /// Native mode: sub-count mouse movement carried to the next frame.
+    native_motion_rest: (f32, f32),
+    /// The guide key was pressed; the app opens the guide.
+    guide_requested: bool,
     /// `root.inputFocused` as last reported; `None` before the first frame
     /// (`Component.onCompleted` has not run yet).
     input_focused: Option<bool>,
@@ -832,6 +919,8 @@ impl StreamView {
         video: VideoSource,
         settings: Arc<RwLock<AppSettings>>,
     ) -> Self {
+        let mkb_config = MkbConfig::from_settings(&settings.read());
+        let (mkb_map, mkb_look) = mkb_config.controller();
         Self {
             hud: StreamHud::new(stream.clone()),
             stream,
@@ -844,7 +933,15 @@ impl StreamView {
             show_controls: true,
             controls_since: 0.0,
             was_connected: false,
-            pressed_keys: BTreeSet::new(),
+            mkb: MkbController::new(mkb_map, mkb_look),
+            mkb_config,
+            title_supports_mkb: false,
+            native_mkb: false,
+            captured: false,
+            native_buttons: 0,
+            native_keys: BTreeSet::new(),
+            native_motion_rest: (0.0, 0.0),
+            guide_requested: false,
             input_focused: None,
             overlay: false,
             last_frame: None,
@@ -922,7 +1019,11 @@ impl StreamView {
         self.hud.reset();
         self.show_controls = true;
         self.was_connected = false;
-        self.pressed_keys.clear();
+        self.forget_mkb();
+        self.captured = false;
+        self.title_supports_mkb = false;
+        self.native_mkb = false;
+        self.guide_requested = false;
         self.input_focused = None;
         self.overlay = false;
         self.last_frame = None;
@@ -947,8 +1048,9 @@ impl StreamView {
         self.overlay = open;
         if open {
             self.stream.send(StreamCommand::SetInputFocused(false));
+            self.release_mkb();
             self.stream.send(StreamCommand::ReleaseAll);
-            self.pressed_keys.clear();
+            self.set_capture(ctx, false);
             ctx.memory_mut(|m| {
                 let id = self.surface_id();
                 if m.has_focus(id) {
@@ -962,6 +1064,26 @@ impl StreamView {
 
     pub fn overlay(&self) -> bool {
         self.overlay
+    }
+
+    /// NexusOS: whether the game in this stream lists native mouse and keyboard support.
+    pub fn set_title_supports_mkb(&mut self, supports: bool) {
+        self.title_supports_mkb = supports;
+    }
+
+    /// NexusOS: the mouse is captured for the game.
+    pub fn mouse_captured(&self) -> bool {
+        self.captured
+    }
+
+    /// NexusOS: the game gets native mouse and keyboard input.
+    pub fn native_mkb(&self) -> bool {
+        self.native_mkb
+    }
+
+    /// NexusOS: true once after the guide key (F1) was pressed in the stream.
+    pub fn take_guide_request(&mut self) -> bool {
+        std::mem::take(&mut self.guide_requested)
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, artwork: &dyn ArtworkSource) {
@@ -985,10 +1107,14 @@ impl StreamView {
             self.stream
                 .send(StreamCommand::SetHudEnabled(!snapshot.hud_enabled));
         }
-        if connected && self.input_focused() {
-            self.handle_keyboard(&ctx);
-        } else if !connected {
-            self.pressed_keys.clear();
+        self.update_mkb_config(&settings, &snapshot);
+        if connected && self.input_focused() && self.mkb_config.mode.enabled() {
+            self.handle_input(&ctx, now);
+        } else {
+            if !connected {
+                self.forget_mkb();
+            }
+            self.set_capture(&ctx, false);
         }
 
         // Timer { running: stream.connected && root.showControls }.
@@ -1020,9 +1146,31 @@ impl StreamView {
         // controls. Added before the buttons so they win the hit test.
         let surface = ui.interact(area, self.surface_id(), Sense::click());
         surface.widget_info(|| WidgetInfo::labeled(Role::Group, true, SURFACE_LABEL));
+        let mouse_ready = connected
+            && self.mkb_config.mode.enabled()
+            && self.input_focused()
+            && !ctx.input(|i| i.any_touches());
+        // NexusOS: with the mouse free, moving it brings the controls back (a click
+        // would hand it to the game).
+        if mouse_ready
+            && !self.captured
+            && surface.hovered()
+            && ctx.input(|i| i.pointer.delta() != Vec2::ZERO)
+        {
+            if !self.show_controls {
+                self.show_controls = true;
+            }
+            self.controls_since = now;
+        }
         if surface.clicked() {
             self.request_activate(&ctx);
-            if connected {
+            if mouse_ready {
+                // NexusOS: the click hands the mouse to the game; F1 takes it back.
+                if !self.captured {
+                    self.set_capture(&ctx, true);
+                    self.show_controls = false;
+                }
+            } else if connected {
                 self.show_controls = !self.show_controls;
                 if self.show_controls {
                     self.controls_since = now;
@@ -1040,6 +1188,12 @@ impl StreamView {
 
         if connected && !self.input_focused() {
             self.show_focus_hint(ui, area, &ctx);
+        } else if connected
+            && self.show_controls
+            && !self.captured
+            && self.mkb_config.mode.enabled()
+        {
+            self.show_capture_hint(ui, area);
         }
     }
 
@@ -1093,56 +1247,182 @@ impl StreamView {
             // Component.onCompleted: requestActivate(); forceActiveFocus().
             self.request_activate(ctx);
         } else {
-            self.pressed_keys.clear();
+            self.forget_mkb();
+            self.set_capture(ctx, false);
             if !first {
                 self.stream.send(StreamCommand::ReleaseAll);
             }
         }
     }
 
-    /// `Keys.onPressed` / `Keys.onReleased`.
-    fn handle_keyboard(&mut self, ctx: &egui::Context) {
-        let events = ctx.input_mut(take_key_events);
-        for event in events {
-            match key_action(event.name) {
-                Some(KeyAction::Button("left-trigger")) => {
-                    self.stream.send(StreamCommand::SetTrigger {
-                        side: TriggerSide::Left,
-                        value: if event.pressed { 1.0 } else { 0.0 },
-                    });
-                }
-                Some(KeyAction::Button("right-trigger")) => {
-                    self.stream.send(StreamCommand::SetTrigger {
-                        side: TriggerSide::Right,
-                        value: if event.pressed { 1.0 } else { 0.0 },
-                    });
-                }
-                Some(KeyAction::Button(name)) => {
-                    self.stream.send(StreamCommand::SetKey {
-                        name: name.to_string(),
-                        pressed: event.pressed,
-                    });
-                }
-                Some(KeyAction::LeftStick(_)) => {
-                    if event.pressed {
-                        self.pressed_keys.insert(event.name);
-                    } else {
-                        self.pressed_keys.remove(event.name);
-                    }
-                    self.update_left_stick();
-                }
-                None => {}
-            }
+    /// NexusOS: rebuilds the virtual controller when the mouse and keyboard settings
+    /// change, and lets go of everything when the stream switches between native and
+    /// controller input.
+    fn update_mkb_config(&mut self, settings: &AppSettings, snapshot: &StreamSnapshot) {
+        let config = MkbConfig::from_settings(settings);
+        if config != self.mkb_config {
+            let (map, look) = config.controller();
+            let mut out = Vec::new();
+            self.mkb.configure(map, look, &mut out);
+            self.send_mkb(out);
+            self.mkb_config = config;
+        }
+        let native = self.mkb_config.mode.native_for(
+            !snapshot.is_home && !snapshot.is_pc,
+            self.title_supports_mkb,
+        );
+        if native != self.native_mkb {
+            self.release_mkb();
+            self.native_mkb = native;
         }
     }
 
-    /// `updateLeftStick()`: the summed deflection of every held WASD key (y up).
-    fn update_left_stick(&self) {
-        let stick = left_stick_from_keys(self.pressed_keys.iter().copied());
-        self.stream.send(StreamCommand::SetLeftStick {
-            x: f64::from(stick.x),
-            y: f64::from(stick.y),
+    /// NexusOS: hides the pointer and locks it to the window for the game, or gives it
+    /// back. Locked is tried after confined: X11 can't lock and keeps the confinement.
+    fn set_capture(&mut self, ctx: &egui::Context, capture: bool) {
+        if self.captured == capture {
+            return;
+        }
+        self.captured = capture;
+        if capture {
+            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(CursorGrab::Confined));
+            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(CursorGrab::Locked));
+            ctx.send_viewport_cmd(ViewportCommand::CursorVisible(false));
+        } else {
+            self.release_mkb();
+            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(CursorGrab::None));
+            ctx.send_viewport_cmd(ViewportCommand::CursorVisible(true));
+        }
+    }
+
+    /// `Keys.onPressed` / `Keys.onReleased`, plus the mouse while it is captured: native
+    /// reports for games that support mouse and keyboard, the virtual controller for the
+    /// rest. F1 asks for the guide instead.
+    fn handle_input(&mut self, ctx: &egui::Context, now: f64) {
+        let native = self.native_mkb;
+        let mkb = &self.mkb;
+        let events = ctx.input_mut(|i| {
+            take_input_events(i, self.captured, |name| {
+                if native {
+                    vk_from_name(name).is_some()
+                } else {
+                    mkb.binds(name)
+                }
+            })
         });
+        let mut out = Vec::new();
+        let mut mouse = MouseFrame::default();
+        let mut mouse_changed = false;
+        let mut motion = self.native_motion_rest;
+        for event in events {
+            match event {
+                InputEvent::Key {
+                    name: GUIDE_KEY,
+                    pressed,
+                    repeat,
+                } => {
+                    if pressed && !repeat {
+                        self.guide_requested = true;
+                    }
+                }
+                InputEvent::Key { repeat: true, .. } => {}
+                InputEvent::Key { name, pressed, .. } if native => {
+                    if let Some(vkey) = vk_from_name(name) {
+                        let changed = if pressed {
+                            self.native_keys.insert(vkey)
+                        } else {
+                            self.native_keys.remove(&vkey)
+                        };
+                        if changed {
+                            self.stream
+                                .send(StreamCommand::SendKeyboard(KeyboardFrame { vkey, pressed }));
+                        }
+                    }
+                }
+                InputEvent::Key { name, pressed, .. } => self.mkb.key(name, pressed, &mut out),
+                InputEvent::Button { name, pressed } if native => {
+                    let bit = mouse_button_bit(name);
+                    if pressed {
+                        self.native_buttons |= bit;
+                    } else {
+                        self.native_buttons &= !bit;
+                    }
+                    mouse_changed = true;
+                }
+                InputEvent::Button { name, pressed } => self.mkb.key(name, pressed, &mut out),
+                InputEvent::Wheel(notches) if native => {
+                    mouse.wheel_y +=
+                        (notches * nexus_proto::input::models::WHEEL_DELTA as f32).round() as i32;
+                    mouse_changed = true;
+                }
+                InputEvent::Wheel(notches) => self.mkb.wheel(notches, now, &mut out),
+                InputEvent::Motion(dx, dy) if native => {
+                    motion.0 += dx;
+                    motion.1 += dy;
+                    mouse_changed = true;
+                }
+                InputEvent::Motion(dx, dy) => self.mkb.mouse_motion(dx, dy),
+            }
+        }
+        if native {
+            if mouse_changed {
+                mouse.dx = motion.0.trunc() as i32;
+                mouse.dy = motion.1.trunc() as i32;
+                self.native_motion_rest = (motion.0.fract(), motion.1.fract());
+                mouse.buttons = self.native_buttons;
+                self.stream.send(StreamCommand::SendMouse(mouse));
+            }
+        } else if self.mkb.tick(now, &mut out) {
+            ctx.request_repaint();
+        }
+        self.send_mkb(out);
+    }
+
+    fn send_mkb(&self, out: Vec<MkbOutput>) {
+        for output in out {
+            self.stream.send(match output {
+                MkbOutput::Button { name, pressed } => StreamCommand::SetKey {
+                    name: name.to_owned(),
+                    pressed,
+                },
+                MkbOutput::LeftStick(v) => StreamCommand::SetLeftStick {
+                    x: f64::from(v.x),
+                    y: f64::from(v.y),
+                },
+                MkbOutput::RightStick(v) => StreamCommand::SetRightStick {
+                    x: f64::from(v.x),
+                    y: f64::from(v.y),
+                },
+            });
+        }
+    }
+
+    /// Lets go of every held key, button and stick, telling the console.
+    fn release_mkb(&mut self) {
+        let mut out = Vec::new();
+        self.mkb.release_all(&mut out);
+        self.send_mkb(out);
+        for vkey in std::mem::take(&mut self.native_keys) {
+            self.stream.send(StreamCommand::SendKeyboard(KeyboardFrame {
+                vkey,
+                pressed: false,
+            }));
+        }
+        if std::mem::take(&mut self.native_buttons) != 0 {
+            self.stream
+                .send(StreamCommand::SendMouse(MouseFrame::default()));
+        }
+        self.native_motion_rest = (0.0, 0.0);
+    }
+
+    /// Forgets held input without telling the console (it was released another way, or
+    /// the stream is gone).
+    fn forget_mkb(&mut self) {
+        let mut out = Vec::new();
+        self.mkb.release_all(&mut out);
+        self.native_keys.clear();
+        self.native_buttons = 0;
+        self.native_motion_rest = (0.0, 0.0);
     }
 
     /// `MetalVideoItem::updatePaintNode`: latest frame → renderer → letterboxed image, and
@@ -1462,7 +1742,8 @@ impl StreamView {
         );
         if icon_at(ui, close_rect, icons::Icon::Close, CLOSE_LABEL, false).clicked() {
             // onCloseRequested: stream.input.releaseAll(); Main.qml: stream.stopStreaming().
-            self.pressed_keys.clear();
+            self.release_mkb();
+            self.set_capture(ctx, false);
             self.stream.send(StreamCommand::ReleaseAll);
             self.stream.send(StreamCommand::StopStreaming);
         }
@@ -1489,6 +1770,10 @@ impl StreamView {
 
         let (controller_text, controller_color) = if s.controller_connected {
             (s.controller_name.as_str(), theme::ACCENT)
+        } else if !self.mkb_config.mode.enabled() {
+            (KEYBOARD_OFF_HINT, theme::TEXT_SECONDARY)
+        } else if self.native_mkb {
+            (NATIVE_MKB_HINT, theme::TEXT_SECONDARY)
         } else {
             (KEYBOARD_HINT, theme::TEXT_SECONDARY)
         };
@@ -1550,6 +1835,35 @@ impl StreamView {
                 label_rect(ui, rect, self.id.with("title"), &s.title_name);
             }
         }
+    }
+
+    /// NexusOS: the "Click the game to play with your mouse" pill, at the bottom so it
+    /// stays clear of the controls. Not clickable: the click goes to the surface.
+    fn show_capture_hint(&self, ui: &mut egui::Ui, area: Rect) {
+        let galley = ui.painter().layout_no_wrap(
+            CAPTURE_HINT_TEXT.to_string(),
+            theme::font(theme::FONT_SMALL),
+            theme::TEXT_PRIMARY,
+        );
+        let size = vec2(galley.size().x + HINT_PADDING, HINT_HEIGHT);
+        let rect = Rect::from_min_size(
+            pos2(
+                area.center().x - size.x / 2.0,
+                area.max.y - HINT_TOP - size.y / 2.0,
+            ),
+            size,
+        );
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same((HINT_HEIGHT / 2.0) as u8),
+            Color32::from_black_alpha(180),
+        );
+        ui.painter().galley(
+            rect.center() - galley.size() / 2.0,
+            galley,
+            theme::TEXT_PRIMARY,
+        );
+        label_rect(ui, rect, self.id.with("capture-hint"), CAPTURE_HINT_TEXT);
     }
 
     /// The "Click to enable controls" pill (`z: 3`).
@@ -1766,6 +2080,36 @@ mod tests {
         assert!(view.input_focused());
     }
 
+    fn set_key(name: &str, pressed: bool) -> StreamCommand {
+        StreamCommand::SetKey {
+            name: name.into(),
+            pressed,
+        }
+    }
+
+    fn fixture_with(initial: StreamSnapshot, edit: impl FnOnce(&mut AppSettings)) -> Fixture {
+        let mut settings = AppSettings::default();
+        edit(&mut settings);
+        let (handle, snapshot, rx) = Handle::new(initial);
+        let (writer, reader) = FrameMailbox::open();
+        let video: VideoSource = Arc::new(parking_lot::Mutex::new(reader));
+        Fixture {
+            view: StreamView::new(handle, video, Arc::new(RwLock::new(settings))),
+            snapshot,
+            rx,
+            writer,
+        }
+    }
+
+    fn mouse_button(button: PointerButton, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: pos2(640.0, 360.0),
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
     #[test]
     fn key_press_sends_set_key_and_release() {
         let Fixture { mut view, rx, .. } = fixture(connected());
@@ -1775,55 +2119,37 @@ mod tests {
 
         h.key_down(Key::Space);
         h.step();
-        assert_eq!(
-            drain(&rx),
-            [StreamCommand::SetKey {
-                name: "a".into(),
-                pressed: true
-            }]
-        );
+        assert_eq!(drain(&rx), [set_key("a", true)]);
         h.key_up(Key::Space);
         h.step();
-        assert_eq!(
-            drain(&rx),
-            [StreamCommand::SetKey {
-                name: "a".into(),
-                pressed: false
-            }]
-        );
+        assert_eq!(drain(&rx), [set_key("a", false)]);
 
-        // The rest of the README table, one press each.
+        // The rest of the default keys, one press each.
         for (key, name) in [
             (Key::Enter, "a"),
-            (Key::Escape, "b"),
+            (Key::ControlLeft, "b"),
+            (Key::C, "b"),
             (Key::Backspace, "b"),
-            (Key::Q, "x"),
-            (Key::E, "y"),
+            (Key::R, "x"),
+            (Key::E, "x"),
+            (Key::Num1, "y"),
+            (Key::Q, "left-shoulder"),
+            (Key::F, "right-shoulder"),
+            (Key::ShiftLeft, "left-thumb"),
+            (Key::V, "right-thumb"),
+            (Key::Escape, "menu"),
+            (Key::Tab, "view"),
+            (Key::M, "view"),
             (Key::ArrowLeft, "dpad-left"),
             (Key::ArrowRight, "dpad-right"),
             (Key::ArrowUp, "dpad-up"),
             (Key::ArrowDown, "dpad-down"),
-            (Key::Z, "left-shoulder"),
-            (Key::C, "right-shoulder"),
-            (Key::ShiftLeft, "left-thumb"),
-            (Key::ControlRight, "right-thumb"),
-            (Key::Tab, "menu"),
-            (Key::M, "view"),
         ] {
             h.key_press(key);
             h.step();
             assert_eq!(
                 drain(&rx),
-                [
-                    StreamCommand::SetKey {
-                        name: name.into(),
-                        pressed: true
-                    },
-                    StreamCommand::SetKey {
-                        name: name.into(),
-                        pressed: false
-                    }
-                ],
+                [set_key(name, true), set_key(name, false)],
                 "{key:?}"
             );
         }
@@ -1844,46 +2170,25 @@ mod tests {
             modifiers: egui::Modifiers::SHIFT,
         });
         h.step();
-        assert_eq!(
-            drain(&rx),
-            [StreamCommand::SetKey {
-                name: "left-thumb".into(),
-                pressed: true
-            }]
-        );
+        assert_eq!(drain(&rx), [set_key("left-thumb", true)]);
     }
 
     #[test]
-    fn r_and_f_drive_the_triggers() {
+    fn two_keys_on_one_button_hold_it_until_both_are_up() {
         let Fixture { mut view, rx, .. } = fixture(connected());
         let mut h = harness(&mut view);
         h.run();
         drain(&rx);
-        h.key_down(Key::R);
+        h.key_down(Key::Space);
+        h.key_down(Key::Enter);
         h.step();
-        assert_eq!(
-            drain(&rx),
-            [StreamCommand::SetTrigger {
-                side: TriggerSide::Left,
-                value: 1.0
-            }]
-        );
-        h.key_up(Key::R);
-        h.key_down(Key::F);
+        assert_eq!(drain(&rx), [set_key("a", true)]);
+        h.key_up(Key::Space);
         h.step();
-        assert_eq!(
-            drain(&rx),
-            [
-                StreamCommand::SetTrigger {
-                    side: TriggerSide::Left,
-                    value: 0.0
-                },
-                StreamCommand::SetTrigger {
-                    side: TriggerSide::Right,
-                    value: 1.0
-                }
-            ]
-        );
+        assert!(drain(&rx).is_empty(), "Enter still holds A");
+        h.key_up(Key::Enter);
+        h.step();
+        assert_eq!(drain(&rx), [set_key("a", false)]);
     }
 
     #[test]
@@ -1898,7 +2203,15 @@ mod tests {
         assert_eq!(drain(&rx), [StreamCommand::SetLeftStick { x: 0.0, y: 1.0 }]);
         h.key_down(Key::D);
         h.step();
-        assert_eq!(drain(&rx), [StreamCommand::SetLeftStick { x: 1.0, y: 1.0 }]);
+        // A diagonal stays inside the stick's circle, like a real stick.
+        let diagonal = f64::from(std::f32::consts::FRAC_1_SQRT_2);
+        assert_eq!(
+            drain(&rx),
+            [StreamCommand::SetLeftStick {
+                x: diagonal,
+                y: diagonal
+            }]
+        );
         h.key_down(Key::S);
         h.step();
         assert_eq!(drain(&rx), [StreamCommand::SetLeftStick { x: 1.0, y: 0.0 }]);
@@ -1908,7 +2221,10 @@ mod tests {
         assert_eq!(
             drain(&rx),
             [
-                StreamCommand::SetLeftStick { x: 1.0, y: -1.0 },
+                StreamCommand::SetLeftStick {
+                    x: diagonal,
+                    y: -diagonal
+                },
                 StreamCommand::SetLeftStick { x: 0.0, y: -1.0 }
             ]
         );
@@ -1932,10 +2248,7 @@ mod tests {
         h.step();
         assert_eq!(
             drain(&rx),
-            [StreamCommand::SetKey {
-                name: "a".into(),
-                pressed: true
-            }],
+            [set_key("a", true)],
             "one press, no repeats, nothing for unmapped keys"
         );
     }
@@ -1964,29 +2277,227 @@ mod tests {
         h.key_press(Key::Tab);
         h.key_press(Key::Space);
         h.key_press(Key::P);
+        h.key_press(Key::F1);
         h.step();
         assert_eq!(*seen.lock(), [Key::P], "only the unmapped key reaches egui");
         assert_eq!(
             drain(&rx),
             [
-                StreamCommand::SetKey {
-                    name: "menu".into(),
-                    pressed: true
-                },
-                StreamCommand::SetKey {
-                    name: "menu".into(),
-                    pressed: false
-                },
-                StreamCommand::SetKey {
-                    name: "a".into(),
-                    pressed: true
-                },
-                StreamCommand::SetKey {
-                    name: "a".into(),
-                    pressed: false
-                },
+                set_key("view", true),
+                set_key("view", false),
+                set_key("a", true),
+                set_key("a", false),
             ]
         );
+    }
+
+    #[test]
+    fn f1_asks_for_the_guide_and_sends_nothing() {
+        let Fixture { mut view, rx, .. } = fixture(connected());
+        {
+            let mut h = harness(&mut view);
+            h.run();
+            drain(&rx);
+            h.key_press(Key::F1);
+            h.step();
+        }
+        assert!(drain(&rx).is_empty());
+        assert!(view.take_guide_request());
+        assert!(!view.take_guide_request(), "asked once");
+    }
+
+    #[test]
+    fn a_click_captures_the_mouse_and_its_buttons_drive_the_triggers() {
+        let Fixture { mut view, rx, .. } = fixture(connected());
+        {
+            let mut h = harness(&mut view);
+            h.run();
+            drain(&rx);
+            // Before the click the mouse belongs to the menus.
+            h.event(mouse_button(PointerButton::Secondary, true));
+            h.event(mouse_button(PointerButton::Secondary, false));
+            h.step();
+            assert!(drain(&rx).is_empty());
+
+            h.get_by_label(SURFACE_LABEL).click();
+            h.run();
+            assert!(
+                drain(&rx).is_empty(),
+                "the click that captures doesn't fire"
+            );
+            assert!(h.query_by_label(CLOSE_LABEL).is_none(), "controls hide");
+
+            h.event(mouse_button(PointerButton::Primary, true));
+            h.step();
+            assert_eq!(drain(&rx), [set_key("right-trigger", true)]);
+            h.event(mouse_button(PointerButton::Primary, false));
+            h.event(mouse_button(PointerButton::Secondary, true));
+            h.step();
+            assert_eq!(
+                drain(&rx),
+                [
+                    set_key("right-trigger", false),
+                    set_key("left-trigger", true)
+                ]
+            );
+            // Moving the captured mouse turns the camera.
+            h.event(egui::Event::MouseMoved(vec2(40.0, 0.0)));
+            h.step();
+            let right = drain(&rx)
+                .into_iter()
+                .rev()
+                .find_map(|c| match c {
+                    StreamCommand::SetRightStick { x, y } => Some((x, y)),
+                    _ => None,
+                })
+                .expect("the right stick moves");
+            assert!(right.0 > 0.0 && right.1 == 0.0, "{right:?}");
+            // F1 asks for the guide; the app's guide frees the mouse (set_overlay).
+            h.key_press(Key::F1);
+            h.step();
+        }
+        assert!(view.mouse_captured());
+        assert!(view.take_guide_request());
+        view.set_overlay(&egui::Context::default(), true);
+        assert!(!view.mouse_captured());
+        let after = drain(&rx);
+        assert!(after.contains(&set_key("left-trigger", false)), "{after:?}");
+        assert!(
+            after.contains(&StreamCommand::SetRightStick { x: 0.0, y: 0.0 }),
+            "{after:?}"
+        );
+    }
+
+    #[test]
+    fn supported_cloud_games_get_the_real_mouse_and_keyboard() {
+        use nexus_proto::input::models::{KeyboardFrame, MouseFrame, mouse_buttons};
+        let Fixture { mut view, rx, .. } = fixture(connected());
+        view.set_title_supports_mkb(true);
+        {
+            let mut h = harness(&mut view);
+            h.run();
+            drain(&rx);
+            h.get_by_label(NATIVE_MKB_HINT);
+            h.key_down(Key::W);
+            h.key_press(Key::P);
+            h.step();
+            assert_eq!(
+                drain(&rx),
+                [
+                    StreamCommand::SendKeyboard(KeyboardFrame {
+                        vkey: 0x57,
+                        pressed: true
+                    }),
+                    StreamCommand::SendKeyboard(KeyboardFrame {
+                        vkey: 0x50,
+                        pressed: true
+                    }),
+                    StreamCommand::SendKeyboard(KeyboardFrame {
+                        vkey: 0x50,
+                        pressed: false
+                    }),
+                ]
+            );
+            h.get_by_label(SURFACE_LABEL).click();
+            h.run();
+            drain(&rx);
+            h.event(egui::Event::MouseMoved(vec2(3.5, -2.0)));
+            h.event(mouse_button(PointerButton::Primary, true));
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+            let frames: Vec<MouseFrame> = drain(&rx)
+                .into_iter()
+                .map(|c| match c {
+                    StreamCommand::SendMouse(frame) => frame,
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            let total = frames
+                .iter()
+                .fold((0, 0, 0), |t, f| (t.0 + f.dx, t.1 + f.dy, t.2 + f.wheel_y));
+            assert_eq!(total, (3, -2, 120), "{frames:?}");
+            assert_eq!(frames.last().unwrap().buttons, mouse_buttons::LEFT);
+            assert!(frames.iter().all(|f| !f.absolute));
+        }
+        // Leaving lets go of the held key and button.
+        view.set_overlay(&egui::Context::default(), true);
+        let after = drain(&rx);
+        assert!(
+            after.contains(&StreamCommand::SendKeyboard(KeyboardFrame {
+                vkey: 0x57,
+                pressed: false
+            })),
+            "{after:?}"
+        );
+        assert!(
+            after.contains(&StreamCommand::SendMouse(MouseFrame::default())),
+            "{after:?}"
+        );
+    }
+
+    #[test]
+    fn remote_play_always_uses_the_controller_keys() {
+        let Fixture { mut view, rx, .. } = fixture(StreamSnapshot {
+            is_home: true,
+            ..connected()
+        });
+        view.set_title_supports_mkb(true);
+        let mut h = harness(&mut view);
+        h.run();
+        drain(&rx);
+        h.get_by_label(KEYBOARD_HINT);
+        h.key_press(Key::Space);
+        h.step();
+        assert_eq!(drain(&rx), [set_key("a", true), set_key("a", false)]);
+    }
+
+    #[test]
+    fn changed_keys_apply_without_restarting_the_stream() {
+        let Fixture { mut view, rx, .. } = fixture_with(connected(), |s| {
+            s.key_map.insert("J".into(), "a".into());
+        });
+        let mut h = harness(&mut view);
+        h.run();
+        drain(&rx);
+        h.key_press(Key::J);
+        h.key_press(Key::Space);
+        h.step();
+        assert_eq!(
+            drain(&rx),
+            [set_key("a", true), set_key("a", false)],
+            "J is A now, and Space lost it"
+        );
+    }
+
+    #[test]
+    fn off_leaves_keys_and_clicks_to_the_app() {
+        let Fixture { mut view, rx, .. } = fixture_with(connected(), |s| {
+            s.mkb_mode = "off".into();
+        });
+        {
+            let mut h = builder()
+                .with_step_dt(0.5)
+                .build_ui(|ui| view.show(ui, &NoArtwork));
+            h.run();
+            drain(&rx);
+            h.get_by_label(KEYBOARD_OFF_HINT);
+            h.key_press(Key::Space);
+            h.step();
+            assert!(drain(&rx).is_empty());
+            h.run_steps(7); // 3.5 s: the controls hide
+            assert!(h.query_by_label(CLOSE_LABEL).is_none());
+            // A click toggles the controls back instead of capturing the mouse.
+            h.get_by_label(SURFACE_LABEL).click();
+            h.run();
+            h.get_by_label(CLOSE_LABEL);
+        }
+        assert!(!view.mouse_captured());
     }
 
     #[test]
@@ -2093,7 +2604,7 @@ mod tests {
     }
 
     #[test]
-    fn controls_hide_after_three_seconds_and_a_click_brings_them_back() {
+    fn controls_hide_after_three_seconds_and_moving_the_mouse_brings_them_back() {
         let Fixture { mut view, rx, .. } = fixture(connected());
         {
             let mut h = builder()
@@ -2107,11 +2618,12 @@ mod tests {
                 h.query_by_label(CLOSE_LABEL).is_none(),
                 "controls auto-hide"
             );
-            // Clicking the surface toggles them back on.
-            h.get_by_label(SURFACE_LABEL).click();
+            // Moving the free mouse over the game brings them back.
+            h.event(egui::Event::PointerMoved(pos2(600.0, 300.0)));
+            h.event(egui::Event::PointerMoved(pos2(620.0, 310.0)));
             h.run();
             h.get_by_label(CLOSE_LABEL);
-            assert!(drain(&rx).is_empty(), "a surface click sends nothing");
+            assert!(drain(&rx).is_empty(), "moving the mouse sends nothing");
         }
         assert!(view.controls_visible());
     }
@@ -2190,44 +2702,21 @@ mod tests {
     }
 
     #[test]
-    fn qml_key_names_match_the_streamview_table() {
-        assert_eq!(qml_key_name(Key::Space), Some("Space"));
-        assert_eq!(qml_key_name(Key::Enter), Some("Return"));
-        assert_eq!(qml_key_name(Key::ShiftRight), Some("Shift"));
-        assert_eq!(qml_key_name(Key::ControlLeft), Some("Control"));
-        assert_eq!(qml_key_name(Key::ArrowUp), Some("Up"));
-        assert_eq!(qml_key_name(Key::F1), None);
+    fn key_names_prefer_the_physical_key_and_reach_the_protocol() {
         assert_eq!(
-            qml_key_name(Key::I),
-            None,
-            "Ctrl/Cmd+Shift+I stays with the app"
+            key_name(Key::Z, Some(Key::W)),
+            "W",
+            "AZERTY Z is the WASD key"
         );
-        for key in [
-            Key::Space,
-            Key::Enter,
-            Key::Escape,
-            Key::Backspace,
-            Key::Q,
-            Key::E,
-            Key::ArrowLeft,
-            Key::ArrowRight,
-            Key::ArrowUp,
-            Key::ArrowDown,
-            Key::Z,
-            Key::C,
-            Key::ShiftLeft,
-            Key::ControlLeft,
-            Key::Tab,
-            Key::M,
-            Key::R,
-            Key::F,
-            Key::W,
-            Key::A,
-            Key::S,
-            Key::D,
-        ] {
-            let name = qml_key_name(key).unwrap_or_else(|| panic!("{key:?} unmapped"));
-            assert!(key_action(name).is_some(), "{key:?} → {name} has no action");
+        assert_eq!(key_name(Key::Space, None), "Space");
+        assert_eq!(mouse_button_name(PointerButton::Primary), "MouseLeft");
+        assert_eq!(mouse_button_name(PointerButton::Extra2), "MouseForward");
+        // Every default key has a Windows key code for native mouse and keyboard.
+        for (key, _) in nexus_input::mkb::DEFAULT_BINDINGS {
+            assert!(
+                vk_from_name(key).is_some() || nexus_proto::input::keys::is_mouse_name(key),
+                "{key}"
+            );
         }
     }
 

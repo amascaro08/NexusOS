@@ -826,19 +826,25 @@ fn controller(ui: &mut Ui, s: &mut AppSettings, gamepad: &NativeGamepadSample) -
     }
     heading(
         ui,
-        "Keyboard",
-        "Without a controller, the keyboard acts as one while streaming.",
+        "Mouse and keyboard",
+        "While streaming, keys and the mouse act as a controller with these keys. Change them in Settings › Mouse & keyboard.",
     );
-    for (keys, action) in [
-        ("W A S D", "Left stick"),
-        ("Arrow keys", "D-pad"),
-        ("Space / Return", "A"),
-        ("Esc / Backspace", "B"),
-        ("Q / E", "X / Y"),
-        ("Z / C", "Bumpers"),
-        ("R / F", "Triggers"),
-        ("Tab / M", "Menu / View"),
-    ] {
+    let map = nexus_input::mkb::KeyMap::from_saved(&s.key_map);
+    let rows: Vec<(String, &str)> = nexus_input::mkb::ACTIONS
+        .iter()
+        .filter_map(|action| {
+            let keys = map.keys_for(action.id);
+            (!keys.is_empty()).then(|| {
+                let keys: Vec<String> = keys
+                    .iter()
+                    .map(|k| nexus_proto::input::keys::display_name(k))
+                    .collect();
+                (keys.join(" / "), action.label)
+            })
+        })
+        .collect();
+    for (keys, action) in rows {
+        let keys = keys.as_str();
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
         let font = font_w(13.0, Weight::Semibold);
         let w = ui
@@ -864,7 +870,7 @@ fn controller(ui: &mut Ui, s: &mut AppSettings, gamepad: &NativeGamepadSample) -
             theme::TEXT_PRIMARY,
         );
         ui.painter().text(
-            pos2(row.left() + 180.0, row.center().y),
+            pos2(row.left() + (w + 16.0).max(180.0), row.center().y),
             Align2::LEFT_CENTER,
             action,
             theme::font(14.0),

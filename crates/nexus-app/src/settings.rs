@@ -149,6 +149,15 @@ struct InputGroup {
     trigger_sensitivity: Option<f64>,
     /// `input/vibrationIntensity`.
     vibration_intensity: Option<f64>,
+    /// NexusOS: `input/mkbMode` (`auto`, `controller`, `off`).
+    mkb_mode: Option<String>,
+    /// NexusOS: `input/mouseSensitivity`.
+    mouse_sensitivity: Option<f64>,
+    /// NexusOS: `input/mouseInvertY`.
+    mouse_invert_y: Option<bool>,
+    /// NexusOS: `input/keyMap` (key name → action id); missing = the default map.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_map: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -255,6 +264,14 @@ impl SettingsFile {
                 swap_ab: Some(s.swap_ab),
                 trigger_sensitivity: Some(s.trigger_sensitivity),
                 vibration_intensity: Some(s.vibration_intensity),
+                mkb_mode: Some(
+                    nexus_input::mkb::MkbMode::from_name(&s.mkb_mode)
+                        .as_str()
+                        .into(),
+                ),
+                mouse_sensitivity: Some(clamp_mouse_sensitivity(s.mouse_sensitivity)),
+                mouse_invert_y: Some(s.mouse_invert_y),
+                key_map: (!s.key_map.is_empty()).then(|| s.key_map.clone()),
             },
             render: RenderGroup {
                 present_mode: Some(s.present_mode.clone()),
@@ -353,6 +370,21 @@ impl SettingsFile {
                 .input
                 .vibration_intensity
                 .unwrap_or(d.vibration_intensity),
+            mkb_mode: nexus_input::mkb::MkbMode::from_name(
+                self.input.mkb_mode.as_deref().unwrap_or(&d.mkb_mode),
+            )
+            .as_str()
+            .into(),
+            mouse_sensitivity: clamp_mouse_sensitivity(
+                self.input.mouse_sensitivity.unwrap_or(d.mouse_sensitivity),
+            ),
+            mouse_invert_y: self.input.mouse_invert_y.unwrap_or(d.mouse_invert_y),
+            key_map: self
+                .input
+                .key_map
+                .as_ref()
+                .map(|saved| nexus_input::mkb::KeyMap::from_saved(saved).to_saved())
+                .unwrap_or_default(),
             present_mode: normalize_present_mode(
                 self.render
                     .present_mode
@@ -476,6 +508,15 @@ impl SettingsFile {
                 .unwrap_or(50)
                 .clamp(25, 1000),
         }
+    }
+}
+
+/// Mouse look speed: 0.1–5, with anything unreadable back at 1.
+pub fn clamp_mouse_sensitivity(value: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(0.1, 5.0)
+    } else {
+        1.0
     }
 }
 
@@ -791,6 +832,10 @@ mod tests {
             swap_ab: true,
             trigger_sensitivity: 0.75,
             vibration_intensity: 0.5,
+            mkb_mode: "controller".into(),
+            mouse_sensitivity: 2.5,
+            mouse_invert_y: true,
+            key_map: [("J".to_owned(), "a".to_owned())].into_iter().collect(),
             present_mode: "fifo".into(),
             desired_frame_latency: 2,
             match_stream_refresh: true,
@@ -1029,5 +1074,33 @@ mod tests {
         };
         assert!(store.save_if_changed(&changed).expect("in memory"));
         assert_eq!(*store.settings(), changed);
+    }
+    #[test]
+    fn mouse_and_keyboard_settings_default_and_clean_up_bad_values() {
+        let d = from_json("{}").expect("empty");
+        assert_eq!(d.mkb_mode, "auto");
+        assert_eq!(d.mouse_sensitivity, 1.0);
+        assert!(!d.mouse_invert_y);
+        assert!(d.key_map.is_empty(), "the default map isn't written out");
+        assert!(!to_json(&d).contains("keyMap"));
+
+        let odd = from_json(
+            r#"{"input":{"mkbMode":"turbo","mouseSensitivity":99,"keyMap":{"K":"fly","L":"x"}}}"#,
+        )
+        .expect("odd");
+        assert_eq!(odd.mkb_mode, "auto");
+        assert_eq!(odd.mouse_sensitivity, 5.0);
+        assert_eq!(odd.key_map.len(), 1);
+        assert_eq!(odd.key_map.get("L").map(String::as_str), Some("x"));
+
+        let remapped = AppSettings {
+            mkb_mode: "off".into(),
+            key_map: [("J".to_owned(), "a".to_owned())].into_iter().collect(),
+            ..AppSettings::default()
+        };
+        assert_eq!(
+            from_json(&to_json(&remapped)).expect("round trip"),
+            remapped
+        );
     }
 }
