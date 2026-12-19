@@ -483,6 +483,8 @@ pub struct AppSettings {
     pub gyro_sensitivity: f64,
     pub gyro_invert_x: bool,
     pub gyro_invert_y: bool,
+    /// NexusOS session only: ask gamescope for 60 Hz while a stream plays.
+    pub stream_refresh_60: bool,
     /// `off`, `static`, `game` (artwork colour) or `screen` (live video colour).
     pub rgb_mode: String,
     /// The static RGB colour, `#rrggbb`.
@@ -610,6 +612,7 @@ impl Default for AppSettings {
             gyro_sensitivity: 1.0,
             gyro_invert_x: false,
             gyro_invert_y: false,
+            stream_refresh_60: false,
             rgb_mode: "off".into(),
             rgb_color: "#107c10".into(),
             stream_power_profile: String::new(),

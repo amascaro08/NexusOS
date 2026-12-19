@@ -2901,6 +2901,10 @@ pub fn settings(
                 s.remote_play_1080p = !s.remote_play_1080p;
                 changed = true;
             }
+            if toggle_row_desc(ui, "60 Hz screen while streaming", "In the NexusOS Gaming Mode session, asks the display for 60 Hz while a game streams, so each video frame gets one refresh and the screen uses less power. Back to normal when the stream ends. In Steam Gaming Mode, use Steam's refresh slider instead. Experimental.", s.stream_refresh_60).clicked() {
+                s.stream_refresh_60 = !s.stream_refresh_60;
+                changed = true;
+            }
             let rates: [(u32, &str); 5] = [
                 (0, "Profile default"),
                 (25_000, "25 Mbps"),

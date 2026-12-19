@@ -108,6 +108,8 @@ pub struct NexusShell {
     pub installer: crate::self_install::SelfInstaller,
     /// The "install NexusOS" offer was shown once this run.
     install_announced: bool,
+    /// A 60 Hz request left by a run that ended mid-stream was cleared at start-up.
+    refresh_cleared: bool,
     /// Wi-Fi settings (NetworkManager).
     pub wifi: crate::wifi::WifiHandle,
     /// Friends and achievements (read-only, on demand).
@@ -199,6 +201,7 @@ impl NexusShell {
             export_job: None,
             installer: Default::default(),
             install_announced: false,
+            refresh_cleared: false,
             wifi: Handle::detached(Default::default()),
             social: Handle::detached(Default::default()),
             run_marked: false,
@@ -391,8 +394,21 @@ impl App {
                 .send(crate::maintenance::Command::CancelBluetoothDiscovery);
         }
 
+        if !self.nexus.refresh_cleared {
+            self.nexus.refresh_cleared = true;
+            if settings.stream_refresh_60 && !streaming {
+                crate::gamescope_refresh::request(0);
+            }
+        }
         if streaming != self.nexus.was_streaming {
             self.nexus.was_streaming = streaming;
+            if settings.stream_refresh_60 {
+                crate::gamescope_refresh::request(if streaming {
+                    crate::gamescope_refresh::STREAM_HZ
+                } else {
+                    0
+                });
+            }
             if !streaming && !self.nexus.adaptive_power.status.is_empty() {
                 self.nexus.last_power_status = format!(
                     "Last session: {} Stream ended; the platform was asked to restore the original owned power limit.",
