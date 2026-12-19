@@ -51,6 +51,15 @@ pub struct StutterLog {
     /// System-wide UDP receive-buffer drops at the last second, and this stream's total.
     udp_drops: Option<u64>,
     udp_drops_total: u64,
+    /// Network packets reported lost and resends asked for, over the stream.
+    lost_total: u64,
+    resends_total: u64,
+    /// Stutter seconds that came with lost or dropped packets.
+    stutters_with_loss: u32,
+    /// The busiest threads in the most recent stutter second.
+    stutter_threads: String,
+    /// The check shown in Settings after the last stream ended.
+    last: Option<String>,
 }
 
 impl Default for StutterLog {
@@ -72,6 +81,11 @@ impl Default for StutterLog {
             started: None,
             udp_drops: None,
             udp_drops_total: 0,
+            lost_total: 0,
+            resends_total: 0,
+            stutters_with_loss: 0,
+            stutter_threads: String::new(),
+            last: None,
         }
     }
 }
@@ -186,6 +200,7 @@ impl StutterLog {
                 started: Some(now),
                 ui_count,
                 seen_events: report.map_or(0, |r| r.total_events),
+                last: self.last.take(),
                 ..Self::default()
             };
             self.threads = Some((now, thread_cpu::Sample::now(&self.root)));
@@ -217,6 +232,15 @@ impl StutterLog {
         let samples = report.map(|r| &r.samples);
         let sample = samples.and_then(|s| s.back());
         let before = samples.and_then(|s| s.len().checked_sub(2).and_then(|i| s.get(i)));
+        let (lost, resends) = match (sample, before) {
+            (Some(s), Some(b)) => (
+                u64::from(s.packets_missing.saturating_sub(b.packets_missing)),
+                u64::from(s.nack_requests.saturating_sub(b.nack_requests)),
+            ),
+            _ => (0, 0),
+        };
+        self.lost_total += lost;
+        self.resends_total += resends;
         let load = platform.map(|p| p.load);
         let observed = Observed {
             ui,
@@ -262,6 +286,15 @@ impl StutterLog {
         let stutter = new_events > 0 || screen_gap || buffer_drops.is_some_and(|d| d > 0);
         if stutter {
             self.stutters += 1;
+            if lost > 0 || buffer_drops.is_some_and(|d| d > 0) {
+                self.stutters_with_loss += 1;
+            }
+            self.stutter_threads = busiest
+                .iter()
+                .take(3)
+                .map(|(name, percent)| format!("{name} {percent:.0}%"))
+                .collect::<Vec<_>>()
+                .join(", ");
         }
         if stutter && self.lines < MAX_LINES {
             self.lines += 1;
@@ -308,11 +341,68 @@ impl StutterLog {
         self.previous = Some(Second { summary });
     }
 
+    /// The most likely cause of this stream's stutters, in plain words.
+    pub fn likely_cause(&self) -> &'static str {
+        if self.stutters == 0 {
+            "no stutters seen"
+        } else if self.udp_drops_total > 0 {
+            "this device dropped packets because the network receive buffer was full"
+        } else if self.stutters_with_loss * 2 >= self.stutters {
+            "packets lost on the way (Wi-Fi or the internet)"
+        } else if self.screen_gaps * 2 >= self.stutters {
+            "the app stopped updating the screen (this device, not the network)"
+        } else {
+            "video arrived late with nothing lost (a Wi-Fi pause)"
+        }
+    }
+
+    /// A short check of the current or last stream for Settings → Diagnostics, meant to
+    /// be photographed and sent. Measurements only: no names, addresses or accounts.
+    pub fn check_text(&self) -> Option<String> {
+        if !self.active {
+            return self.last.clone();
+        }
+        let minutes = self
+            .started
+            .map(|at| at.elapsed().as_secs_f64() / 60.0)
+            .unwrap_or_default();
+        let mut lines = vec![
+            format!(
+                "{} {minutes:.0} min, {} seconds with a stutter",
+                if self.active {
+                    "This stream:"
+                } else {
+                    "Last stream:"
+                },
+                self.stutters
+            ),
+            format!("Likely cause: {}", self.likely_cause()),
+            format!(
+                "Lost on the network: {} packets ({} resend asks); dropped here, buffer full: {}",
+                self.lost_total, self.resends_total, self.udp_drops_total
+            ),
+            format!(
+                "Screen stopped updating: {} times (worst {:.0} ms)",
+                self.screen_gaps, self.worst_screen_gap_ms
+            ),
+        ];
+        if !self.stutter_threads.is_empty() {
+            lines.push(format!(
+                "Busiest at the last stutter: {}",
+                self.stutter_threads
+            ));
+        }
+        Some(lines.join("\n"))
+    }
+
     /// Call when the stream view closes. Logs one summary line.
     pub fn finish(&mut self) {
         if !self.active {
             return;
         }
+        let check = self
+            .check_text()
+            .map(|text| text.replacen("This stream:", "Last stream:", 1));
         let minutes = self
             .started
             .map(|at| at.elapsed().as_secs_f64() / 60.0)
@@ -320,7 +410,11 @@ impl StutterLog {
         tracing::info!(target: LOG,
             "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms); {} packets dropped by a full receive buffer",
             self.stutters, self.screen_gaps, self.worst_screen_gap_ms, self.udp_drops_total);
-        *self = Self::default();
+        tracing::info!(target: LOG, "likely cause: {}", self.likely_cause());
+        *self = Self {
+            last: check,
+            ..Self::default()
+        };
     }
 
     pub fn active(&self) -> bool {
@@ -399,6 +493,50 @@ mod tests {
         assert_eq!(
             line,
             "screen 0 frames (expected 60), longest gap 0 ms, longest UI frame 0.0 ms"
+        );
+    }
+
+    #[test]
+    fn the_likely_cause_follows_the_evidence() {
+        let mut log = StutterLog::default();
+        assert_eq!(log.likely_cause(), "no stutters seen");
+        log.stutters = 4;
+        assert!(log.likely_cause().contains("nothing lost"));
+        log.screen_gaps = 2;
+        assert!(log.likely_cause().contains("stopped updating the screen"));
+        log.stutters_with_loss = 3;
+        assert!(log.likely_cause().contains("lost on the way"));
+        log.udp_drops_total = 9;
+        assert!(log.likely_cause().contains("receive buffer"));
+    }
+
+    #[test]
+    fn the_check_outlives_the_stream_and_names_it_the_last_one() {
+        let mut log = StutterLog {
+            active: true,
+            started: Some(Instant::now()),
+            stutters: 3,
+            lost_total: 12,
+            resends_total: 4,
+            stutters_with_loss: 3,
+            ..Default::default()
+        };
+        let live = log.check_text().unwrap();
+        assert!(
+            live.starts_with("This stream: 0 min, 3 seconds with a stutter"),
+            "{live}"
+        );
+        log.finish();
+        assert!(!log.active());
+        let last = log.check_text().unwrap();
+        assert!(last.starts_with("Last stream:"), "{last}");
+        assert!(
+            last.contains("Lost on the network: 12 packets (4 resend asks)"),
+            "{last}"
+        );
+        assert!(
+            last.contains("Likely cause: packets lost on the way"),
+            "{last}"
         );
     }
 

@@ -136,6 +136,25 @@ fn build_choices(releases: Vec<Release>) -> Vec<BuildChoice> {
     choices
 }
 
+/// How this copy of NexusOS was installed, from what the packaging sets at run time.
+pub fn install_kind() -> &'static str {
+    install_kind_from(
+        std::env::var_os("FLATPAK_ID").is_some(),
+        std::env::var_os("APPIMAGE").is_some_and(|p| !p.is_empty())
+            || std::env::var_os("NEXUSOS_APPIMAGE").is_some(),
+    )
+}
+
+fn install_kind_from(flatpak: bool, appimage: bool) -> &'static str {
+    if flatpak {
+        "Flatpak (updated by Flatpak or Discover)"
+    } else if appimage {
+        "AppImage (updates itself from Settings → Updates)"
+    } else {
+        "development or packaged build"
+    }
+}
+
 /// `v0.1.10` / `0.1.10` → `(0, 1, 10)`; pre-release suffixes are ignored.
 pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     let v = v.trim().trim_start_matches('v');
@@ -802,6 +821,13 @@ fn launch_replacement(mut command: std::process::Command, supervised: bool) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_kind_reads_the_packaging() {
+        assert!(install_kind_from(true, true).starts_with("Flatpak"));
+        assert!(install_kind_from(false, true).starts_with("AppImage"));
+        assert!(install_kind_from(false, false).starts_with("development"));
+    }
 
     fn release_fixture(tag: &str) -> Release {
         Release {

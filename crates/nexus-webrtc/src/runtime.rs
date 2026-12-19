@@ -215,7 +215,7 @@ pub fn tune_stream_socket(socket: &std::net::UdpSocket) -> Option<libc::c_int> {
             tracing::warn!(target: "WebRTC",
                 before_bytes = before, granted_bytes = after, rmem_max,
                 "stream socket receive buffer is small; a keyframe burst can overflow it and \
-                 drop packets (raise net.core.rmem_max to 4194304 to allow more)");
+                 drop packets (run `nexusos --enable-network-buffers` once to allow 4 MB)");
         } else {
             tracing::info!(target: "WebRTC",
                 before_bytes = before, granted_bytes = after, rmem_max,

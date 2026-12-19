@@ -31,6 +31,11 @@
 #                                         switch Wi-Fi power saving on/off, and a polkit
 #                                         rule so NexusOS can run it while streaming.
 #   disable-wifi-tuning                   Remove the helper and rule again.
+#   enable-network-buffers                PRIVILEGED (pkexec): let programs ask for network
+#                                         receive buffers up to 4 MB (net.core.rmem_max), so
+#                                         a stream's keyframe bursts are not dropped. Kept
+#                                         across reboots in /etc/sysctl.d.
+#   disable-network-buffers               Remove that setting again (back after a reboot).
 set -euo pipefail
 
 REPO="amascaro08/NexusOS"
@@ -455,6 +460,43 @@ cmd_disable_wifi_tuning() {
   fi
 }
 
+NET_CONF=/etc/sysctl.d/99-nexusos-network.conf
+NET_RMEM_MAX=4194304
+
+cmd_enable_network_buffers() {
+  command -v pkexec >/dev/null 2>&1 || die "pkexec is not available"
+  say "Writing $NET_CONF (you will be asked for your password)"
+  # Only raises the ceiling a program may ask for; the default size every other
+  # socket gets is left alone.
+  local script
+  script=$(cat <<SCRIPT
+set -e
+mkdir -p "\$(dirname '$NET_CONF')"
+cat > '$NET_CONF' <<'CONF'
+# Installed by nexusos-install enable-network-buffers. Remove with: nexusos --disable-network-buffers
+# Lets NexusOS give its stream sockets room for a whole keyframe burst.
+net.core.rmem_max = $NET_RMEM_MAX
+CONF
+chmod 0644 '$NET_CONF'
+current=\$(cat /proc/sys/net/core/rmem_max)
+if [ "\$current" -lt $NET_RMEM_MAX ]; then
+  sysctl -q -w net.core.rmem_max=$NET_RMEM_MAX
+fi
+SCRIPT
+)
+  pkexec /bin/sh -c "$script" || die "cancelled or failed"
+  say "Done. Streams started from now on get a 4 MB network receive buffer."
+}
+
+cmd_disable_network_buffers() {
+  if [ -e "$NET_CONF" ]; then
+    pkexec /bin/sh -c "rm -f '$NET_CONF'" || die "cancelled or failed"
+    say "Removed $NET_CONF; the system's own limit returns after a reboot."
+  else
+    say "The network buffer setting is not installed."
+  fi
+}
+
 cmd_disable_rgb() {
   [ -f "$RGB_RULE" ] || { say "RGB rule not installed."; return 0; }
   pkexec /bin/sh -c "rm -f '$RGB_RULE' && udevadm control --reload" || die "cancelled or failed"
@@ -496,6 +538,8 @@ main() {
     disable-buttons|--disable-buttons|disable-power-button|--disable-power-button) cmd_disable_buttons ;;
     enable-wifi-tuning|--enable-wifi-tuning) cmd_enable_wifi_tuning ;;
     disable-wifi-tuning|--disable-wifi-tuning) cmd_disable_wifi_tuning ;;
+    enable-network-buffers|--enable-network-buffers) cmd_enable_network_buffers ;;
+    disable-network-buffers|--disable-network-buffers) cmd_disable_network_buffers ;;
     disable-session|--disable-session) cmd_disable_session ;;
     session-status|--session-status) cmd_session_status ;;
     enable-rgb|--enable-rgb) cmd_enable_rgb ;;

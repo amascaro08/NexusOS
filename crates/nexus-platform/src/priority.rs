@@ -58,21 +58,42 @@ pub fn boost_stream_threads() -> usize {
     if threads.is_empty() {
         return 0;
     }
-    let proxy = Connection::system().and_then(|c| {
-        zbus::blocking::proxy::Builder::<Proxy>::new(&c)
-            .destination("org.freedesktop.RealtimeKit1")?
-            .path("/org/freedesktop/RealtimeKit1")?
-            .interface("org.freedesktop.RealtimeKit1")?
-            .cache_properties(zbus::proxy::CacheProperties::No)
-            .build()
-    });
+    // A Flatpak can't reach RealtimeKit on the system bus. The desktop portal's
+    // Realtime interface passes the same request on, translating the sandbox's
+    // process and thread ids.
+    let flatpak = std::path::Path::new("/.flatpak-info").exists();
+    let proxy = if flatpak {
+        Connection::session().and_then(|c| {
+            zbus::blocking::proxy::Builder::<Proxy>::new(&c)
+                .destination("org.freedesktop.portal.Desktop")?
+                .path("/org/freedesktop/portal/desktop")?
+                .interface("org.freedesktop.portal.Realtime")?
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()
+        })
+    } else {
+        Connection::system().and_then(|c| {
+            zbus::blocking::proxy::Builder::<Proxy>::new(&c)
+                .destination("org.freedesktop.RealtimeKit1")?
+                .path("/org/freedesktop/RealtimeKit1")?
+                .interface("org.freedesktop.RealtimeKit1")?
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()
+        })
+    };
+    let service = if flatpak {
+        "Realtime portal"
+    } else {
+        "RealtimeKit"
+    };
     let proxy = match proxy {
         Ok(p) => p,
         Err(e) => {
-            tracing::info!(target: "Platform", "thread priority unchanged (RealtimeKit: {e})");
+            tracing::info!(target: "Platform", "thread priority unchanged ({service}: {e})");
             return 0;
         }
     };
+    let pid = u64::from(std::process::id());
     let mut raised = 0;
     let mut failed = Vec::new();
     for (tid, name) in &threads {
@@ -80,7 +101,12 @@ pub fn boost_stream_threads() -> usize {
             raised += 1;
             continue;
         }
-        match proxy.call_method("MakeThreadHighPriority", &(*tid, NICE)) {
+        let reply = if flatpak {
+            proxy.call_method("MakeThreadHighPriorityWithPID", &(pid, *tid, NICE))
+        } else {
+            proxy.call_method("MakeThreadHighPriority", &(*tid, NICE))
+        };
+        match reply {
             Ok(_) => match effective_nice(*tid) {
                 Some(nice) if nice <= NICE => raised += 1,
                 Some(nice) => {
@@ -94,11 +120,11 @@ pub fn boost_stream_threads() -> usize {
         }
     }
     if failed.is_empty() {
-        tracing::info!(target: "Platform", "verified {raised} streaming threads at the requested nice level or better");
+        tracing::info!(target: "Platform", "verified {raised} streaming threads at the requested nice level or better (via {service})");
     } else {
         tracing::info!(
             target: "Platform",
-            "raised the priority of {raised} streaming threads; not raised: {}",
+            "raised the priority of {raised} streaming threads via {service}; not raised: {}",
             failed.join("; ")
         );
     }

@@ -16,23 +16,38 @@ Room for keyframe bursts on Linux, where iOS already had it.
 - **Resend requests go in the Wi-Fi video queue.** Packets NexusOS sends back to the
   game (resend requests and receiver reports) are marked as video (DSCP AF41), as iOS
   marks its sockets.
+- **`nexusos --enable-network-buffers`** (asks for your password once, in Desktop
+  Mode) lets programs ask for up to 4 MB, and keeps that across reboots in
+  `/etc/sysctl.d/99-nexusos-network.conf`. Many systems cap a socket at 208 KB, which
+  would hold the bigger buffer back. `--disable-network-buffers` removes it again.
+- **Settings → Diagnostics shows the install type** (AppImage or Flatpak), the
+  system's receive buffer limit, and a **Stream check** for the current or last stream:
+  seconds with a stutter, the likely cause, packets lost on the network or dropped on
+  the device, and how often the screen stopped updating. A photo of it is enough to
+  tell what happened; nothing leaves the device.
+- **The Flatpak raises its streaming threads' priority** through the desktop's
+  Realtime portal; it couldn't reach RealtimeKit from inside the sandbox before, so
+  only the AppImage got the boost.
 - **The stutter log counts dropped packets.** Each *stutter:* line, and the summary at
   the end of a stream, now says how many packets the kernel dropped because a receive
   buffer was full, so the log shows whether that was the cause.
 
 ### Test on the ROG Ally
 
-1. Play a stream for 10 minutes or more and note whether it still stutters.
-2. Open Settings → Diagnostics and choose Save logs.
-3. Look for *stream socket receive buffer* near the start of the stream (it should say
-   *enlarged*), and for *packets dropped by a full receive buffer* in the *stutter:*
-   lines and the *stream ended* line.
+1. In Desktop Mode, run `nexusos --enable-network-buffers` once and enter your password.
+2. Open Settings → Diagnostics: the receive buffer limit should read 4096 KB.
+3. Play a stream for 10 minutes or more, then open Settings → Diagnostics again and look
+   at the Stream check: *dropped here, buffer full* should stay at 0.
+4. For the full detail, choose Save logs and look for *stream socket receive buffer*
+   near the start of the stream (it should say *enlarged*), and for *packets dropped by
+   a full receive buffer* in the *stutter:* lines and the *stream ended* line.
 
 ### Risks and rollback
 
 A larger buffer uses up to 4 MB more memory per stream socket and can't add delay: it
 only holds packets that would otherwise be thrown away. If the system's limit is low,
-the log warns and nothing else changes. Roll back to 0.9.10 in Settings → Updates if
+the log warns and nothing else changes. The system setting only raises the most a
+program may ask for; `nexusos --disable-network-buffers` removes it. Roll back to 0.9.10 in Settings → Updates if
 anything breaks.
 
 ## 0.9.10 — 2026-12-17

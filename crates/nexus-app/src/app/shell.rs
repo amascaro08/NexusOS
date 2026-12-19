@@ -1182,6 +1182,7 @@ impl App {
         let user_handle = self.user_data.handle();
         let wifi = self.nexus.wifi.read();
         let social = self.nexus.social.read();
+        let stream_check = self.nexus.stutter_log.check_text().unwrap_or_default();
         let reporting_status = self.nexus.reporter.as_ref().map_or_else(
             || "Reporting is unavailable in this build.".to_owned(),
             |r| r.status(),
@@ -1240,6 +1241,8 @@ impl App {
                 social: &social,
                 unclean_exit: self.nexus.unclean_exit,
                 reporting_status: &reporting_status,
+                install: crate::updater::install_kind(),
+                stream_check: &stream_check,
                 intelligence: &self.nexus.intelligence,
                 power_status: if stream.active {
                     &self.nexus.adaptive_power.status

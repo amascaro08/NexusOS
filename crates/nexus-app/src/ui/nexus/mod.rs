@@ -99,6 +99,10 @@ pub struct DashCtx<'a> {
     pub power_status: &'a str,
     pub observations: &'a crate::observation_history::Notebook,
     pub reporting_status: &'a str,
+    /// How NexusOS was installed (AppImage, Flatpak, other).
+    pub install: &'a str,
+    /// Stutter check of the current or last stream, empty when none yet.
+    pub stream_check: &'a str,
     /// Friends, presence and achievements (read-only, on demand).
     pub social: &'a crate::social::SocialSnapshot,
     /// The previous run did not shut down normally.

@@ -3579,6 +3579,42 @@ pub fn settings(
         }
         if selected == SettingsSection::Diagnostics {
             info(ui, &format!("NexusOS {}", cx.app_version));
+            info(ui, &format!("Install: {}", cx.install));
+            if let Some(limit) =
+                nexus_platform::network::receive_buffer_limit(&nexus_platform::SysRoot::default())
+            {
+                let kb = limit / 1024;
+                if limit >= nexus_platform::network::STREAM_RECEIVE_BUFFER {
+                    info(
+                        ui,
+                        &format!("Network receive buffer limit: {kb} KB, enough for streams"),
+                    );
+                } else {
+                    info(
+                        ui,
+                        &format!(
+                            "Network receive buffer limit: {kb} KB, too small for a keyframe burst. \
+                             Run `nexusos --enable-network-buffers` once in Desktop Mode to allow 4 MB."
+                        ),
+                    );
+                }
+            }
+            if !cx.stream_check.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("Stream check")
+                        .font(style::font(16.0))
+                        .strong(),
+                );
+                for line in cx.stream_check.lines() {
+                    info(ui, line);
+                }
+                info(
+                    ui,
+                    "Measurements only, kept on this device. A photo of this is enough to tell what caused the stutters.",
+                );
+                ui.add_space(6.0);
+            }
             if row_button(
                 ui,
                 &format!("Stutter trigger: {} ms", s.stutter_threshold_ms),

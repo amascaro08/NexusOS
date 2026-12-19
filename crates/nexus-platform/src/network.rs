@@ -157,6 +157,14 @@ pub fn read_network(root: &SysRoot) -> Option<NetworkStatus> {
     candidates.into_iter().next()
 }
 
+/// The largest receive buffer a program may ask for (`net.core.rmem_max`), in bytes.
+pub fn receive_buffer_limit(root: &SysRoot) -> Option<u64> {
+    root.read_u64(root.join("/proc/sys/net/core/rmem_max"))
+}
+
+/// What a stream socket needs room for: a keyframe burst at Wi-Fi speed.
+pub const STREAM_RECEIVE_BUFFER: u64 = 4 * 1024 * 1024;
+
 /// UDP packets the kernel dropped because a socket's receive buffer was full, for IPv4
 /// and IPv6 together, since boot (`RcvbufErrors` in `/proc/net/snmp` and
 /// `/proc/net/snmp6`). System-wide; `None` when neither file can be read.
