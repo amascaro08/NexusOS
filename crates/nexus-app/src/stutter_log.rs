@@ -48,6 +48,9 @@ pub struct StutterLog {
     screen_gaps: u32,
     worst_screen_gap_ms: f64,
     started: Option<Instant>,
+    /// System-wide UDP receive-buffer drops at the last second, and this stream's total.
+    udp_drops: Option<u64>,
+    udp_drops_total: u64,
 }
 
 impl Default for StutterLog {
@@ -67,6 +70,8 @@ impl Default for StutterLog {
             screen_gaps: 0,
             worst_screen_gap_ms: 0.0,
             started: None,
+            udp_drops: None,
+            udp_drops_total: 0,
         }
     }
 }
@@ -86,6 +91,8 @@ pub struct Observed<'a> {
     pub gpu_busy_percent: Option<u8>,
     pub thermal_celsius: Option<f64>,
     pub wifi_signal_percent: Option<u8>,
+    /// Packets the kernel dropped this second because a receive buffer was full.
+    pub buffer_drops: Option<u64>,
 }
 
 /// One line describing a second.
@@ -129,6 +136,9 @@ pub fn describe(o: &Observed<'_>) -> String {
             network.push_str(&format!(", Wi-Fi signal {signal}%"));
         }
         parts.push(network);
+    }
+    if let Some(drops) = o.buffer_drops.filter(|d| *d > 0) {
+        parts.push(format!("{drops} packets dropped by a full receive buffer"));
     }
     let mut system = String::from("system");
     if let Some(cpu) = o.cpu_busy_percent {
@@ -179,8 +189,16 @@ impl StutterLog {
                 ..Self::default()
             };
             self.threads = Some((now, thread_cpu::Sample::now(&self.root)));
+            self.udp_drops = nexus_platform::network::udp_receive_buffer_drops(&self.root);
             return;
         }
+        let udp_drops = nexus_platform::network::udp_receive_buffer_drops(&self.root);
+        let buffer_drops = match (self.udp_drops, udp_drops) {
+            (Some(before), Some(now)) => Some(now.saturating_sub(before)),
+            _ => None,
+        };
+        self.udp_drops = udp_drops.or(self.udp_drops);
+        self.udp_drops_total += buffer_drops.unwrap_or(0);
         self.ui_count = ui_count;
         let threads = thread_cpu::Sample::now(&self.root);
         let busiest = self
@@ -215,6 +233,7 @@ impl StutterLog {
             wifi_signal_percent: platform
                 .and_then(|p| p.network.as_ref())
                 .and_then(|n| n.signal_percent),
+            buffer_drops,
         };
         let summary = describe(&observed);
 
@@ -240,7 +259,7 @@ impl StutterLog {
                 "first picture about {since:.1} s after the stream view opened; logging the next {OPENING_SECONDS} s");
         }
 
-        let stutter = new_events > 0 || screen_gap;
+        let stutter = new_events > 0 || screen_gap || buffer_drops.is_some_and(|d| d > 0);
         if stutter {
             self.stutters += 1;
         }
@@ -260,7 +279,14 @@ impl StutterLog {
                             .unwrap_or_default()
                     )
                 })
-                .unwrap_or_else(|| format!("screen stopped updating for {:.0} ms", ui.max_gap_ms));
+                .unwrap_or_else(|| {
+                    if screen_gap {
+                        format!("screen stopped updating for {:.0} ms", ui.max_gap_ms)
+                    } else {
+                        "the kernel dropped stream packets because the receive buffer was full"
+                            .to_owned()
+                    }
+                });
             let clocks = format!(
                 "CPU {} MHz, GPU {} MHz",
                 thread_cpu::cpu_mhz(&self.root).map_or("?".into(), |m| m.to_string()),
@@ -292,8 +318,8 @@ impl StutterLog {
             .map(|at| at.elapsed().as_secs_f64() / 60.0)
             .unwrap_or_default();
         tracing::info!(target: LOG,
-            "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms)",
-            self.stutters, self.screen_gaps, self.worst_screen_gap_ms);
+            "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms); {} packets dropped by a full receive buffer",
+            self.stutters, self.screen_gaps, self.worst_screen_gap_ms, self.udp_drops_total);
         *self = Self::default();
     }
 
@@ -343,6 +369,7 @@ mod tests {
             gpu_busy_percent: Some(40),
             thermal_celsius: Some(61.0),
             wifi_signal_percent: Some(70),
+            buffer_drops: Some(12),
         });
         assert!(
             line.contains("screen 41 frames (expected 60), longest gap 180 ms"),
@@ -352,6 +379,10 @@ mod tests {
         assert!(line.contains("2 packets lost, 2 resend asks"), "{line}");
         assert!(line.contains("ping 18 ms"), "{line}");
         assert!(line.contains("18.5 Mbps"), "{line}");
+        assert!(
+            line.contains("12 packets dropped by a full receive buffer"),
+            "{line}"
+        );
         assert!(line.contains("system CPU 35% GPU 40% 61°C"), "{line}");
         assert!(
             line.ends_with("threads UI 71%, nexus-platform 40%"),

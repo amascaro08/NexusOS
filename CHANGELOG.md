@@ -2,6 +2,39 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+Room for keyframe bursts on Linux, where iOS already had it.
+
+- **Bigger receive buffer for the stream's network sockets.** Linux gives a network
+  socket about 208 KB by default, and Wi-Fi packets count at two to three times their
+  size against it. One keyframe (a few hundred kilobytes arriving at Wi-Fi speed) can
+  fill it if NexusOS reads a few milliseconds late, and the kernel then throws packets
+  away: the game waits for resends or a fresh keyframe, and the picture stutters. iOS
+  starts sockets with several times more room. The stream sockets now ask for 4 MB
+  (as much as the system allows), and the log says how much they got.
+- **Resend requests go in the Wi-Fi video queue.** Packets NexusOS sends back to the
+  game (resend requests and receiver reports) are marked as video (DSCP AF41), as iOS
+  marks its sockets.
+- **The stutter log counts dropped packets.** Each *stutter:* line, and the summary at
+  the end of a stream, now says how many packets the kernel dropped because a receive
+  buffer was full, so the log shows whether that was the cause.
+
+### Test on the ROG Ally
+
+1. Play a stream for 10 minutes or more and note whether it still stutters.
+2. Open Settings → Diagnostics and choose Save logs.
+3. Look for *stream socket receive buffer* near the start of the stream (it should say
+   *enlarged*), and for *packets dropped by a full receive buffer* in the *stutter:*
+   lines and the *stream ended* line.
+
+### Risks and rollback
+
+A larger buffer uses up to 4 MB more memory per stream socket and can't add delay: it
+only holds packets that would otherwise be thrown away. If the system's limit is low,
+the log warns and nothing else changes. Roll back to 0.9.10 in Settings → Updates if
+anything breaks.
+
 ## 0.9.10 — 2026-12-17
 
 Smoother streams on the ROG Ally, and a log line for every stutter.

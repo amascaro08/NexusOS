@@ -20,5 +20,5 @@ bytes = { workspace = true }
 crossbeam-channel = { workspace = true }
 parking_lot = { workspace = true }
 
-[target.'cfg(target_vendor = "apple")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"

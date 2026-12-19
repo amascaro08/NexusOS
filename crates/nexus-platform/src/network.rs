@@ -157,9 +157,64 @@ pub fn read_network(root: &SysRoot) -> Option<NetworkStatus> {
     candidates.into_iter().next()
 }
 
+/// UDP packets the kernel dropped because a socket's receive buffer was full, for IPv4
+/// and IPv6 together, since boot (`RcvbufErrors` in `/proc/net/snmp` and
+/// `/proc/net/snmp6`). System-wide; `None` when neither file can be read.
+pub fn udp_receive_buffer_drops(root: &SysRoot) -> Option<u64> {
+    let v4 = std::fs::read_to_string(root.join("/proc/net/snmp"))
+        .ok()
+        .and_then(|text| snmp_value(&text, "Udp:", "RcvbufErrors"));
+    let v6 = std::fs::read_to_string(root.join("/proc/net/snmp6"))
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let mut parts = line.split_whitespace();
+                (parts.next() == Some("Udp6RcvbufErrors"))
+                    .then(|| parts.next()?.parse::<u64>().ok())
+                    .flatten()
+            })
+        });
+    match (v4, v6) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+    }
+}
+
+/// A value from `/proc/net/snmp`, where each protocol has a header line of names and a
+/// line of numbers, both starting with `prefix`.
+fn snmp_value(text: &str, prefix: &str, name: &str) -> Option<u64> {
+    let mut lines = text.lines().filter(|l| l.starts_with(prefix));
+    let names = lines.next()?;
+    let values = lines.next()?;
+    let index = names.split_whitespace().position(|n| n == name)?;
+    values.split_whitespace().nth(index)?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_udp_receive_buffer_drops_for_both_ip_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = SysRoot::new(dir.path());
+        assert_eq!(udp_receive_buffer_drops(&root), None);
+        crate::testutil::write(
+            dir.path(),
+            "proc/net/snmp",
+            "Udp: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors\n\
+             Udp: 900 1 40 300 37 0\n\
+             UdpLite: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors\n\
+             UdpLite: 0 0 0 0 99 0\n",
+        );
+        assert_eq!(udp_receive_buffer_drops(&root), Some(37));
+        crate::testutil::write(
+            dir.path(),
+            "proc/net/snmp6",
+            "Udp6InDatagrams                 \t10\nUdp6RcvbufErrors                \t5\n",
+        );
+        assert_eq!(udp_receive_buffer_drops(&root), Some(42));
+    }
     use crate::testutil::write;
 
     #[test]
