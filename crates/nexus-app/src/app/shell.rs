@@ -52,6 +52,7 @@ pub struct NexusShell {
     seen_quick: u64,
     seen_diag: u64,
     seen_stutter: u64,
+    seen_screenshot: u64,
     pub stutter: crate::stutter::Monitor,
     stutter_log: crate::stutter_log::StutterLog,
     pub intelligence: crate::intelligence::Adviser,
@@ -156,6 +157,7 @@ impl NexusShell {
             seen_quick: 0,
             seen_diag: 0,
             seen_stutter: 0,
+            seen_screenshot: 0,
             stutter: Default::default(),
             stutter_log: Default::default(),
             intelligence: Default::default(),
@@ -2203,18 +2205,56 @@ impl App {
         self.pad_nav.suspend();
     }
 
+    /// Saves the current stream picture to the capture gallery (guide row or a paddle).
+    pub(super) fn take_stream_screenshot(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &crate::state::AppSettings,
+    ) {
+        if let Some(frame) = self.stream_view.capture_frame() {
+            let repaint_ctx = ctx.clone();
+            if !self
+                .nexus
+                .captures
+                .save(frame, Arc::new(move || repaint_ctx.request_repaint()))
+            {
+                self.nexus.notifications.push(
+                    crate::notifications::Category::Capture,
+                    "Capture action already running — please wait",
+                    ctx.input(|i| i.time),
+                    settings.notification_dnd,
+                    false,
+                );
+            }
+        } else {
+            self.nexus.notifications.push(
+                crate::notifications::Category::Capture,
+                "No recent video frame available for capture",
+                ctx.input(|i| i.time),
+                settings.notification_dnd,
+                false,
+            );
+        }
+    }
+
     /// Reacts to guide / quick access / diagnostics requests from the stream's input
     /// thread (Command Center, Armoury Crate, M1/M2, View+Menu).
     pub(super) fn poll_stream_requests(&mut self, ctx: &egui::Context) {
-        let (guide, quick, diag, hud, marker) = self.controllers.stream.with(|s| {
+        let (guide, quick, diag, hud, marker, shots) = self.controllers.stream.with(|s| {
             (
                 s.guide_requests,
                 s.quick_requests,
                 s.diagnostics_requests,
                 s.hud_enabled,
                 s.stutter_mark_requests,
+                s.screenshot_requests,
             )
         });
+        if shots != self.nexus.seen_screenshot {
+            self.nexus.seen_screenshot = shots;
+            let settings = self.controllers.settings.read().clone();
+            self.take_stream_screenshot(ctx, &settings);
+        }
         if marker != self.nexus.seen_stutter {
             self.nexus.seen_stutter = marker;
             self.nexus.stutter.mark(ctx.input(|i| i.time));
@@ -2317,30 +2357,7 @@ impl App {
                 });
             }
             GuideAction::Screenshot => {
-                if let Some(frame) = self.stream_view.capture_frame() {
-                    let repaint_ctx = ctx.clone();
-                    if !self
-                        .nexus
-                        .captures
-                        .save(frame, Arc::new(move || repaint_ctx.request_repaint()))
-                    {
-                        self.nexus.notifications.push(
-                            crate::notifications::Category::Capture,
-                            "Capture action already running — please wait",
-                            ctx.input(|i| i.time),
-                            settings.notification_dnd,
-                            false,
-                        );
-                    }
-                } else {
-                    self.nexus.notifications.push(
-                        crate::notifications::Category::Capture,
-                        "No recent video frame available for capture",
-                        ctx.input(|i| i.time),
-                        settings.notification_dnd,
-                        false,
-                    );
-                }
+                self.take_stream_screenshot(&ctx, &settings);
                 self.resume_stream(&ctx);
             }
             GuideAction::Social => {

@@ -228,6 +228,8 @@ impl PadNav {
                 SystemEvent::QuickAccess => NavAction::QuickAccess,
                 SystemEvent::ToggleDiagnostics => NavAction::Diagnostics,
                 SystemEvent::MarkStutter => NavAction::MarkStutter,
+                // Screenshots are of the stream picture; menus have none.
+                SystemEvent::Screenshot => continue,
             });
         }
         let state = &RawGamepadState {

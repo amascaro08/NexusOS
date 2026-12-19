@@ -26,3 +26,6 @@ objc2-game-controller = { workspace = true }
 # Controller rumble (GCDeviceHaptics hands out CoreHaptics engines).
 objc2-core-haptics = { workspace = true }
 objc2-foundation = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

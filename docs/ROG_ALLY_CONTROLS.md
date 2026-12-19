@@ -36,7 +36,7 @@ Command Center (guide). The A of the chord is never forwarded.
   The guide also has **Press Xbox button on console** to send a single Xbox-button tap.
 * *View + Menu opens the NexusOS guide* (on by default; at least one guide shortcut is
   always kept).
-* **M1 / M2 paddle**: Nothing, Open NexusOS guide, Open quick settings, Toggle streaming
+* **M1 / M2 paddle**: Nothing, Open NexusOS guide, Open quick settings, Take screenshot (while streaming), Toggle streaming
   diagnostics, or any standard button (A/B/X/Y, bumpers, stick clicks, View, Menu, D-pad).
   The Xbox streaming protocol has no paddle inputs, so paddles can only be remapped.
 

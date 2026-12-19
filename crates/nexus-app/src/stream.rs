@@ -348,6 +348,12 @@ pub fn system_button_config(
         view_menu_chord: settings.guide_chord,
         left_paddle: PaddleAction::from_id(&settings.paddle_left),
         right_paddle: PaddleAction::from_id(&settings.paddle_right),
+        gyro: nexus_input::gyro::GyroConfig {
+            mode: nexus_input::gyro::GyroMode::from_name(&settings.gyro_mode),
+            sensitivity: settings.gyro_sensitivity.clamp(0.25, 4.0) as f32,
+            invert_x: settings.gyro_invert_x,
+            invert_y: settings.gyro_invert_y,
+        },
         ..SystemButtonConfig::passthrough()
     }
 }
@@ -1006,6 +1012,7 @@ impl InputWorker {
                     match event {
                         SystemEvent::Guide => snapshot.guide_requests += 1,
                         SystemEvent::MarkStutter => snapshot.stutter_mark_requests += 1,
+                        SystemEvent::Screenshot => snapshot.screenshot_requests += 1,
                         SystemEvent::QuickAccess => snapshot.quick_requests += 1,
                         SystemEvent::ToggleDiagnostics => snapshot.diagnostics_requests += 1,
                     }

@@ -10,6 +10,7 @@
 
 /// Mouse and keyboard play (lives in nexus-proto so the iOS engine shares it).
 pub use nexus_proto::input::mkb;
+pub mod gyro;
 pub mod native;
 pub mod pc;
 pub mod poller;

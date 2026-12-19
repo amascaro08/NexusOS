@@ -3134,6 +3134,43 @@ pub fn settings(
                 ui,
                 "ROG Ally: Command Center opens the guide, Armoury Crate opens quick settings. Paddles need InputPlumber or Handheld Daemon in Xbox Elite mode.",
             );
+            group_label(ui, "Gyro aiming (experimental)");
+            {
+                use nexus_input::gyro::GyroMode;
+                let mode = GyroMode::from_name(&s.gyro_mode);
+                if cycle_row(ui, "Gyro aiming", mode.label()).clicked() {
+                    let i = GyroMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
+                    s.gyro_mode = GyroMode::ALL[(i + 1) % GyroMode::ALL.len()]
+                        .as_str()
+                        .to_owned();
+                    changed = true;
+                }
+                if mode != GyroMode::Off {
+                    if cycle_row(ui, "Gyro strength", &format!("{:.2}×", s.gyro_sensitivity))
+                        .clicked()
+                    {
+                        const STEPS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
+                        let i = STEPS
+                            .iter()
+                            .position(|v| (*v - s.gyro_sensitivity).abs() < 1e-6)
+                            .unwrap_or(3);
+                        s.gyro_sensitivity = STEPS[(i + 1) % STEPS.len()];
+                        changed = true;
+                    }
+                    if toggle_row(ui, "Invert gyro left and right", s.gyro_invert_x).clicked() {
+                        s.gyro_invert_x = !s.gyro_invert_x;
+                        changed = true;
+                    }
+                    if toggle_row(ui, "Invert gyro up and down", s.gyro_invert_y).clicked() {
+                        s.gyro_invert_y = !s.gyro_invert_y;
+                        changed = true;
+                    }
+                }
+                info(
+                    ui,
+                    "Turn and tilt the handheld to nudge the right stick, for fine aiming in games that only know a controller. Uses the built-in motion sensor (ROG Ally, Steam Deck, Legion Go). In Steam Game Mode, turn off Steam's own gyro for NexusOS so the two don't add up. Not tested on every device yet.",
+                );
+            }
             info(
                 ui,
                 "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
