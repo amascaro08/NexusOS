@@ -356,6 +356,13 @@ pub trait SurfaceObserver: Send + Sync {
     fn configured(&self, _config: &wgpu::SurfaceConfiguration) {}
     fn submitted(&self, _root_viewport: bool, _cpu_seconds: f32) {}
     fn present_requested(&self, _root_viewport: bool, _cpu_seconds: f32) {}
+    /// Asked after textures and buffers are uploaded, before a surface texture is
+    /// acquired. `false` skips drawing and presenting this frame (uploads and texture
+    /// frees still happen). egui redraws the whole window every frame, so the next
+    /// presented frame is complete.
+    fn should_present(&self, _root_viewport: bool) -> bool {
+        true
+    }
 }
 
 // Compile-time check that `WgpuConfiguration` is `Send + Sync`.

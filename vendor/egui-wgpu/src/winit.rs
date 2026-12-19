@@ -597,6 +597,22 @@ impl Painter {
             )
         };
 
+        if !capture
+            && let Some(observer) = &self.config.surface_observer
+            && !observer.should_present(viewport_id == egui::ViewportId::ROOT)
+        {
+            render_state
+                .queue
+                .submit(core::iter::chain(user_cmd_bufs, [encoder.finish()]));
+            render_queue_guard.commands_submitted = true;
+            let mut renderer = render_state.renderer.write();
+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+            for id in textures_delta.free.drain() {
+                renderer.free_texture(&id);
+            }
+            return vsync_sec;
+        }
+
         if surface_state.needs_reconfigure {
             Self::configure_surface(surface_state, render_state, &self.config);
             surface_state.needs_reconfigure = false;

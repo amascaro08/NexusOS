@@ -450,6 +450,18 @@ impl App {
                 settings.power_mode == crate::power_policy::Mode::Adaptive,
             );
         }
+        // Present once per video frame while the picture plays with nothing over it.
+        let playing = self
+            .controllers
+            .stream
+            .with(|s| s.connected() && s.video_frame_serial > 0);
+        crate::presentation::monitor().pace_to_video(
+            streaming
+                && playing
+                && !self.nexus.guide_open
+                && !self.nexus.minimised
+                && !self.settings_open,
+        );
         // Connected: the stream's threads all exist now (audio starts with the stream).
         self.power_tick(&settings);
         let connected = self.controllers.stream.with(|s| s.connected());
@@ -2786,6 +2798,9 @@ impl App {
                 settings.stutter_threshold_ms,
                 settings.preferred_frame_rate,
             );
+        }
+        if active && self.nexus.stutter_log.active() {
+            self.nexus.stutter_log.note_redraws(&ctx.repaint_causes());
         }
         if active && self.nexus.stutter.due(now) {
             let platform = self.nexus.platform.as_ref().map(|p| p.snapshot());

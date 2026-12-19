@@ -460,6 +460,7 @@ impl VideoInterest {
 impl FrameMeta {
     fn published(&self, snapshot: &RwLock<StreamSnapshot>, repaint: &Repaint) {
         let serial = self.serial.fetch_add(1, Ordering::Relaxed) + 1;
+        crate::presentation::monitor().video_published();
         if self.interest.visible() {
             let mut snapshot = snapshot.write();
             snapshot.video_frame_serial = serial;

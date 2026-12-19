@@ -16,6 +16,9 @@ NexusOS changes only native integration hooks in `src/lib.rs` and `src/winit.rs`
 - NexusOS resolves presentation preferences against the real surface capabilities
   before configuring it. Unsupported explicit modes fall back to FIFO. Default
   AutoNoVsync follows wgpu's documented Immediate → Mailbox → FIFO order.
+- `SurfaceObserver::should_present` (default `true`) lets NexusOS skip drawing and
+  presenting a frame after uploads, so a stream presents once per video frame instead
+  of once per UI repaint request.
 - Submission/request hooks report CPU call boundaries for the root UI viewport.
   They do not claim video/displayed FPS, compositor feedback or scanout timing.
 - Observers must not block or allocate per frame. NexusOS records atomic counters;

@@ -60,6 +60,10 @@ pub struct StutterLog {
     stutter_threads: String,
     /// The check shown in Settings after the last stream ended.
     last: Option<String>,
+    /// What asked egui for a redraw this second (file:line), and how often.
+    redraws: std::collections::HashMap<String, u32>,
+    /// Presents skipped by video pacing, at the last second.
+    skipped_presents: u64,
 }
 
 impl Default for StutterLog {
@@ -86,6 +90,8 @@ impl Default for StutterLog {
             stutters_with_loss: 0,
             stutter_threads: String::new(),
             last: None,
+            redraws: std::collections::HashMap::new(),
+            skipped_presents: 0,
         }
     }
 }
@@ -259,7 +265,21 @@ impl StutterLog {
                 .and_then(|n| n.signal_percent),
             buffer_drops,
         };
-        let summary = describe(&observed);
+        let mut summary = describe(&observed);
+        let skipped = presentation.skipped_presents();
+        let skipped_now = skipped.saturating_sub(self.skipped_presents);
+        self.skipped_presents = skipped;
+        let redraws = top_redraws(&std::mem::take(&mut self.redraws), 3);
+        if !redraws.is_empty() || skipped_now > 0 {
+            summary.push_str(&format!(
+                "; redraws asked by {}; {skipped_now} skipped by video pacing",
+                if redraws.is_empty() {
+                    "nothing"
+                } else {
+                    redraws.as_str()
+                }
+            ));
+        }
 
         let total_events = report.map_or(self.seen_events, |r| r.total_events);
         let new_events = total_events.saturating_sub(self.seen_events);
@@ -339,6 +359,20 @@ impl StutterLog {
             tracing::info!(target: LOG, "opening second: {summary}");
         }
         self.previous = Some(Second { summary });
+    }
+
+    /// Counts what asked for the next redraw (call once per UI frame while active).
+    pub fn note_redraws(&mut self, causes: &[egui::RepaintCause]) {
+        if self.redraws.len() > 64 {
+            return;
+        }
+        for cause in causes {
+            let file = cause.file.rsplit('/').next().unwrap_or(cause.file);
+            *self
+                .redraws
+                .entry(format!("{file}:{}", cause.line))
+                .or_default() += 1;
+        }
     }
 
     /// The most likely cause of this stream's stutters, in plain words.
@@ -422,9 +456,34 @@ impl StutterLog {
     }
 }
 
+/// The `n` most frequent redraw sources, as `file:line ×count`.
+fn top_redraws(counts: &std::collections::HashMap<String, u32>, n: usize) -> String {
+    let mut sorted: Vec<_> = counts.iter().collect();
+    sorted.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    sorted
+        .into_iter()
+        .take(n)
+        .map(|(source, count)| format!("{source} ×{count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_busiest_redraw_sources_come_first() {
+        let counts = std::collections::HashMap::from([
+            ("stream_view.rs:1376".to_owned(), 40),
+            ("mod.rs:501".to_owned(), 200),
+            ("style.rs:231".to_owned(), 3),
+        ]);
+        assert_eq!(
+            top_redraws(&counts, 2),
+            "mod.rs:501 ×200, stream_view.rs:1376 ×40"
+        );
+    }
 
     fn sample(lost: u32, nacks: u32) -> Sample {
         serde_json::from_value(serde_json::json!({

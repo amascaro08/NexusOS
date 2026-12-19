@@ -6,6 +6,13 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
+- **A stream presents once per video frame**, the way iOS shows each frame once. The
+  window used to present every time anything asked for a redraw: 200 to 370 times a
+  second on the Ally for a 60 fps game, and each extra present could wait on the
+  display for up to a third of a second, freezing the picture. While a stream plays
+  with nothing over it, NexusOS now presents when a new frame is ready, and at least 30
+  times a second so the stream controls still move. The stutter log names what asks for
+  redraws and how many it skipped.
 - **The decoder takes a burst of frames instead of dropping one.** Frames arrive in
   bursts: Wi-Fi holds packets back and delivers several at once, and every frame that
   waited behind a keyframe is released together when the keyframe completes. The queue

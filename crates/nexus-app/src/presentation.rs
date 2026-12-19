@@ -5,7 +5,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -111,6 +111,41 @@ pub struct Monitor {
     aggregate: Mutex<Aggregate>,
     submits: Boundary,
     presents: Boundary,
+    gate: Gate,
+}
+
+/// While a stream plays, the window presents once per new video frame (and at least
+/// every [`Gate::UI_INTERVAL_US`], so overlays and menus still move), the way iOS shows
+/// each frame once through its display layer. Everything else asks egui for repaints far
+/// more often (200 to 370 a second on the Ally), and each extra present can wait on the
+/// compositor.
+#[derive(Default)]
+struct Gate {
+    on: AtomicBool,
+    video_serial: AtomicU64,
+    presented_serial: AtomicU64,
+    last_present_us: AtomicU64,
+    skipped: AtomicU64,
+}
+
+impl Gate {
+    const UI_INTERVAL_US: u64 = 33_000;
+
+    fn allow(&self, now_us: u64) -> bool {
+        if !self.on.load(Ordering::Acquire) {
+            return true;
+        }
+        let video = self.video_serial.load(Ordering::Acquire);
+        if video != self.presented_serial.swap(video, Ordering::AcqRel) {
+            return true;
+        }
+        let last = self.last_present_us.load(Ordering::Relaxed);
+        if now_us.saturating_sub(last) >= Self::UI_INTERVAL_US {
+            return true;
+        }
+        self.skipped.fetch_add(1, Ordering::Relaxed);
+        false
+    }
 }
 impl Default for Monitor {
     fn default() -> Self {
@@ -123,10 +158,30 @@ impl Default for Monitor {
             }),
             submits: Boundary::default(),
             presents: Boundary::default(),
+            gate: Gate::default(),
         }
     }
 }
 impl Monitor {
+    /// Turns video-paced presenting on (a stream shows video with no overlay open) or off.
+    pub fn pace_to_video(&self, on: bool) {
+        self.gate.on.store(on, Ordering::Release);
+    }
+
+    /// Called when a decoded video frame is published for display.
+    pub fn video_published(&self) {
+        self.gate.video_serial.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Repaint requests skipped by video pacing since start.
+    pub fn skipped_presents(&self) -> u64 {
+        self.gate.skipped.load(Ordering::Relaxed)
+    }
+
+    fn now_us(&self) -> u64 {
+        self.origin.elapsed().as_micros().min(u128::from(u64::MAX)) as u64
+    }
+
     /// UI submissions since the last call: count, longest gap between two, and the
     /// longest CPU time one took. `since_count` is the count the last call returned.
     pub fn take_window(&self, since_count: u64) -> (u64, Window) {
@@ -205,11 +260,13 @@ impl egui_wgpu::SurfaceObserver for Monitor {
     }
     fn present_requested(&self, root_viewport: bool, cpu_seconds: f32) {
         if root_viewport {
-            self.presents.record(
-                self.origin.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
-                cpu_seconds,
-            );
+            let now = self.now_us();
+            self.gate.last_present_us.store(now, Ordering::Relaxed);
+            self.presents.record(now, cpu_seconds);
         }
+    }
+    fn should_present(&self, root_viewport: bool) -> bool {
+        !root_viewport || self.gate.allow(self.now_us())
     }
 }
 pub fn monitor() -> &'static Arc<Monitor> {
@@ -220,6 +277,24 @@ pub fn monitor() -> &'static Arc<Monitor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_presents_once_per_video_frame_and_still_updates_the_ui() {
+        let gate = Gate::default();
+        assert!(gate.allow(0), "off: every repaint presents");
+        gate.on.store(true, Ordering::Release);
+        gate.last_present_us.store(1_000, Ordering::Relaxed);
+        assert!(!gate.allow(2_000), "no new video frame: skip");
+        gate.video_serial.fetch_add(1, Ordering::AcqRel);
+        assert!(gate.allow(3_000), "a new video frame presents");
+        gate.last_present_us.store(3_000, Ordering::Relaxed);
+        assert!(!gate.allow(4_000), "the same frame presents once");
+        assert!(
+            gate.allow(3_000 + Gate::UI_INTERVAL_US),
+            "menus still move at 30 fps"
+        );
+        assert_eq!(gate.skipped.load(Ordering::Relaxed), 2);
+    }
 
     #[test]
     fn window_reports_the_longest_gap_since_the_last_take() {
