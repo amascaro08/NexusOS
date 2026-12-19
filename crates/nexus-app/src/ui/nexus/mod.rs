@@ -103,6 +103,8 @@ pub struct DashCtx<'a> {
     pub social: &'a crate::social::SocialSnapshot,
     /// The previous run did not shut down normally.
     pub unclean_exit: bool,
+    /// Installing a downloaded AppImage from Settings › Updates.
+    pub install: &'a crate::self_install::InstallStatus,
 }
 
 impl DashCtx<'_> {
@@ -173,6 +175,12 @@ pub enum DashAction {
     SignOut,
     SignIn,
     ExportDiagnostics,
+    /// Install this downloaded AppImage for the user (`--install`, with `--steam` too).
+    SelfInstall {
+        steam: bool,
+    },
+    /// Save logs and show a QR code for a pre-filled GitHub problem report.
+    ReportProblem,
     ConfigureReporting,
     PreviewStutterReport,
     SubmitStutterReport,
@@ -279,6 +287,8 @@ pub struct Dashboard {
     view_since: f64,
     /// Settings › Mouse & keyboard: the action waiting for a key, and since when.
     pub mkb_rebind: Option<(&'static str, f64)>,
+    /// Settings › Diagnostics › Report a problem: the pre-filled report link and its QR.
+    pub report_link: Option<(String, crate::problem_report::QrMatrix)>,
 }
 
 impl Default for Dashboard {
@@ -333,6 +343,7 @@ impl Dashboard {
             view_key: 0,
             view_since: f64::NEG_INFINITY,
             mkb_rebind: None,
+            report_link: None,
         }
     }
 

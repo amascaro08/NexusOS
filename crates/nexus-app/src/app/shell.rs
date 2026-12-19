@@ -103,6 +103,10 @@ pub struct NexusShell {
     boot_job: Option<BootJob>,
     /// "Save logs" in progress.
     export_job: Option<BootJob>,
+    /// Installing a downloaded AppImage from inside the app (no terminal).
+    pub installer: crate::self_install::SelfInstaller,
+    /// The "install NexusOS" offer was shown once this run.
+    install_announced: bool,
     /// Wi-Fi settings (NetworkManager).
     pub wifi: crate::wifi::WifiHandle,
     /// Friends and achievements (read-only, on demand).
@@ -191,6 +195,8 @@ impl NexusShell {
             boot_read: None,
             boot_job: None,
             export_job: None,
+            installer: Default::default(),
+            install_announced: false,
             wifi: Handle::detached(Default::default()),
             social: Handle::detached(Default::default()),
             run_marked: false,
@@ -575,6 +581,19 @@ impl App {
                 updater.check();
             } else if !self.nexus.update_checked && settings.update_check {
                 ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            if !self.nexus.install_announced
+                && self.nexus.started.elapsed().as_secs() >= 3
+                && self.nexus.installer.status().offer
+            {
+                self.nexus.install_announced = true;
+                self.nexus.notifications.push(
+                    crate::notifications::Category::Update,
+                    "NexusOS isn't installed yet — install it in Settings › Updates",
+                    now,
+                    settings.notification_dnd,
+                    streaming,
+                );
             }
             if matches!(
                 updater.status(),
@@ -1206,6 +1225,7 @@ impl App {
                 },
                 ..Default::default()
             });
+        let install = self.nexus.installer.status();
         let actions = library_handle.with(|library| {
             let user = user_handle.read();
             let cx = DashCtx {
@@ -1247,6 +1267,7 @@ impl App {
                     &self.nexus.last_power_status
                 },
                 observations: &self.nexus.observations,
+                install: &install,
             };
             self.nexus.dashboard.show(ui, &cx)
         });
@@ -2016,6 +2037,38 @@ impl App {
                 self.controllers.session.send(SessionCommand::SignOut);
             }
             DashAction::ExportDiagnostics => self.save_logs(now),
+            DashAction::SelfInstall { steam } => {
+                let repaint_ctx = ctx.clone();
+                self.nexus
+                    .installer
+                    .start(steam, Arc::new(move || repaint_ctx.request_repaint()));
+            }
+            DashAction::ReportProblem => {
+                self.save_logs(now);
+                let (device, system, gamescope) = match &self.nexus.platform {
+                    Some(p) => {
+                        let sys = p.snapshot().system;
+                        (
+                            sys.device.label(),
+                            format!("{} {}", sys.os_name, sys.os_version)
+                                .trim()
+                                .to_owned(),
+                            sys.session == nexus_platform::detect::Session::Gamescope,
+                        )
+                    }
+                    None => (String::new(), String::new(), false),
+                };
+                let fields = crate::problem_report::ReportFields::current(
+                    &self.controllers.app_version,
+                    &device,
+                    &system,
+                    gamescope,
+                );
+                let url = fields.url();
+                tracing::info!(target: LOG, "problem report link shown: {url}");
+                self.nexus.dashboard.report_link =
+                    crate::problem_report::QrMatrix::encode(&url).map(|qr| (url, qr));
+            }
             DashAction::ConfigureReporting => {
                 self.nexus.report_setup = true;
                 if let Some(r) = &self.nexus.reporter {

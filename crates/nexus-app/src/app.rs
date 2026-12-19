@@ -802,6 +802,7 @@ impl App {
                 ) {
                     self.browse_offline(&ctx);
                 }
+                self.sign_in_install_offer(ui, &ctx);
             }
             Route::DeviceCode => self.device_code.show(ui, &self.controllers.session),
             Route::Library => self.show_dashboard(ui),
@@ -817,6 +818,51 @@ impl App {
         }
         self.feed_controller_test();
         focus_nav::end_frame(&ctx);
+    }
+
+    /// First run from a downloaded AppImage: an Install button under the sign-in card, so
+    /// nobody needs a terminal to keep NexusOS in the app menu and Game Mode.
+    fn sign_in_install_offer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let status = self.nexus.installer.status();
+        if !status.offer && status.result.is_none() && !status.busy {
+            return;
+        }
+        let full = ui.max_rect();
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(full.center().x, full.bottom() - 70.0),
+            vec2(560.0_f32.min(full.width() - 32.0), 80.0),
+        );
+        let mut local = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        let text = match (&status.result, status.busy) {
+            (_, true) => "Installing NexusOS…".to_owned(),
+            (Some(Ok(_)), _) => "Installed. Open NexusOS from your app menu from now on.".to_owned(),
+            (Some(Err(e)), _) => format!("Install didn't finish: {e}"),
+            (None, false) => "Running from the download. Install NexusOS to keep it in your app menu and get updates.".to_owned(),
+        };
+        local.label(
+            egui::RichText::new(text)
+                .font(crate::theme::font(13.5))
+                .color(crate::theme::TEXT_SECONDARY),
+        );
+        if status.offer && !status.busy {
+            local.add_space(8.0);
+            if crate::ui::kit::Button::new("Install NexusOS")
+                .height(40.0)
+                .min_width(260.0)
+                .show(&mut local)
+                .clicked()
+            {
+                let repaint = ctx.clone();
+                self.nexus.installer.start(
+                    false,
+                    std::sync::Arc::new(move || repaint.request_repaint()),
+                );
+            }
+        }
     }
 
     /// Hands the controller state to the sheet's controller test while it is on screen.
