@@ -32,17 +32,20 @@ pub enum PaddleAction {
     /// Show or hide the streaming diagnostics overlay.
     ToggleDiagnostics,
     MarkStutter,
+    /// Save a screenshot of the stream (like the guide's Take screenshot).
+    Screenshot,
     /// Act as a standard controller button (forwarded to the game).
     Button(GamepadButtons),
 }
 
 /// The selectable paddle actions as `(id, label)`.
-pub const PADDLE_CHOICES: [(&str, &str); 19] = [
+pub const PADDLE_CHOICES: [(&str, &str); 20] = [
     ("none", "Nothing"),
     ("guide", "Open NexusOS guide"),
     ("quick", "Open quick settings"),
     ("diagnostics", "Toggle streaming diagnostics"),
     ("stutter", "Mark a stutter"),
+    ("screenshot", "Take screenshot"),
     ("a", "A button"),
     ("b", "B button"),
     ("x", "X button"),
@@ -67,6 +70,7 @@ impl PaddleAction {
             "quick" => PaddleAction::QuickSettings,
             "diagnostics" => PaddleAction::ToggleDiagnostics,
             "stutter" => PaddleAction::MarkStutter,
+            "screenshot" => PaddleAction::Screenshot,
             "a" => b(GamepadButtons::A),
             "b" => b(GamepadButtons::B),
             "x" => b(GamepadButtons::X),
@@ -94,7 +98,7 @@ impl PaddleAction {
 }
 
 /// How the system buttons behave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SystemButtonConfig {
     /// Guide (Command Center) and the Guide+A chord (Armoury Crate) are handled by
     /// NexusOS instead of reaching the console.
@@ -106,6 +110,9 @@ pub struct SystemButtonConfig {
     pub right_paddle: PaddleAction,
     pub left_paddle_2: PaddleAction,
     pub right_paddle_2: PaddleAction,
+    /// Gyro aiming (kept with the button config because it travels the same way from
+    /// Settings to the input thread).
+    pub gyro: crate::gyro::GyroConfig,
 }
 
 impl Default for SystemButtonConfig {
@@ -117,6 +124,12 @@ impl Default for SystemButtonConfig {
             right_paddle: PaddleAction::None,
             left_paddle_2: PaddleAction::None,
             right_paddle_2: PaddleAction::None,
+            gyro: crate::gyro::GyroConfig {
+                mode: crate::gyro::GyroMode::Off,
+                sensitivity: 1.0,
+                invert_x: false,
+                invert_y: false,
+            },
         }
     }
 }
@@ -131,6 +144,12 @@ impl SystemButtonConfig {
             right_paddle: PaddleAction::None,
             left_paddle_2: PaddleAction::None,
             right_paddle_2: PaddleAction::None,
+            gyro: crate::gyro::GyroConfig {
+                mode: crate::gyro::GyroMode::Off,
+                sensitivity: 1.0,
+                invert_x: false,
+                invert_y: false,
+            },
         }
     }
 }
@@ -142,6 +161,7 @@ pub enum SystemEvent {
     QuickAccess,
     ToggleDiagnostics,
     MarkStutter,
+    Screenshot,
 }
 
 /// Turns raw buttons into system events plus the buttons that may be forwarded.
@@ -205,6 +225,7 @@ impl SystemButtons {
                 PaddleAction::Guide if pressed => events.push(SystemEvent::Guide),
                 PaddleAction::QuickSettings if pressed => events.push(SystemEvent::QuickAccess),
                 PaddleAction::MarkStutter if pressed => events.push(SystemEvent::MarkStutter),
+                PaddleAction::Screenshot if pressed => events.push(SystemEvent::Screenshot),
                 PaddleAction::ToggleDiagnostics if pressed => {
                     events.push(SystemEvent::ToggleDiagnostics)
                 }
@@ -412,6 +433,11 @@ mod tests {
         });
         let (events, forwarded) = buttons.process(GamepadButtons::NONE, Paddles::RIGHT_1);
         assert_eq!(events, vec![SystemEvent::MarkStutter]);
+        assert_eq!(
+            PaddleAction::from_id("screenshot"),
+            PaddleAction::Screenshot
+        );
+        assert_eq!(PaddleAction::label_for("screenshot"), "Take screenshot");
         assert_eq!(forwarded, GamepadButtons::NONE);
         assert!(
             buttons

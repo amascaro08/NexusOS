@@ -309,6 +309,8 @@ pub struct StreamSnapshot {
     /// NexusOS: incremented when a paddle asked to toggle the diagnostics overlay.
     pub diagnostics_requests: u64,
     pub stutter_mark_requests: u64,
+    /// NexusOS: incremented when a paddle asked for a screenshot of the stream.
+    pub screenshot_requests: u64,
     /// NexusOS: the active stream is Remote Play to a console (not Cloud Gaming).
     pub is_home: bool,
     /// Native PC stream; Xbox service/network metrics are unavailable for this source.
@@ -475,6 +477,14 @@ pub struct AppSettings {
     pub paddle_left: String,
     /// ROG Ally M2 (right rear paddle) action id.
     pub paddle_right: String,
+    /// Gyro aiming: `off`, `aiming` (left trigger held) or `always`.
+    pub gyro_mode: String,
+    /// Gyro aiming strength (stick tilt per rad/s), 0.25–4.
+    pub gyro_sensitivity: f64,
+    pub gyro_invert_x: bool,
+    pub gyro_invert_y: bool,
+    /// NexusOS session only: ask gamescope for 60 Hz while a stream plays.
+    pub stream_refresh_60: bool,
     /// `off`, `static`, `game` (artwork colour) or `screen` (live video colour).
     pub rgb_mode: String,
     /// The static RGB colour, `#rrggbb`.
@@ -598,6 +608,11 @@ impl Default for AppSettings {
             guide_chord: true,
             paddle_left: "guide".into(),
             paddle_right: "none".into(),
+            gyro_mode: "off".into(),
+            gyro_sensitivity: 1.0,
+            gyro_invert_x: false,
+            gyro_invert_y: false,
+            stream_refresh_60: false,
             rgb_mode: "off".into(),
             rgb_color: "#107c10".into(),
             stream_power_profile: String::new(),
@@ -623,7 +638,7 @@ impl Default for AppSettings {
             remote_play_bitrate_kbps: 0,
             remote_play_high_profile: false,
             fast_local_recovery: false,
-            prewarm_remote_play: false,
+            prewarm_remote_play: true,
             wifi_tuning: true,
             social_enabled: true,
             high_contrast: false,

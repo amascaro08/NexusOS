@@ -102,6 +102,11 @@ pub struct GamepadInputSource {
     active: bool,
     connected: bool,
     system: crate::system_buttons::SystemButtons,
+    /// Gyro aiming settings and, while it's on, the sensor reader.
+    gyro: crate::gyro::GyroConfig,
+    gyro_reader: Option<crate::gyro::GyroReader>,
+    /// Gyro aiming was turned on and no sensor was found; don't look again.
+    gyro_missing: bool,
 }
 
 impl std::fmt::Debug for GamepadInputSource {
@@ -139,11 +144,24 @@ impl GamepadInputSource {
             system: crate::system_buttons::SystemButtons::new(
                 crate::system_buttons::SystemButtonConfig::passthrough(),
             ),
+            gyro: Default::default(),
+            gyro_reader: None,
+            gyro_missing: false,
         }
     }
 
     /// NexusOS: configures the guide, quick access and paddle handling.
     pub fn set_system_buttons(&mut self, config: crate::system_buttons::SystemButtonConfig) {
+        self.gyro = config.gyro;
+        if config.gyro.mode == crate::gyro::GyroMode::Off {
+            self.gyro_reader = None;
+        } else if self.gyro_reader.is_none() && !self.gyro_missing {
+            self.gyro_reader = crate::gyro::GyroReader::start();
+            if self.gyro_reader.is_none() {
+                self.gyro_missing = true;
+                info!(target: "Controller", "gyro aiming is on but no motion sensor was found");
+            }
+        }
         self.system.set_config(config);
     }
 
@@ -442,6 +460,16 @@ impl GamepadInputSource {
             state.right_trigger = state.right_trigger.max(self.state.right_trigger);
             state.left_trigger_pressed |= self.state.left_trigger_pressed;
             state.right_trigger_pressed |= self.state.right_trigger_pressed;
+            if let Some(reader) = &self.gyro_reader {
+                let aiming = state.left_trigger_pressed || state.left_trigger > 0.3;
+                let (x, y) = crate::gyro::apply(
+                    &self.gyro,
+                    reader.rates(),
+                    aiming,
+                    (state.right_thumb.x, state.right_thumb.y),
+                );
+                state.right_thumb = Vec2::new(x, y);
+            }
         }
         self.a_samples.1 += u64::from(state.buttons.contains(GamepadButtons::A));
         let frame = self.handler.read_frame(&state, &self.settings);

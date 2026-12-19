@@ -13,6 +13,16 @@ use crate::SysRoot;
 pub enum Device {
     RogAlly,
     RogAllyX,
+    /// Steam Deck LCD (`Jupiter`).
+    SteamDeck,
+    /// Steam Deck OLED (`Galileo`).
+    SteamDeckOled,
+    /// Lenovo Legion Go (`83E1`).
+    LegionGo,
+    /// Lenovo Legion Go S (`83L3`, `83N6`, `83Q2`, `83Q3`).
+    LegionGoS,
+    /// MSI Claw (any model; DMI names start with `Claw`).
+    MsiClaw,
     /// Another handheld or PC; the DMI product name is kept for diagnostics.
     Other(String),
     Unknown,
@@ -22,10 +32,19 @@ impl Device {
     pub fn is_rog_ally(&self) -> bool {
         matches!(self, Device::RogAlly | Device::RogAllyX)
     }
+    /// A handheld NexusOS knows by name (community-tested apart from the original Ally).
+    pub fn is_known_handheld(&self) -> bool {
+        !matches!(self, Device::Other(_) | Device::Unknown)
+    }
     pub fn label(&self) -> String {
         match self {
             Device::RogAlly => "ROG Ally".into(),
             Device::RogAllyX => "ROG Ally X".into(),
+            Device::SteamDeck => "Steam Deck".into(),
+            Device::SteamDeckOled => "Steam Deck OLED".into(),
+            Device::LegionGo => "Legion Go".into(),
+            Device::LegionGoS => "Legion Go S".into(),
+            Device::MsiClaw => "MSI Claw".into(),
             Device::Other(name) => name.clone(),
             Device::Unknown => "Unknown device".into(),
         }
@@ -72,6 +91,16 @@ pub fn device_from_dmi(product_name: &str, board_name: &str) -> Device {
         Device::RogAllyX
     } else if joined.contains("RC71L") || joined.contains("ROG Ally") {
         Device::RogAlly
+    } else if product_name.trim() == "Jupiter" {
+        Device::SteamDeck
+    } else if product_name.trim() == "Galileo" {
+        Device::SteamDeckOled
+    } else if product_name.trim() == "83E1" {
+        Device::LegionGo
+    } else if ["83L3", "83N6", "83Q2", "83Q3"].contains(&product_name.trim()) {
+        Device::LegionGoS
+    } else if product_name.trim_start().starts_with("Claw") {
+        Device::MsiClaw
     } else if product_name.is_empty() {
         Device::Unknown
     } else {
@@ -191,9 +220,16 @@ mod tests {
             device_from_dmi("ROG Ally X RC72LA_RC72LA", "RC72LA"),
             Device::RogAllyX
         );
+        assert_eq!(device_from_dmi("Jupiter", ""), Device::SteamDeck);
+        assert_eq!(device_from_dmi("Galileo", ""), Device::SteamDeckOled);
+        assert_eq!(device_from_dmi("83E1", "LNVNB161216"), Device::LegionGo);
+        assert_eq!(device_from_dmi("83L3", ""), Device::LegionGoS);
+        assert_eq!(device_from_dmi("Claw A1M", ""), Device::MsiClaw);
+        assert!(Device::SteamDeck.is_known_handheld());
+        assert_eq!(Device::LegionGoS.label(), "Legion Go S");
         assert_eq!(
-            device_from_dmi("Jupiter", ""),
-            Device::Other("Jupiter".into())
+            device_from_dmi("B650 AORUS ELITE", ""),
+            Device::Other("B650 AORUS ELITE".into())
         );
         assert_eq!(device_from_dmi("", ""), Device::Unknown);
     }

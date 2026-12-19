@@ -2,6 +2,43 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased (Linux enhancements)
+
+Easier to share and set up, plus handheld extras.
+
+- **Install from inside NexusOS.** Opened straight from the download, NexusOS offers
+  *Install NexusOS* on the sign-in screen and in Settings › Updates, plus *Install and
+  add to Steam Game Mode*. No terminal needed.
+- **Report a problem** in Settings › Diagnostics saves your logs and shows a QR code.
+  Scan it with your phone to open a GitHub problem report with your version, device,
+  mode and install type filled in, then attach the log file.
+- **Take screenshot** is a new choice for the M1 and M2 back buttons while streaming.
+- **Gyro aiming (experimental, off by default).** Settings › Controller can add the
+  handheld's motion sensor to the right stick, always or while the left trigger is held,
+  with a strength setting and per-axis invert.
+- **More handhelds recognised by name**: Steam Deck (LCD and OLED), Legion Go,
+  Legion Go S and MSI Claw, in diagnostics and problem reports.
+- **60 Hz screen while streaming (experimental, off by default)** in the NexusOS Gaming
+  Mode session, under Settings › Streaming.
+- **Get ready when Play is selected** now starts on for new installs.
+
+### Test on the ROG Ally
+
+1. Run the test AppImage from Downloads: the sign-in screen (or Settings › Updates)
+   should offer *Install NexusOS*.
+2. Settings › Diagnostics › *Report a problem*: a QR code appears; scan it with your
+   phone and check the form is filled in.
+3. Settings › Controller: set M2 to *Take screenshot*, press it in a stream, then check
+   the capture gallery.
+4. Settings › Controller › Gyro aiming: choose *While aiming*, hold the left trigger in a
+   game and turn the Ally slightly. If it moves the wrong way, use the invert toggles.
+5. In the NexusOS session only: turn on *60 Hz screen while streaming* and check the
+   display switches during a stream and back after.
+
+### Risks and rollback
+
+Gyro aiming, 60 Hz and the in-app install couldn't be tried on hardware before this
+build. Gyro and 60 Hz are off unless you turn them on. Roll back in Settings › Updates.
 ## Unreleased
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.

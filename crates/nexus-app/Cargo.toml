@@ -61,6 +61,8 @@ reqwest = { workspace = true }
 clap = { workspace = true }
 keyring = { workspace = true }
 sha2 = "0.11"
+# QR code for Settings › Report a problem (MIT).
+qrcodegen = "1.8"
 winit = "0.30"
 raw-window-handle = "0.6"
 

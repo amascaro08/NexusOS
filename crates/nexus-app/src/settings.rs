@@ -187,6 +187,11 @@ struct NexusGroup {
     guide_chord: Option<bool>,
     paddle_left: Option<String>,
     paddle_right: Option<String>,
+    gyro_mode: Option<String>,
+    gyro_sensitivity: Option<f64>,
+    gyro_invert_x: Option<bool>,
+    gyro_invert_y: Option<bool>,
+    stream_refresh60: Option<bool>,
     rgb_mode: Option<String>,
     rgb_color: Option<String>,
     stream_power_profile: Option<String>,
@@ -292,6 +297,11 @@ impl SettingsFile {
                 guide_chord: Some(s.guide_chord),
                 paddle_left: Some(s.paddle_left.clone()),
                 paddle_right: Some(s.paddle_right.clone()),
+                gyro_mode: Some(s.gyro_mode.clone()),
+                gyro_sensitivity: Some(s.gyro_sensitivity),
+                gyro_invert_x: Some(s.gyro_invert_x),
+                gyro_invert_y: Some(s.gyro_invert_y),
+                stream_refresh60: Some(s.stream_refresh_60),
                 rgb_mode: Some(s.rgb_mode.clone()),
                 rgb_color: Some(s.rgb_color.clone()),
                 stream_power_profile: Some(s.stream_power_profile.clone()),
@@ -409,6 +419,19 @@ impl SettingsFile {
             guide_chord: self.nexus.guide_chord.unwrap_or(d.guide_chord),
             paddle_left: self.nexus.paddle_left.unwrap_or(d.paddle_left),
             paddle_right: self.nexus.paddle_right.unwrap_or(d.paddle_right),
+            gyro_mode: nexus_input::gyro::GyroMode::from_name(
+                self.nexus.gyro_mode.as_deref().unwrap_or_default(),
+            )
+            .as_str()
+            .to_owned(),
+            gyro_sensitivity: self
+                .nexus
+                .gyro_sensitivity
+                .filter(|v| v.is_finite())
+                .map_or(d.gyro_sensitivity, |v| v.clamp(0.25, 4.0)),
+            gyro_invert_x: self.nexus.gyro_invert_x.unwrap_or(d.gyro_invert_x),
+            gyro_invert_y: self.nexus.gyro_invert_y.unwrap_or(d.gyro_invert_y),
+            stream_refresh_60: self.nexus.stream_refresh60.unwrap_or(d.stream_refresh_60),
             rgb_mode: match self.nexus.rgb_mode.as_deref() {
                 Some(m @ ("off" | "static" | "game" | "screen")) => m.to_owned(),
                 _ => d.rgb_mode,
@@ -850,6 +873,11 @@ mod tests {
             guide_chord: false,
             paddle_left: "a".into(),
             paddle_right: "diagnostics".into(),
+            gyro_mode: "aiming".into(),
+            gyro_sensitivity: 1.5,
+            gyro_invert_x: true,
+            gyro_invert_y: false,
+            stream_refresh_60: true,
             rgb_mode: "screen".into(),
             rgb_color: "#ffffff".into(),
             stream_power_profile: "performance".into(),

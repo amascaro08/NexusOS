@@ -1,0 +1,97 @@
+# NexusOS on Flathub: built entirely from source, offline, as Flathub requires.
+# Not submitted. See packaging/flathub/README.md for the test build and submission steps.
+#
+# Differences from packaging/flatpak (the bundle CI attaches to releases): that one copies
+# the release binary in; this one builds FFmpeg and NexusOS inside the Flatpak SDK, with
+# every Rust crate listed in cargo-sources.json so the build needs no network.
+app-id: io.github.amascaro08.NexusOS
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm20
+command: nexusos
+finish-args:
+  # Same least-privilege set as packaging/flatpak; docs/INSTALLATION.md#flatpak-permissions
+  # explains each one.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --device=input
+  - --share=network
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.secrets
+  - --system-talk-name=org.freedesktop.login1
+  - --system-talk-name=org.freedesktop.UPower.PowerProfiles
+  - --system-talk-name=net.hadess.PowerProfiles
+  - --filesystem=/tmp/hhd:ro
+  - --filesystem=xdg-pictures/NexusOS:create
+  - --filesystem=/sys/class/power_supply:ro
+  - --filesystem=/sys/class/backlight:ro
+  - --env=NEXUSOS_FLATPAK=1
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
+  env:
+    CARGO_HOME: /run/build/nexusos/cargo
+    LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
+modules:
+  # Minimal static FFmpeg, configured exactly like scripts/build-ffmpeg.sh (LGPL only).
+  - name: ffmpeg
+    buildsystem: autotools
+    config-opts:
+      - --enable-static
+      - --disable-shared
+      - --enable-pic
+      - --disable-programs
+      - --disable-doc
+      - --disable-network
+      - --disable-autodetect
+      - --disable-everything
+      - --enable-avcodec
+      - --enable-avformat
+      - --enable-avutil
+      - --enable-swscale
+      - --disable-avdevice
+      - --disable-avfilter
+      - --disable-swresample
+      - --disable-postproc
+      - --enable-decoder=h264
+      - --enable-parser=h264
+      - --enable-vaapi
+      - --enable-hwaccel=h264_vaapi
+      - --enable-libdrm
+      - --disable-iconv
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/FFmpeg/FFmpeg.git
+        tag: n7.1.2
+        commit: f893221c8d89cb798b829bebe71d55e1a3f242fd
+
+  - name: nexusos
+    buildsystem: simple
+    build-options:
+      env:
+        FFMPEG_DIR: /app
+        PKG_CONFIG_PATH: /app/lib/pkgconfig
+    build-commands:
+      - cargo --offline build --release --locked -p nexus-app --features static-ffmpeg
+      - install -Dm755 target/release/nexusos /app/bin/nexusos
+      - install -Dm644 packaging/linux/io.github.amascaro08.NexusOS.desktop /app/share/applications/io.github.amascaro08.NexusOS.desktop
+      - install -Dm644 packaging/linux/io.github.amascaro08.NexusOS.metainfo.xml /app/share/metainfo/io.github.amascaro08.NexusOS.metainfo.xml
+      - for s in 16 32 48 64 128 256 512; do install -Dm644 assets/icons/nexusos-$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.amascaro08.NexusOS.png; done
+      - install -Dm644 LICENSE /app/share/licenses/io.github.amascaro08.NexusOS/LICENSE
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/io.github.amascaro08.NexusOS/THIRD_PARTY_NOTICES.md
+      # Static FFmpeg headers and libraries were only needed to build.
+      - rm -rf /app/include /app/lib/pkgconfig /app/lib/*.a /app/share/ffmpeg
+    sources:
+      - type: git
+        url: https://github.com/amascaro08/NexusOS.git
+        # Set to the release being submitted, with its commit.
+        tag: v0.9.10
+      # Generated: python3 flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
+      - cargo-sources.json

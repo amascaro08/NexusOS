@@ -2901,6 +2901,10 @@ pub fn settings(
                 s.remote_play_1080p = !s.remote_play_1080p;
                 changed = true;
             }
+            if toggle_row_desc(ui, "60 Hz screen while streaming", "In the NexusOS Gaming Mode session, asks the display for 60 Hz while a game streams, so each video frame gets one refresh and the screen uses less power. Back to normal when the stream ends. In Steam Gaming Mode, use Steam's refresh slider instead. Experimental.", s.stream_refresh_60).clicked() {
+                s.stream_refresh_60 = !s.stream_refresh_60;
+                changed = true;
+            }
             let rates: [(u32, &str); 5] = [
                 (0, "Profile default"),
                 (25_000, "25 Mbps"),
@@ -3134,6 +3138,43 @@ pub fn settings(
                 ui,
                 "ROG Ally: Command Center opens the guide, Armoury Crate opens quick settings. Paddles need InputPlumber or Handheld Daemon in Xbox Elite mode.",
             );
+            group_label(ui, "Gyro aiming (experimental)");
+            {
+                use nexus_input::gyro::GyroMode;
+                let mode = GyroMode::from_name(&s.gyro_mode);
+                if cycle_row(ui, "Gyro aiming", mode.label()).clicked() {
+                    let i = GyroMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
+                    s.gyro_mode = GyroMode::ALL[(i + 1) % GyroMode::ALL.len()]
+                        .as_str()
+                        .to_owned();
+                    changed = true;
+                }
+                if mode != GyroMode::Off {
+                    if cycle_row(ui, "Gyro strength", &format!("{:.2}×", s.gyro_sensitivity))
+                        .clicked()
+                    {
+                        const STEPS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
+                        let i = STEPS
+                            .iter()
+                            .position(|v| (*v - s.gyro_sensitivity).abs() < 1e-6)
+                            .unwrap_or(3);
+                        s.gyro_sensitivity = STEPS[(i + 1) % STEPS.len()];
+                        changed = true;
+                    }
+                    if toggle_row(ui, "Invert gyro left and right", s.gyro_invert_x).clicked() {
+                        s.gyro_invert_x = !s.gyro_invert_x;
+                        changed = true;
+                    }
+                    if toggle_row(ui, "Invert gyro up and down", s.gyro_invert_y).clicked() {
+                        s.gyro_invert_y = !s.gyro_invert_y;
+                        changed = true;
+                    }
+                }
+                info(
+                    ui,
+                    "Turn and tilt the handheld to nudge the right stick, for fine aiming in games that only know a controller. Uses the built-in motion sensor (ROG Ally, Steam Deck, Legion Go). In Steam Game Mode, turn off Steam's own gyro for NexusOS so the two don't add up. Not tested on every device yet.",
+                );
+            }
             info(
                 ui,
                 "In Steam Gaming Mode, Steam may capture the Xbox button; use View + Menu there.",
@@ -3395,6 +3436,7 @@ pub fn settings(
             }
         }
         if selected == SettingsSection::Updates {
+            install_offer(ui, cx, actions);
             ui.heading("NexusOS application updates");
 
             info(ui, &update_text(cx.update, cx.app_version));
@@ -3626,6 +3668,7 @@ pub fn settings(
                 );
                 ui.add_space(6.0);
             }
+            report_problem(ui, dash, actions);
             if row_button(
                 ui,
                 &format!("Stutter trigger: {} ms", s.stutter_threshold_ms),
@@ -3711,6 +3754,91 @@ pub fn settings(
     }
     let _ = PlatformCommand::Refresh;
     hints(ui, &[("A", "Select"), ("B", "Back"), ("LB/RB", "Tabs")]);
+}
+
+/// Settings › Updates: install a downloaded AppImage without a terminal.
+fn install_offer(ui: &mut Ui, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
+    let status = cx.self_install;
+    if !status.offer && status.result.is_none() && !status.busy {
+        return;
+    }
+    group_label(ui, "Install");
+    if status.busy {
+        info(ui, "Installing NexusOS…");
+    } else if status.offer {
+        info(
+            ui,
+            "You're running NexusOS straight from the download. Install it to keep it in your app menu, update it from here and roll back if a build misbehaves. Everything stays in your home folder.",
+        );
+        if row_button(ui, "Install NexusOS", Icon::Download).clicked() {
+            actions.push(DashAction::SelfInstall { steam: false });
+        }
+        if row_button(ui, "Install and add to Steam Game Mode", Icon::Download).clicked() {
+            actions.push(DashAction::SelfInstall { steam: true });
+        }
+        info(
+            ui,
+            "Adding to Steam needs Steam closed: in Desktop Mode, quit Steam first. NexusOS then shows up in your Game Mode library.",
+        );
+    }
+    match &status.result {
+        Some(Ok(text)) => info(
+            ui,
+            &format!("{text}\nOpen NexusOS from your app menu or Game Mode from now on."),
+        ),
+        Some(Err(text)) => info(ui, &format!("Install didn't finish: {text}")),
+        None => {}
+    }
+}
+
+/// Settings › Diagnostics: save logs and show a QR code for a pre-filled problem report.
+fn report_problem(ui: &mut Ui, dash: &mut Dashboard, actions: &mut Vec<DashAction>) {
+    if row_button(ui, "Report a problem", Icon::External).clicked() {
+        actions.push(DashAction::ReportProblem);
+    }
+    let Some((url, qr)) = &dash.report_link else {
+        info(
+            ui,
+            "Saves your logs and shows a code to scan with your phone. It opens a problem report on GitHub with your device and version filled in; attach the log file from Downloads.",
+        );
+        return;
+    };
+    let side = 236.0_f32;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().min(860.0), side + 20.0),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Image, true, "QR code for a problem report")
+    });
+    let square =
+        egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 10.0), egui::vec2(side, side));
+    crate::problem_report::paint_qr(ui.painter(), square, qr);
+    let text_rect = egui::Rect::from_min_max(
+        egui::pos2(square.right() + 28.0, square.top() + 6.0),
+        egui::pos2(rect.right(), square.bottom()),
+    );
+    let mut text_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    text_ui.label(
+        egui::RichText::new("Scan with your phone")
+            .font(crate::theme::font_w(18.0, crate::theme::Weight::Bold)),
+    );
+    text_ui.add_space(8.0);
+    text_ui.label(
+        egui::RichText::new("1. The code opens a problem report with your device and version filled in.\n2. Your logs are saved to the Downloads folder on this device. Look the file over, then attach it to the report.\n3. Say what you were doing and what went wrong.")
+            .font(crate::theme::font(14.0))
+            .color(crate::theme::TEXT_SECONDARY),
+    );
+    text_ui.add_space(8.0);
+    text_ui.label(
+        egui::RichText::new(url.as_str())
+            .font(crate::theme::font(11.0))
+            .color(crate::theme::TEXT_TERTIARY),
+    );
 }
 
 /// Power limits to cycle through: "don't change", then common values in the device range.

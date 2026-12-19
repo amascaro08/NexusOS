@@ -52,6 +52,7 @@ pub struct NexusShell {
     seen_quick: u64,
     seen_diag: u64,
     seen_stutter: u64,
+    seen_screenshot: u64,
     pub stutter: crate::stutter::Monitor,
     stutter_log: crate::stutter_log::StutterLog,
     pub intelligence: crate::intelligence::Adviser,
@@ -103,6 +104,12 @@ pub struct NexusShell {
     boot_job: Option<BootJob>,
     /// "Save logs" in progress.
     export_job: Option<BootJob>,
+    /// Installing a downloaded AppImage from inside the app (no terminal).
+    pub installer: crate::self_install::SelfInstaller,
+    /// The "install NexusOS" offer was shown once this run.
+    install_announced: bool,
+    /// A 60 Hz request left by a run that ended mid-stream was cleared at start-up.
+    refresh_cleared: bool,
     /// Wi-Fi settings (NetworkManager).
     pub wifi: crate::wifi::WifiHandle,
     /// Friends and achievements (read-only, on demand).
@@ -152,6 +159,7 @@ impl NexusShell {
             seen_quick: 0,
             seen_diag: 0,
             seen_stutter: 0,
+            seen_screenshot: 0,
             stutter: Default::default(),
             stutter_log: Default::default(),
             intelligence: Default::default(),
@@ -191,6 +199,9 @@ impl NexusShell {
             boot_read: None,
             boot_job: None,
             export_job: None,
+            installer: Default::default(),
+            install_announced: false,
+            refresh_cleared: false,
             wifi: Handle::detached(Default::default()),
             social: Handle::detached(Default::default()),
             run_marked: false,
@@ -391,8 +402,21 @@ impl App {
                 .send(crate::maintenance::Command::CancelBluetoothDiscovery);
         }
 
+        if !self.nexus.refresh_cleared {
+            self.nexus.refresh_cleared = true;
+            if settings.stream_refresh_60 && !streaming {
+                crate::gamescope_refresh::request(0);
+            }
+        }
         if streaming != self.nexus.was_streaming {
             self.nexus.was_streaming = streaming;
+            if settings.stream_refresh_60 {
+                crate::gamescope_refresh::request(if streaming {
+                    crate::gamescope_refresh::STREAM_HZ
+                } else {
+                    0
+                });
+            }
             if !streaming && !self.nexus.adaptive_power.status.is_empty() {
                 self.nexus.last_power_status = format!(
                     "Last session: {} Stream ended; the platform was asked to restore the original owned power limit.",
@@ -595,6 +619,19 @@ impl App {
                 updater.check();
             } else if !self.nexus.update_checked && settings.update_check {
                 ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            if !self.nexus.install_announced
+                && self.nexus.started.elapsed().as_secs() >= 3
+                && self.nexus.installer.status().offer
+            {
+                self.nexus.install_announced = true;
+                self.nexus.notifications.push(
+                    crate::notifications::Category::Update,
+                    "NexusOS isn't installed yet — install it in Settings › Updates",
+                    now,
+                    settings.notification_dnd,
+                    streaming,
+                );
             }
             if matches!(
                 updater.status(),
@@ -1227,6 +1264,7 @@ impl App {
                 },
                 ..Default::default()
             });
+        let install = self.nexus.installer.status();
         let actions = library_handle.with(|library| {
             let user = user_handle.read();
             let cx = DashCtx {
@@ -1270,6 +1308,7 @@ impl App {
                     &self.nexus.last_power_status
                 },
                 observations: &self.nexus.observations,
+                self_install: &install,
             };
             self.nexus.dashboard.show(ui, &cx)
         });
@@ -2039,6 +2078,38 @@ impl App {
                 self.controllers.session.send(SessionCommand::SignOut);
             }
             DashAction::ExportDiagnostics => self.save_logs(now),
+            DashAction::SelfInstall { steam } => {
+                let repaint_ctx = ctx.clone();
+                self.nexus
+                    .installer
+                    .start(steam, Arc::new(move || repaint_ctx.request_repaint()));
+            }
+            DashAction::ReportProblem => {
+                self.save_logs(now);
+                let (device, system, gamescope) = match &self.nexus.platform {
+                    Some(p) => {
+                        let sys = p.snapshot().system;
+                        (
+                            sys.device.label(),
+                            format!("{} {}", sys.os_name, sys.os_version)
+                                .trim()
+                                .to_owned(),
+                            sys.session == nexus_platform::detect::Session::Gamescope,
+                        )
+                    }
+                    None => (String::new(), String::new(), false),
+                };
+                let fields = crate::problem_report::ReportFields::current(
+                    &self.controllers.app_version,
+                    &device,
+                    &system,
+                    gamescope,
+                );
+                let url = fields.url();
+                tracing::info!(target: LOG, "problem report link shown: {url}");
+                self.nexus.dashboard.report_link =
+                    crate::problem_report::QrMatrix::encode(&url).map(|qr| (url, qr));
+            }
             DashAction::ConfigureReporting => {
                 self.nexus.report_setup = true;
                 if let Some(r) = &self.nexus.reporter {
@@ -2173,18 +2244,56 @@ impl App {
         self.pad_nav.suspend();
     }
 
+    /// Saves the current stream picture to the capture gallery (guide row or a paddle).
+    pub(super) fn take_stream_screenshot(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &crate::state::AppSettings,
+    ) {
+        if let Some(frame) = self.stream_view.capture_frame() {
+            let repaint_ctx = ctx.clone();
+            if !self
+                .nexus
+                .captures
+                .save(frame, Arc::new(move || repaint_ctx.request_repaint()))
+            {
+                self.nexus.notifications.push(
+                    crate::notifications::Category::Capture,
+                    "Capture action already running — please wait",
+                    ctx.input(|i| i.time),
+                    settings.notification_dnd,
+                    false,
+                );
+            }
+        } else {
+            self.nexus.notifications.push(
+                crate::notifications::Category::Capture,
+                "No recent video frame available for capture",
+                ctx.input(|i| i.time),
+                settings.notification_dnd,
+                false,
+            );
+        }
+    }
+
     /// Reacts to guide / quick access / diagnostics requests from the stream's input
     /// thread (Command Center, Armoury Crate, M1/M2, View+Menu).
     pub(super) fn poll_stream_requests(&mut self, ctx: &egui::Context) {
-        let (guide, quick, diag, hud, marker) = self.controllers.stream.with(|s| {
+        let (guide, quick, diag, hud, marker, shots) = self.controllers.stream.with(|s| {
             (
                 s.guide_requests,
                 s.quick_requests,
                 s.diagnostics_requests,
                 s.hud_enabled,
                 s.stutter_mark_requests,
+                s.screenshot_requests,
             )
         });
+        if shots != self.nexus.seen_screenshot {
+            self.nexus.seen_screenshot = shots;
+            let settings = self.controllers.settings.read().clone();
+            self.take_stream_screenshot(ctx, &settings);
+        }
         if marker != self.nexus.seen_stutter {
             self.nexus.seen_stutter = marker;
             self.nexus.stutter.mark(ctx.input(|i| i.time));
@@ -2287,30 +2396,7 @@ impl App {
                 });
             }
             GuideAction::Screenshot => {
-                if let Some(frame) = self.stream_view.capture_frame() {
-                    let repaint_ctx = ctx.clone();
-                    if !self
-                        .nexus
-                        .captures
-                        .save(frame, Arc::new(move || repaint_ctx.request_repaint()))
-                    {
-                        self.nexus.notifications.push(
-                            crate::notifications::Category::Capture,
-                            "Capture action already running — please wait",
-                            ctx.input(|i| i.time),
-                            settings.notification_dnd,
-                            false,
-                        );
-                    }
-                } else {
-                    self.nexus.notifications.push(
-                        crate::notifications::Category::Capture,
-                        "No recent video frame available for capture",
-                        ctx.input(|i| i.time),
-                        settings.notification_dnd,
-                        false,
-                    );
-                }
+                self.take_stream_screenshot(&ctx, &settings);
                 self.resume_stream(&ctx);
             }
             GuideAction::Social => {
