@@ -20,7 +20,8 @@ Room for keyframe bursts on Linux, where iOS already had it.
   Mode) lets programs ask for up to 4 MB, and keeps that across reboots in
   `/etc/sysctl.d/99-nexusos-network.conf`. Many systems cap a socket at 208 KB, which
   would hold the bigger buffer back. `--disable-network-buffers` removes it again.
-- **Settings → Diagnostics shows the install type** (AppImage or Flatpak), the
+- **Settings → Diagnostics shows the install type** (AppImage or Flatpak), whether
+  Wi-Fi tuning is set up (without it, Wi-Fi power saving stays on during streams), the
   system's receive buffer limit, and a **Stream check** for the current or last stream:
   seconds with a stutter, the likely cause, packets lost on the network or dropped on
   the device, and how often the screen stopped updating. A photo of it is enough to

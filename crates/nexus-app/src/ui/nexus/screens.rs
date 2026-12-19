@@ -3580,6 +3580,17 @@ pub fn settings(
         if selected == SettingsSection::Diagnostics {
             info(ui, &format!("NexusOS {}", cx.app_version));
             info(ui, &format!("Install: {}", cx.install));
+            if cfg!(target_os = "linux") {
+                info(
+                    ui,
+                    if nexus_platform::wifi::helper_installed() {
+                        "Wi-Fi tuning: set up, power saving goes off while you stream"
+                    } else {
+                        "Wi-Fi tuning: not set up, so Wi-Fi power saving stays on during streams \
+                         and can cause stutters. Run `nexusos --enable-wifi-tuning` once in Desktop Mode."
+                    },
+                );
+            }
             if let Some(limit) =
                 nexus_platform::network::receive_buffer_limit(&nexus_platform::SysRoot::default())
             {
