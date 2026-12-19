@@ -367,6 +367,14 @@ impl App {
         // Stream start/stop edges: power profile and the guide.
         let streaming = self.controllers.stream.with(|s| s.active);
         self.nexus.maintenance.set_streaming(streaming);
+        let hud = self.controllers.stream.with(|s| s.hud_enabled);
+        crate::repaint_gate::set_streaming_without_overlay(
+            streaming
+                && !self.nexus.minimised
+                && !self.nexus.guide_open
+                && !self.settings_open
+                && !hud,
+        );
         let discovery = self.nexus.maintenance.snapshot.read().bluetooth_discovery;
         if discovery.is_some_and(|phase| phase != crate::maintenance::Discovery::Stopping)
             && (self.route() != crate::app::Route::Library

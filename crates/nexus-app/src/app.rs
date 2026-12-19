@@ -213,10 +213,9 @@ impl App {
                 }
             }
         }
-        let repaint: Repaint = Arc::new({
-            let ctx = ctx.clone();
-            move || ctx.request_repaint()
-        });
+        // Gated: while a stream plays with nothing over it, only video frames redraw at
+        // once (see `repaint_gate`).
+        let repaint: Repaint = Arc::new(crate::repaint_gate::callback(ctx.clone()));
 
         let services = Services::new(runtime.clone()).context("cannot build the services")?;
         let settings = Arc::new(RwLock::new(store.settings().clone()));
@@ -301,10 +300,7 @@ impl App {
         app.set_user_data(UserDataStore::open());
         app.nexus.attach(
             &services,
-            Arc::new({
-                let ctx = ctx.clone();
-                move || ctx.request_repaint()
-            }),
+            Arc::new(crate::repaint_gate::callback(ctx.clone())),
             host.ambient(),
         );
         app.services = Some(services);

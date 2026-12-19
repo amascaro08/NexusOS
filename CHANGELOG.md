@@ -13,6 +13,12 @@ No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
   with nothing over it, NexusOS now presents when a new frame is ready, and at least 30
   times a second so the stream controls still move. The stutter log names what asks for
   redraws and how many it skipped.
+- **Lighter streaming.** With the stream presenting once per frame, the window still
+  worked out the whole screen every time a background part asked for a redraw. While a
+  stream plays with nothing over it, those requests now wait for the next video frame
+  (at most 33 ms), so the UI does its work about 60 times a second instead of 200 to
+  370, which leaves more CPU and battery for the game. Menus, the guide and the stream
+  HUD redraw at once as before.
 - **More room for decoded frames with Zero-copy video.** The hardware decoder keeps a
   pool of picture buffers, and frames waiting to be shown stay out of it. When showing
   them stalled, the pool ran short and the decoder put out 15 to 30 frames a second

@@ -466,7 +466,7 @@ impl FrameMeta {
             snapshot.video_frame_serial = serial;
             snapshot.gpu_video = self.gpu.load(Ordering::Relaxed);
             drop(snapshot);
-            repaint();
+            crate::repaint_gate::urgent(|| repaint());
         }
     }
     /// Runs on the decoder's output thread before the frame enters the mailbox.

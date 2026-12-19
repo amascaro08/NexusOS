@@ -36,6 +36,7 @@ pub mod presentation;
 pub mod profile_matching;
 pub mod profiles;
 pub mod providers;
+pub mod repaint_gate;
 pub mod reporting;
 pub mod rtp_clock;
 pub mod run_marker;
