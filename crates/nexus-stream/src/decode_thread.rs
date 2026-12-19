@@ -25,13 +25,15 @@ use parking_lot::Mutex;
 
 /// Access units the pump thread may queue ahead of the decoder before dropping.
 ///
-/// Wi-Fi often holds packets back and then delivers several frames at once (power
-/// saving, a background scan). With room for only four, such a burst overflowed the
-/// queue: one picture was dropped and the stream froze until the next keyframe, a
-/// visible stutter that iOS, whose decoder takes every frame, never showed. Sixteen
-/// frames (about a quarter of a second at 60 fps) absorb those bursts; a decoder drains
-/// them in a few milliseconds each, so the queue only fills while it catches up.
-pub const QUEUE_DEPTH: usize = 16;
+/// Frames reach this queue in bursts: Wi-Fi holds packets back and then delivers
+/// several at once, and the jitter buffer releases every frame that waited behind a
+/// keyframe the moment the keyframe is complete. With room for only four, a burst
+/// overflowed the queue, one picture was dropped, and the stream waited for a new
+/// keyframe, whose own burst overflowed the queue again: seconds of 15 fps on the Ally
+/// (Dec 19 log), a loop iOS never enters because its decoder takes every frame. Thirty-
+/// two frames (about half a second at 60 fps) hold such a burst; the decoder takes a
+/// few milliseconds a frame, so the queue only fills while it catches up.
+pub const QUEUE_DEPTH: usize = 32;
 
 const LOG: &str = "Video";
 

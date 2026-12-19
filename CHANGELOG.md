@@ -6,13 +6,15 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
-- **The decoder takes a burst of frames instead of dropping one.** When Wi-Fi holds
-  packets back and then delivers several frames at once (power saving does this), the
-  queue in front of the decoder had room for only four. The fifth picture was thrown
-  away, and the stream froze until the game sent a fresh keyframe: the "fine, stutter,
-  fine" pattern. Your Dec 19 log shows this behind most stutters. iOS hands every frame
-  to its decoder and never dropped one. The queue now holds 16 frames, about a quarter
-  of a second, and the decoder catches up in a few milliseconds.
+- **The decoder takes a burst of frames instead of dropping one.** Frames arrive in
+  bursts: Wi-Fi holds packets back and delivers several at once, and every frame that
+  waited behind a keyframe is released together when the keyframe completes. The queue
+  in front of the decoder had room for only four, so a burst overflowed it, a picture
+  was dropped and the stream waited for a new keyframe, whose own burst overflowed the
+  queue again. On the Ally that loop ran for six or seven seconds at 15 to 30 fps with
+  no packets lost (Dec 19 log). iOS hands every frame to its decoder and never enters
+  it. The queue now holds 32 frames, about half a second, and the decoder catches up
+  in a few milliseconds.
 - **Bigger receive buffer for the stream's network sockets.** Linux gives a network
   socket about 208 KB by default, and Wi-Fi packets count at two to three times their
   size against it. One keyframe (a few hundred kilobytes arriving at Wi-Fi speed) can
