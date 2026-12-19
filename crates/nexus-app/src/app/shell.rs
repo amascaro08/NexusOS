@@ -1285,7 +1285,7 @@ impl App {
                     &self.nexus.last_power_status
                 },
                 observations: &self.nexus.observations,
-                install: &install,
+                self_install: &install,
             };
             self.nexus.dashboard.show(ui, &cx)
         });

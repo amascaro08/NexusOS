@@ -3711,7 +3711,7 @@ pub fn settings(
 
 /// Settings › Updates: install a downloaded AppImage without a terminal.
 fn install_offer(ui: &mut Ui, cx: &DashCtx<'_>, actions: &mut Vec<DashAction>) {
-    let status = cx.install;
+    let status = cx.self_install;
     if !status.offer && status.result.is_none() && !status.busy {
         return;
     }

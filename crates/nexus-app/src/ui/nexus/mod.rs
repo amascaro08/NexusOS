@@ -104,7 +104,7 @@ pub struct DashCtx<'a> {
     /// The previous run did not shut down normally.
     pub unclean_exit: bool,
     /// Installing a downloaded AppImage from Settings › Updates.
-    pub install: &'a crate::self_install::InstallStatus,
+    pub self_install: &'a crate::self_install::InstallStatus,
 }
 
 impl DashCtx<'_> {
