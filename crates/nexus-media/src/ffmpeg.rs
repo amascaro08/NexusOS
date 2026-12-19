@@ -553,8 +553,12 @@ fn open_codec(config: &FfmpegConfig) -> Result<OpenCodec> {
         let hwaccel_active = attach_hwaccel(ctx, config.hwaccel);
         if hwaccel_active && config.native_frames && config.hwaccel == Hwaccel::Vaapi {
             // Frames handed to the GPU stay out of the surface pool until it is done with
-            // them (up to ~3 in flight), so give the pool room.
-            (*ctx).extra_hw_frames = 6;
+            // them. When presenting stalls (up to a third of a second on the Ally, Dec 19
+            // log) more than a few are held, and a pool with too little room leaves the
+            // decoder short of surfaces: input kept arriving at 60 fps while only 15 to
+            // 30 frames came out. Room for 16 more costs about 50 MB of video memory at
+            // 1080p.
+            (*ctx).extra_hw_frames = 16;
         }
         // Low latency: a single thread avoids the frame reordering delay an auto-threaded
         // decoder introduces, which matters for a game stream.

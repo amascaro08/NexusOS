@@ -13,6 +13,10 @@ No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
   with nothing over it, NexusOS now presents when a new frame is ready, and at least 30
   times a second so the stream controls still move. The stutter log names what asks for
   redraws and how many it skipped.
+- **More room for decoded frames with Zero-copy video.** The hardware decoder keeps a
+  pool of picture buffers, and frames waiting to be shown stay out of it. When showing
+  them stalled, the pool ran short and the decoder put out 15 to 30 frames a second
+  while 60 arrived. The pool now has 16 spare buffers instead of 6.
 - **The decoder takes a burst of frames instead of dropping one.** Frames arrive in
   bursts: Wi-Fi holds packets back and delivers several at once, and every frame that
   waited behind a keyframe is released together when the keyframe completes. The queue
