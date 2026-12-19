@@ -1,0 +1,81 @@
+name: Problem report
+description: Something in NexusOS doesn't work or looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. The log file is the most useful part: right after the
+        problem, open **Settings › About & diagnostics › Save logs** (or **Report a problem**
+        in newer builds). One file goes to your Downloads folder with sign-in details and
+        network names removed. Please look it over before attaching it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you were doing, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - Remote Play (my own Xbox)
+        - Cloud Gaming
+        - Dashboard or menus
+        - Sign-in
+        - Install or update
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: ROG Ally, ROG Ally X, Steam Deck, Legion Go, desktop PC…
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How was NexusOS running?
+      options:
+        - Game Mode (from Steam)
+        - NexusOS Game Mode session
+        - Desktop Mode
+        - Not sure
+  - type: input
+    id: version
+    attributes:
+      label: NexusOS version
+      description: Shown in Settings › About & diagnostics.
+      placeholder: "0.9.10"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Bazzite 43, SteamOS 3.7, Fedora 42…
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install type
+      options:
+        - AppImage
+        - Flatpak
+        - Built from source
+        - Not sure
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log file
+      description: Drag the saved log file here. Remove anything you'd rather not share first.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I checked the [troubleshooting guide](https://github.com/amascaro08/NexusOS/blob/main/docs/TROUBLESHOOTING.md).
+        - label: This isn't a security problem (those go privately, see docs/SECURITY.md).

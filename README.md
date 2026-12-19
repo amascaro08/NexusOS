@@ -3,8 +3,11 @@
 # NexusOS
 
 **An Xbox-style, controller-first gaming shell for Linux handhelds.**
-Xbox Cloud Gaming and Xbox Remote Play with a native streaming engine, built for the
-ASUS ROG Ally on Bazzite.
+
+Play Xbox Cloud Gaming and stream your own Xbox with Remote Play, from a console-like
+dashboard built for the ROG Ally on Bazzite. Native app, no browser.
+
+<img src="docs/images/home.png" alt="NexusOS Home with Jump back in and Play on Living Room" width="720">
 
 </div>
 
@@ -12,90 +15,76 @@ ASUS ROG Ally on Bazzite.
 > by Microsoft, Xbox, ASUS, Valve or the Bazzite project. You need your own Microsoft
 > account and, for Cloud Gaming, a subscription that includes it.
 
-Stutter reporting is available as an opt-in enhancement: [setup, privacy and limits](docs/STUTTER_REPORTING.md).
+## What you get
 
-v0.2.0 consolidates streaming diagnostics and optional tuning. See the
-[Phase One inventory and limits](docs/PHASE_ONE_COMPLETION.md) and
-[release test/rollback instructions](CHANGELOG.md). Hardware performance gains
-remain to be measured on the original Ally; the stable native path stays available.
+* **A console-style dashboard.** Home, Cloud Gaming, My Xbox, Social, Library and Settings,
+  all driven with the D-pad and sticks. LB/RB switch tabs, Y searches, X favourites.
+* **Xbox Cloud Gaming** from your real catalogue, streamed natively with hardware decoding.
+* **Xbox Remote Play.** Wake your console and play it from anywhere in the house.
+* **A guide you can open mid-game**: volume, brightness, performance profile, friends,
+  screenshots and diagnostics, without ending the stream.
+* **Handheld extras**: ROG Ally Command Center and Armoury Crate buttons, M1/M2 back
+  buttons you can remap, joystick lighting that follows the game, battery estimates.
+* **Mouse and keyboard play**, a startup chime, menu rumble and a living Home background
+  you can turn off.
 
-Optional [Nexus Intelligence advice](docs/NEXUS_INTELLIGENCE.md) helps review
-supported tuning choices using local streaming observations. It never changes live
-settings automatically. Accepted advice saves Previous setup for rollback after restart;
-learned profiles and full calibration remain planned.
+<p align="center">
+  <img src="docs/images/signin.png" alt="Sign-in screen" width="360">
+  <img src="docs/images/settings.png" alt="Streaming settings" width="360">
+</p>
 
-[Manual session profiles](docs/SESSION_PROFILES.md) save reviewed home/hotspot/cloud/
-battery setups, with a persistent Previous setup for restoring stream/render requests.
+## Devices
 
-Optional [source/power profile prompts](docs/PROFILE_MATCHING.md) offer remembered
-setups before fresh connections, with explicit acceptance and a current-settings override.
+| Device | Status |
+| --- | --- |
+| ROG Ally (original) on Bazzite | Main device. Tested by the maintainer in Game Mode and Desktop Mode. |
+| ROG Ally X | Recognised. Not tested by the maintainer yet. |
+| Steam Deck, Legion Go and other handhelds on Bazzite or SteamOS | Should work; community-tested. Reports welcome. |
+| Desktop Linux (x86_64) | Works with a controller, or a mouse and keyboard. |
 
-[Local observation history](docs/OBSERVATION_HISTORY.md) lets you explicitly save
-bounded telemetry summaries and setup requests after disconnecting, without uploads.
-[Saved observation comparisons](docs/OBSERVATION_COMPARISONS.md) show guarded, read-only
-differences between two records after you confirm matching test conditions.
+Tried it on something else? [Tell us how it went](https://github.com/amascaro08/NexusOS/issues/new/choose).
 
-v0.4 adds [streaming power modes](docs/POWER_MODES.md), optional
-[installed Steam access and an offline dashboard](docs/STEAM_LIBRARY.md),
-[Bluetooth management](docs/BLUETOOTH.md), [storage cleanup](docs/STORAGE_MANAGEMENT.md),
-[system deployment status](docs/SYSTEM_UPDATES.md) and [independent recovery](docs/RECOVERY.md).
-Adaptive power and local Steam focus are opt-in experiments. Hardware tests and rollback
-instructions accompany each [release](CHANGELOG.md); battery improvements remain unmeasured.
-
-## What it does
-
-* **Console-style dashboard.** Home, Cloud Gaming, My Xbox, Library and Settings with large
-  artwork tiles, dynamic backgrounds and full D-pad/stick navigation (LB/RB switch tabs,
-  Y searches, X favourites).
-* **Xbox Cloud Gaming.** Browse your real cloud catalogue (featured, categories, search,
-  favourites, recently played) and stream directly — no browser, no web wrapper.
-* **Xbox Remote Play.** See the consoles on your account with their power state, **wake and
-  connect**, and stream your own Xbox.
-* **Native streaming engine** (Rust): WebRTC (webrtc-rs), H.264 with **VA-API hardware
-  decoding**, Opus audio, wgpu rendering with optional AMD FSR 1.0 upscaling, controller
-  input and rumble, live diagnostics.
-* **NexusOS guide** during play: return to game, go Home without ending the stream,
-  volume, brightness, performance profile, diagnostics, disconnect.
-* **Optional Smart Resume and accessibility.** Review a remembered connected session
-  from Home; choose readable UI sizes, reduced motion and static backgrounds.
-  [Resume](docs/SMART_RESUME.md) · [interface controls](docs/ACCESSIBILITY.md).
-* **Captures and notifications.** Guide screenshots, a controller-friendly local gallery,
-  reviewed deletion and session notification history with Do Not Disturb.
-  [Scope and limits](docs/CAPTURES_AND_NOTIFICATIONS.md).
-* **ROG Ally aware.** Works with the original Ally (no Xbox button): **Command Center**
-  opens the guide, **Armoury Crate** opens quick settings, **M1/M2 paddles** are
-  configurable. See [docs/ROG_ALLY_CONTROLS.md](docs/ROG_ALLY_CONTROLS.md).
-* **Ambient RGB.** The Ally's joystick lights can follow the selected game's artwork or
-  the colours on screen.
-* **Bazzite integration.** Desktop Mode, Steam Gaming Mode, and an optional, reversible
-  NexusOS Gaming Mode session — all installed per user, nothing in `/usr`.
-
-## Install on a ROG Ally (Bazzite)
+## Install
 
 1. Download `NexusOS-vX.Y.Z-linux-x86_64.AppImage` from
    [Releases](https://github.com/amascaro08/NexusOS/releases).
-2. In Desktop Mode, open a terminal in the download folder:
+2. In Desktop Mode, open a terminal in the download folder and run:
 
    ```sh
    chmod +x NexusOS-v*-linux-x86_64.AppImage
    ./NexusOS-v*-linux-x86_64.AppImage --install --steam
    ```
 
-   This installs NexusOS for your user, adds it to the app menu and (with Steam closed)
-   to Steam as a non-Steam game.
-3. Launch **NexusOS**, choose *Sign in*, and complete Microsoft sign-in on your phone or
-   in the browser with the code shown.
+   This installs NexusOS for your user, adds it to the app menu and, with Steam closed,
+   adds it to Steam so it shows up in Game Mode. Nothing goes into `/usr`.
+3. Open **NexusOS**, choose **Sign in with Microsoft**, and enter the code it shows at
+   microsoft.com/link on your phone.
 
-Details, the Flatpak, updating, uninstalling and the optional Gaming Mode session:
+NexusOS updates itself from **Settings › Updates**, and can roll back to an earlier build
+there too. The Flatpak, uninstalling and the optional NexusOS Game Mode session are in
 [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+## Something not working?
+
+1. Right after it happens, open **Settings › About & diagnostics › Save logs**. One file
+   goes to your Downloads folder, with sign-in details and network names removed.
+2. [Open a problem report](https://github.com/amascaro08/NexusOS/issues/new?template=bug_report.yml)
+   and attach the file. Say what you were doing and what you expected.
+
+Common fixes are in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). Security problems:
+see [docs/SECURITY.md](docs/SECURITY.md) instead of opening a public issue.
 
 ## Status
 
-NexusOS is evolving from its working v0.1.24 baseline. The project owner reports
-successful Xbox Remote Play on a physical original ROG Ally, with occasional video
-stutters remaining. This does not validate every feature or experimental decoding path.
-Save logs from Settings › About & diagnostics when reporting problems. Current state:
-[docs/STATUS.md](docs/STATUS.md) · plan: [docs/ROADMAP.md](docs/ROADMAP.md).
+NexusOS is a working personal project shared as-is. Xbox Remote Play and Cloud Gaming
+run on the maintainer's ROG Ally; some streams still show occasional stutter, and the
+fix is in progress. Current state: [docs/STATUS.md](docs/STATUS.md) · plan:
+[docs/ROADMAP.md](docs/ROADMAP.md) · what changed: [CHANGELOG.md](CHANGELOG.md).
+
+## Contributing
+
+Bug reports, device reports and pull requests are welcome. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
@@ -111,16 +100,10 @@ Save logs from Settings › About & diagnostics when reporting problems. Current
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common problems |
 | [Status](docs/STATUS.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) | |
 | [Third-party notices](THIRD_PARTY_NOTICES.md) | Licences and attributions |
+| [Power modes](docs/POWER_MODES.md) · [PC streaming](docs/PC_STREAMING.md) · [Social](docs/SOCIAL.md) | More features in detail |
 
 ## Licence
 
 GPL-3.0-only. NexusOS builds on the native xCloud engine of
 [OpenXCloud](https://github.com/shyim/openxcloud) (GPL-3.0-only); see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-Passive [battery measurements](docs/BATTERY_MEASUREMENTS.md) in Settings → System show
-recent discharge and conditional remaining-use estimates. Hardware accuracy and battery
-savings remain to be measured. The meter itself does not change power; Adaptive is a
-separate, opt-in mode.
-
-Native PC streaming is an opt-in v0.5 feature: [setup and limits](docs/PC_STREAMING.md). [Local image presets and interpolation research](docs/IMAGE_ENHANCEMENT.md) keep manual image processing distinct from stream quality.
