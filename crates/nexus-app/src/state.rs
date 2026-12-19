@@ -638,7 +638,7 @@ impl Default for AppSettings {
             remote_play_bitrate_kbps: 0,
             remote_play_high_profile: false,
             fast_local_recovery: false,
-            prewarm_remote_play: false,
+            prewarm_remote_play: true,
             wifi_tuning: true,
             social_enabled: true,
             high_contrast: false,
