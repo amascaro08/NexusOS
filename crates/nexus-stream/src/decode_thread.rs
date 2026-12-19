@@ -1,4 +1,4 @@
-//! The video decode thread of docs/archive/PORTING_PLAN.md section 4: a `crossbeam` bounded(4) channel
+//! The video decode thread of docs/archive/PORTING_PLAN.md section 4: a `crossbeam` bounded channel
 //! of complete access units feeding a [`VideoDecoder`] that lives on its own `std` thread,
 //! with decoded frames landing in a [`FrameMailbox`](nexus_media::FrameMailbox) for the
 //! render thread.
@@ -24,7 +24,14 @@ use nexus_proto::video_jitter::AccessUnitTiming;
 use parking_lot::Mutex;
 
 /// Access units the pump thread may queue ahead of the decoder before dropping.
-pub const QUEUE_DEPTH: usize = 4;
+///
+/// Wi-Fi often holds packets back and then delivers several frames at once (power
+/// saving, a background scan). With room for only four, such a burst overflowed the
+/// queue: one picture was dropped and the stream froze until the next keyframe, a
+/// visible stutter that iOS, whose decoder takes every frame, never showed. Sixteen
+/// frames (about a quarter of a second at 60 fps) absorb those bursts; a decoder drains
+/// them in a few milliseconds each, so the queue only fills while it catches up.
+pub const QUEUE_DEPTH: usize = 16;
 
 const LOG: &str = "Video";
 
