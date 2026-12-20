@@ -3032,6 +3032,24 @@ fn write_full_report(
 ) -> std::io::Result<PathBuf> {
     report.section("System check (--diagnose)", run_diagnose());
     if let Some(log) = log {
+        // A long stream outlasts the 1500-line tail; keep its stutter lines whole.
+        report.section(
+            "Stutter and recovery lines (this run, up to 600)",
+            nexus_diagnostics::matching_tail(
+                log,
+                &[
+                    "Stutter:",
+                    "Video recovery",
+                    "video recovery requested",
+                    "frame pacing held",
+                    "queue full",
+                    "Input focus",
+                    "dropping incomplete frame",
+                    "audio buffer full",
+                ],
+                600,
+            ),
+        );
         report.section(
             "Log (this run, last 1500 lines)",
             nexus_diagnostics::tail(log, 1500),

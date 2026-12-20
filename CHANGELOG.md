@@ -43,6 +43,23 @@ build. Gyro and 60 Hz are off unless you turn them on. Roll back in Settings ›
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
+- **Ride out Wi-Fi pauses** (Settings → Streaming, on by default). On a clean link it
+  adds no delay. When Wi-Fi pauses, the frames that arrive late in one burst are played
+  out evenly instead of dropped, so the picture runs up to a quarter second behind and
+  the next pauses in the same rough patch don't freeze it; after two clean seconds it
+  catches up one frame every quarter second. On the Ally the pauses came in runs (Dec
+  20: 150 to 240 ms gaps for six seconds after play resumed). It also works on top of
+  RTP timestamp pacing set to Adaptive. Stutter lines show *Wi-Fi cushion N frames*
+  while it is in use.
+- **Sound catches up after a Wi-Fi pause instead of breaking up.** The held-back audio
+  arrived at once and filled the 100 ms sound buffer, which then stayed full, so new
+  pieces of sound were thrown away one by one long after the pause (256 of them in one
+  Dec 20 stream). The player now skips the oldest audio once, down to a third of the
+  buffer, and plays on.
+- **Diagnostics keep every stutter line of a long stream.** The saved file had only the
+  last 1500 log lines, about ten minutes; it now also has up to 600 stutter, recovery
+  and focus lines from the whole run, and the end-of-stream line says how many minutes in
+  the worst screen stop happened.
 - **Packets that arrived are no longer thrown away inside the app.** After a Wi-Fi
   pause the router hands over the held-back packets at once. The WebRTC library passed
   them to the video reader through a queue of 256 packets, and its reader runs on the

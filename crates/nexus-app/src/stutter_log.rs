@@ -47,6 +47,8 @@ pub struct StutterLog {
     stutters: u32,
     screen_gaps: u32,
     worst_screen_gap_ms: f64,
+    /// Minutes into the stream when the worst screen gap happened.
+    worst_screen_gap_min: f64,
     started: Option<Instant>,
     /// System-wide UDP receive-buffer drops at the last second, and this stream's total.
     udp_drops: Option<u64>,
@@ -86,6 +88,7 @@ impl Default for StutterLog {
             stutters: 0,
             screen_gaps: 0,
             worst_screen_gap_ms: 0.0,
+            worst_screen_gap_min: 0.0,
             started: None,
             udp_drops: None,
             udp_drops_total: 0,
@@ -286,6 +289,10 @@ impl StutterLog {
             app_drops,
         };
         let mut summary = describe(&observed);
+        let cushion = stream.timestamp_pacing_stats.target_frames;
+        if cushion > 2 {
+            summary.push_str(&format!("; Wi-Fi cushion {cushion} frames"));
+        }
         let skipped = presentation.skipped_presents();
         let skipped_now = skipped.saturating_sub(self.skipped_presents);
         self.skipped_presents = skipped;
@@ -310,7 +317,13 @@ impl StutterLog {
         let screen_gap = picture && stream.connected() && ui.max_gap_ms >= threshold_ms;
         if screen_gap {
             self.screen_gaps += 1;
-            self.worst_screen_gap_ms = self.worst_screen_gap_ms.max(ui.max_gap_ms);
+            if ui.max_gap_ms > self.worst_screen_gap_ms {
+                self.worst_screen_gap_ms = ui.max_gap_ms;
+                self.worst_screen_gap_min = self
+                    .started
+                    .map(|at| now.saturating_duration_since(at).as_secs_f64() / 60.0)
+                    .unwrap_or_default();
+            }
         }
 
         if picture && !self.first_picture {
@@ -439,8 +452,8 @@ impl StutterLog {
                 self.lost_total, self.resends_total, self.udp_drops_total, self.app_drops_total
             ),
             format!(
-                "Screen stopped updating: {} times (worst {:.0} ms)",
-                self.screen_gaps, self.worst_screen_gap_ms
+                "Screen stopped updating: {} times (worst {:.0} ms, {:.1} min in)",
+                self.screen_gaps, self.worst_screen_gap_ms, self.worst_screen_gap_min
             ),
         ];
         if !self.stutter_threads.is_empty() {
@@ -465,8 +478,8 @@ impl StutterLog {
             .map(|at| at.elapsed().as_secs_f64() / 60.0)
             .unwrap_or_default();
         tracing::info!(target: LOG,
-            "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms); {} packets dropped by a full receive buffer, {} inside the app",
-            self.stutters, self.screen_gaps, self.worst_screen_gap_ms, self.udp_drops_total, self.app_drops_total);
+            "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms, {:.1} min in); {} packets dropped by a full receive buffer, {} inside the app",
+            self.stutters, self.screen_gaps, self.worst_screen_gap_ms, self.worst_screen_gap_min, self.udp_drops_total, self.app_drops_total);
         tracing::info!(target: LOG, "likely cause: {}", self.likely_cause());
         *self = Self {
             last: check,

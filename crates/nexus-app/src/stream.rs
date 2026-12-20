@@ -319,6 +319,8 @@ fn playback_preference(settings: &AppSettings) -> crate::frame_pacer::Preference
         }
     } else if settings.smooth_playback {
         Preference::Legacy
+    } else if settings.gap_cushion {
+        Preference::Cushion
     } else {
         Preference::Direct
     }
@@ -1187,6 +1189,7 @@ impl HostCore {
         });
         let (writer, reader) = FrameMailbox::open_observed(Some(observer));
         let mailbox_guard = reader.frame_guard();
+        crate::timestamp_pacer::set_gap_cushion(settings.gap_cushion);
         frames.smooth.set_preference(playback_preference(&settings));
         let on_frame: FrameCallback = {
             let frames = Arc::clone(&frames);
@@ -1541,6 +1544,7 @@ impl HostCore {
         };
         self.controller.set_settings(stream);
         self.controller.apply_settings();
+        crate::timestamp_pacer::set_gap_cushion(settings.gap_cushion);
         self.frames
             .smooth
             .set_preference(playback_preference(settings));

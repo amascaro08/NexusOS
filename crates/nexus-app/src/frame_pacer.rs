@@ -34,6 +34,9 @@ pub enum Preference {
     Balanced = 3,
     Smooth = 4,
     Adaptive = 5,
+    /// No added delay on a clean link; a short cushion grows only during Wi-Fi gaps
+    /// ([`crate::timestamp_pacer`]).
+    Cushion = 6,
 }
 impl ModeToken {
     pub fn enabled(self) -> bool {
@@ -49,6 +52,7 @@ impl ModeToken {
             3 => Preference::Balanced,
             4 => Preference::Smooth,
             5 => Preference::Adaptive,
+            6 => Preference::Cushion,
             _ => Preference::Direct,
         }
     }

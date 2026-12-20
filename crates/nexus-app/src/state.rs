@@ -530,6 +530,9 @@ pub struct AppSettings {
     pub remote_play_high_profile: bool,
     /// Experimental: faster repeat requests for lost video on home networks.
     pub fast_local_recovery: bool,
+    /// "Ride out Wi-Fi pauses": no added delay on a clean link; a short video cushion
+    /// grows during a run of Wi-Fi gaps and shrinks again once the link is clean.
+    pub gap_cushion: bool,
     /// Check ahead, when Play on a console is focused, so the start skips a step.
     pub prewarm_remote_play: bool,
     /// Reconnect automatically when the stream freezes or the connection drops.
@@ -638,6 +641,7 @@ impl Default for AppSettings {
             remote_play_bitrate_kbps: 0,
             remote_play_high_profile: false,
             fast_local_recovery: false,
+            gap_cushion: true,
             prewarm_remote_play: true,
             wifi_tuning: true,
             social_enabled: true,

@@ -16,6 +16,37 @@ use std::{
 const MAX_PENDING: usize = 3;
 const DEFAULT_INTERVAL: Duration = Duration::from_micros(16_667);
 
+/// "Ride out Wi-Fi pauses": a frame this late starts or grows the cushion. Ordinary
+/// jitter and keyframes stay below it; the Ally's Wi-Fi pauses were 150 to 280 ms.
+const CUSHION_TRIGGER: Duration = Duration::from_millis(80);
+/// At most this many frames of cushion (about a quarter second at 60 fps).
+const MAX_CUSHION_FRAMES: u8 = 16;
+/// Clean frames before the cushion starts to shrink, then one frame per this many.
+const CUSHION_HOLD_FRAMES: u16 = 120;
+const CUSHION_STEP_FRAMES: u16 = 15;
+/// A cushion survives an arrival gap this long (the plain pacer resets after 200 ms).
+const CUSHION_IDLE_RESET: Duration = Duration::from_secs(1);
+
+static GAP_CUSHION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The "Ride out Wi-Fi pauses" setting: lets Adaptive pacing grow past two frames
+/// during a run of Wi-Fi gaps. The Cushion preference always does.
+pub fn set_gap_cushion(on: bool) {
+    GAP_CUSHION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn grows_in_gaps(preference: Preference) -> bool {
+    preference == Preference::Cushion
+        || (preference == Preference::Adaptive
+            && GAP_CUSHION.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Frames of cushion that cover `late`, plus one.
+fn cushion_for(late: Duration, interval: Duration) -> u8 {
+    let frames = late.as_micros() / interval.as_micros().max(1) + 2;
+    frames.min(u128::from(MAX_CUSHION_FRAMES)) as u8
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stats {
     pub evictions: u64,
@@ -45,6 +76,8 @@ pub struct TimestampPacer<T> {
     stable: u16,
     pressure: u8,
     cooldown: u16,
+    /// Clean frames since the cushion last grew.
+    cushion_clean: u16,
     stats: Stats,
 }
 impl<T> Default for TimestampPacer<T> {
@@ -61,6 +94,7 @@ impl<T> Default for TimestampPacer<T> {
             stable: 0,
             pressure: 0,
             cooldown: 0,
+            cushion_clean: 0,
             stats: Stats {
                 target_frames: 1,
                 ..Default::default()
@@ -90,6 +124,7 @@ impl<T> TimestampPacer<T> {
         self.stable = 0;
         self.pressure = 0;
         self.cooldown = 0;
+        self.cushion_clean = 0;
         self.stats.resets += 1;
     }
     pub fn push(
@@ -100,10 +135,17 @@ impl<T> TimestampPacer<T> {
         item: T,
     ) {
         let changed = self.preference != preference;
+        let cushion = grows_in_gaps(preference);
+        let idle = if cushion {
+            CUSHION_IDLE_RESET
+        } else {
+            IDLE_RESET
+        };
+        let arrival_gap = self
+            .last_arrival
+            .map(|last| now.saturating_duration_since(last));
         if changed
-            || self
-                .last_arrival
-                .is_some_and(|last| now.saturating_duration_since(last) >= IDLE_RESET)
+            || arrival_gap.is_some_and(|gap| gap >= idle)
             || self.known.is_some_and(|known| known != source.is_some())
         {
             self.reset();
@@ -111,7 +153,7 @@ impl<T> TimestampPacer<T> {
         self.preference = preference;
         if changed || self.last_arrival.is_none() {
             self.stats.target_frames = match preference {
-                Preference::UltraLowLatency | Preference::Direct => 0,
+                Preference::UltraLowLatency | Preference::Direct | Preference::Cushion => 0,
                 Preference::Smooth => 2,
                 _ => 1,
             };
@@ -133,6 +175,11 @@ impl<T> TimestampPacer<T> {
             ) {
                 self.stats.evictions += 1;
                 return;
+            }
+            if cushion && mapped.event == ClockEvent::PhaseReanchor {
+                // So late the clock starts over (over 250 ms): the arrival gap stands in
+                // for how late it was.
+                self.grow_cushion(arrival_gap.unwrap_or_default());
             }
             if !matches!(
                 mapped.event,
@@ -179,9 +226,17 @@ impl<T> TimestampPacer<T> {
             self.stats.evictions += 1;
             return;
         }
-        let late = now.saturating_duration_since(nominal) > self.interval;
+        let lateness = now.saturating_duration_since(nominal);
+        let late = lateness > self.interval;
         if late {
             self.stats.late_arrivals += 1;
+        }
+        if cushion {
+            if lateness >= CUSHION_TRIGGER {
+                self.grow_cushion(lateness);
+            } else if !late {
+                self.shrink_cushion(preference);
+            }
         }
         if matches!(
             preference,
@@ -230,11 +285,44 @@ impl<T> TimestampPacer<T> {
             .position(|p| p.nominal > nominal)
             .unwrap_or(self.queue.len());
         self.queue.insert(position, Pending { due, nominal, item });
-        while self.queue.len() > MAX_PENDING {
+        let cap = if cushion {
+            MAX_PENDING.max(usize::from(self.stats.target_frames) + 2)
+        } else {
+            MAX_PENDING
+        };
+        while self.queue.len() > cap {
             self.queue.pop_front();
             self.stats.evictions += 1;
         }
     }
+    fn grow_cushion(&mut self, late: Duration) {
+        let needed = cushion_for(late, self.interval);
+        if needed > self.stats.target_frames {
+            self.stats.target_frames = needed;
+            self.stats.buffer_increases += 1;
+        }
+        self.cushion_clean = 0;
+    }
+
+    fn shrink_cushion(&mut self, preference: Preference) {
+        // Adaptive keeps its own one-to-two-frame range; only the Wi-Fi part shrinks here.
+        let floor = if preference == Preference::Adaptive {
+            2
+        } else {
+            0
+        };
+        if self.stats.target_frames <= floor {
+            return;
+        }
+        self.cushion_clean = self.cushion_clean.saturating_add(1);
+        if self.cushion_clean >= CUSHION_HOLD_FRAMES + CUSHION_STEP_FRAMES {
+            // Down one frame at a time: each step skips one picture, so keep them apart.
+            self.cushion_clean = CUSHION_HOLD_FRAMES;
+            self.stats.target_frames -= 1;
+            self.stats.buffer_decreases += 1;
+        }
+    }
+
     pub fn poll(&mut self, now: Instant) -> (Option<T>, Option<Instant>) {
         let Some(next) = self.queue.iter().map(|p| p.due).min() else {
             return (None, None);
@@ -448,5 +536,60 @@ mod tests {
             }
             assert!((p.interval.as_secs_f64() * 1000.0 - 33.333).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn a_wifi_gap_grows_a_cushion_that_plays_the_burst_evenly_then_shrinks() {
+        let t = Instant::now();
+        let mut pacer = TimestampPacer::default();
+        let mode = Preference::Cushion;
+        let mut released = Vec::new();
+        let drain =
+            |pacer: &mut TimestampPacer<u64>, at: Instant, out: &mut Vec<(u64, Instant)>| {
+                while let (Some(id), _) = pacer.poll(at) {
+                    out.push((id, at));
+                }
+            };
+        // A clean second: no cushion, every frame out on arrival.
+        for id in 0..60u64 {
+            let at = t + Duration::from_micros(id * 16_667);
+            pacer.push(at, source(id, id as u32 * 1500, 1), mode, id);
+            drain(&mut pacer, at, &mut released);
+        }
+        assert_eq!(pacer.stats().target_frames, 0);
+        assert_eq!(released.len(), 60);
+        // A 200 ms Wi-Fi pause, then the twelve held-back frames at once.
+        let burst = t + Duration::from_micros(59 * 16_667) + ms(200);
+        for id in 60..72u64 {
+            pacer.push(burst, source(id, id as u32 * 1500, 1), mode, id);
+        }
+        assert!(pacer.stats().target_frames >= 12, "{:?}", pacer.stats());
+        let before = pacer.stats().evictions;
+        // Played out one per frame time, none thrown away.
+        for step in 0..40u64 {
+            let at = burst + Duration::from_micros(step * 16_667);
+            drain(&mut pacer, at, &mut released);
+        }
+        assert_eq!(pacer.stats().evictions, before);
+        let ids: Vec<u64> = released.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids[60..72], (60..72).collect::<Vec<_>>()[..]);
+        // A clean link again: the cushion shrinks back to nothing within seconds.
+        for id in 72..72 + 60 * 6u64 {
+            let at = burst + Duration::from_micros((id - 71) * 16_667);
+            pacer.push(at, source(id, id as u32 * 1500, 1), mode, id);
+            drain(&mut pacer, at, &mut released);
+        }
+        assert_eq!(pacer.stats().target_frames, 0, "{:?}", pacer.stats());
+    }
+
+    #[test]
+    fn adaptive_only_grows_past_two_frames_with_the_setting_on() {
+        let t = Instant::now();
+        set_gap_cushion(false);
+        let mut pacer = TimestampPacer::<u64>::default();
+        pacer.push(t, source(0, 0, 1), Preference::Adaptive, 0);
+        pacer.push(t + ms(217), source(1, 1500, 1), Preference::Adaptive, 1);
+        assert!(pacer.stats().target_frames <= 2);
+        set_gap_cushion(true);
     }
 }

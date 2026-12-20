@@ -208,6 +208,7 @@ struct NexusGroup {
     remote_play_bitrate_kbps: Option<u32>,
     remote_play_high_profile: Option<bool>,
     fast_local_recovery: Option<bool>,
+    gap_cushion: Option<bool>,
     prewarm_remote_play: Option<bool>,
     wifi_tuning: Option<bool>,
     social_enabled: Option<bool>,
@@ -318,6 +319,7 @@ impl SettingsFile {
                 remote_play_bitrate_kbps: Some(s.remote_play_bitrate_kbps),
                 remote_play_high_profile: Some(s.remote_play_high_profile),
                 fast_local_recovery: Some(s.fast_local_recovery),
+                gap_cushion: Some(s.gap_cushion),
                 prewarm_remote_play: Some(s.prewarm_remote_play),
                 wifi_tuning: Some(s.wifi_tuning),
                 social_enabled: Some(s.social_enabled),
@@ -467,6 +469,7 @@ impl SettingsFile {
                 .nexus
                 .fast_local_recovery
                 .unwrap_or(d.fast_local_recovery),
+            gap_cushion: self.nexus.gap_cushion.unwrap_or(d.gap_cushion),
             prewarm_remote_play: self
                 .nexus
                 .prewarm_remote_play
@@ -903,6 +906,7 @@ mod tests {
             remote_play_bitrate_kbps: 0,
             remote_play_high_profile: false,
             fast_local_recovery: false,
+            gap_cushion: false,
             prewarm_remote_play: false,
             wifi_tuning: false,
             social_enabled: false,

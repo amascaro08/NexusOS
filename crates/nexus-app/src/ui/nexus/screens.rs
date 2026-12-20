@@ -3004,6 +3004,17 @@ pub fn settings(
                 s.remote_play_high_profile = !s.remote_play_high_profile;
                 changed = true;
             }
+            if toggle_row_desc(
+                ui,
+                "Ride out Wi-Fi pauses",
+                "No added delay while the connection is clean. When Wi-Fi pauses, the frames that arrive late are played out evenly instead of dropped, so the next pauses don't freeze the picture. The picture runs up to a quarter second behind during the rough patch, then catches up over a few seconds. Also works with RTP timestamp pacing set to Adaptive; other pacing choices turn it off.",
+                s.gap_cushion,
+            )
+            .clicked()
+            {
+                s.gap_cushion = !s.gap_cushion;
+                changed = true;
+            }
             if toggle_row_desc(ui, "Faster loss recovery on home networks (experimental)", "When the connection round trip is under 20 ms, lost video packets are asked for again after 20\u{2013}40 ms instead of 40 ms, so brief glitches clear sooner. Longer connections are unchanged.", s.fast_local_recovery).clicked() {
                 s.fast_local_recovery = !s.fast_local_recovery;
                 changed = true;

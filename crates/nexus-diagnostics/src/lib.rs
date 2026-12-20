@@ -106,6 +106,20 @@ pub fn tail(path: &Path, max_lines: usize) -> String {
     lines[start..].join("\n")
 }
 
+/// The last `max_lines` lines of the file that contain any of `needles`. Keeps the
+/// stutter lines of a whole long stream, which the plain tail cuts off.
+pub fn matching_tail(path: &Path, needles: &[&str], max_lines: usize) -> String {
+    let Ok(text) = fs::read_to_string(path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| needles.iter().any(|needle| line.contains(needle)))
+        .collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
+}
+
 /// A plain-text diagnostic report assembled from sections, sanitised as a whole.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -144,6 +158,23 @@ impl Report {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn matching_tail_keeps_only_the_matching_lines() {
+        let dir = std::env::temp_dir().join(format!("nexus-matching-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("log");
+        std::fs::write(
+            &path,
+            "a Stutter: one\nb other\nc Stutter: two\nd Video recovery: x\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::matching_tail(&path, &["Stutter:", "Video recovery"], 2),
+            "c Stutter: two\nd Video recovery: x"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::*;
 
     #[test]

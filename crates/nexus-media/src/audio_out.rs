@@ -62,6 +62,10 @@ pub struct AudioCounters {
     pub dropped_chunks: AtomicU64,
     /// Output samples the callback had to zero-fill because the ring ran dry.
     pub underrun_samples: AtomicU64,
+    /// Samples skipped to catch up after a backlog (a Wi-Fi pause releases its audio at
+    /// once and would otherwise keep the ring full, so new chunks were dropped for long
+    /// after the pause, each one a hole in the sound).
+    pub caught_up_samples: AtomicU64,
 }
 
 /// The consumer side of the ring, pulled by the device callback. Converts to the device's
@@ -73,6 +77,25 @@ pub struct PcmSource {
 }
 
 impl PcmSource {
+    /// When more than three quarters of the ring is waiting, skip the oldest audio down to
+    /// a third, in whole frames: one short skip instead of a full ring that keeps
+    /// refusing new chunks.
+    fn catch_up(&mut self, src_channels: usize) {
+        let capacity = self.consumer.buffer().capacity();
+        let waiting = self.consumer.slots();
+        if waiting <= capacity * 3 / 4 {
+            return;
+        }
+        let mut skip = waiting - capacity / 3;
+        skip -= skip % src_channels;
+        if let Ok(chunk) = self.consumer.read_chunk(skip) {
+            chunk.commit_all();
+            self.counters
+                .caught_up_samples
+                .fetch_add(skip as u64, Ordering::Relaxed);
+        }
+    }
+
     /// Channel count of the interleaved samples in the ring.
     pub fn channels(&self) -> u16 {
         self.channels
@@ -88,6 +111,7 @@ impl PcmSource {
         let src_channels = usize::from(self.channels.max(1));
         let out_channels = usize::from(out_channels.max(1));
         let mut underrun = 0u64;
+        self.catch_up(src_channels);
 
         if src_channels == out_channels {
             for sample in out.iter_mut() {
@@ -672,6 +696,37 @@ mod tests {
     }
 
     #[test]
+    fn a_backlog_after_a_pause_is_skipped_once_down_to_a_third_of_the_ring() {
+        let (mut out, backend) = output();
+        out.push(&ramp(1920), 48_000, 2);
+        out.settle();
+        let capacity = PcmFormat::new(48_000, 2).ring_capacity();
+        // A Wi-Fi pause releases its audio at once: fill the ring past three quarters.
+        let mut pushed = 1920;
+        while pushed < capacity * 9 / 10 {
+            out.push(&ramp(960), 48_000, 2);
+            pushed += 960;
+        }
+        drain(&backend, 2);
+        let skipped = out.counters().caught_up_samples.load(Ordering::Relaxed) as usize;
+        assert!(skipped > 0 && skipped.is_multiple_of(2), "{skipped}");
+        let state = backend.0.lock();
+        let left = state.source.as_ref().unwrap().consumer.slots();
+        assert!(left <= capacity / 3, "{left} of {capacity}");
+    }
+
+    #[test]
+    fn steady_audio_is_never_skipped() {
+        let (mut out, backend) = output();
+        for _ in 0..20 {
+            out.push(&ramp(960), 48_000, 2);
+            out.settle();
+            drain(&backend, 960);
+        }
+        assert_eq!(out.counters().caught_up_samples.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
     fn empty_push_is_ignored() {
         let (mut out, backend) = output();
         out.push(&[], 48_000, 2);
@@ -747,19 +802,21 @@ mod tests {
         assert_eq!(out.counters().dropped_chunks.load(Ordering::Relaxed), 1);
         out.settle();
 
-        // Partially free: a chunk larger than the free space is still dropped entirely.
+        // The callback finds a full ring and skips the oldest audio down to a third
+        // (3200 of 9600 samples), then plays on from there.
         let got = drain(&backend, 1000);
-        assert_eq!(&got[..], &frame[..1000]);
-        assert_eq!(out.free_samples(), 1000);
-        out.push(&[9; 1001], 48_000, 2);
+        assert_eq!(
+            out.counters().caught_up_samples.load(Ordering::Relaxed),
+            6400
+        );
+        assert_eq!(&got[..], &frame[6400 % 1920..6400 % 1920 + 1000]);
+        assert_eq!(out.free_samples(), 9600 - 2200);
+        // A chunk larger than the free space is still dropped entirely ...
+        out.push(&[9; 7401], 48_000, 2);
         assert_eq!(out.counters().dropped_chunks.load(Ordering::Relaxed), 2);
-        assert_eq!(out.free_samples(), 1000);
-        // ... and a chunk that fits goes in.
+        // ... and one that fits goes in.
         out.push(&[9; 1000], 48_000, 2);
-        assert_eq!(out.free_samples(), 0);
-        let rest = drain(&backend, 9600);
-        assert_eq!(&rest[..920], &frame[1000..]);
-        assert!(rest[8600..].iter().all(|&s| s == 9));
+        assert_eq!(out.free_samples(), 9600 - 3200);
     }
 
     #[test]
