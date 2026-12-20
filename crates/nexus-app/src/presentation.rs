@@ -122,6 +122,8 @@ pub struct Monitor {
 #[derive(Default)]
 struct Gate {
     on: AtomicBool,
+    /// A stream plays under an open menu or guide: present at most [`Gate::OVERLAY_INTERVAL_US`].
+    overlay: AtomicBool,
     video_serial: AtomicU64,
     presented_serial: AtomicU64,
     last_present_us: AtomicU64,
@@ -130,9 +132,19 @@ struct Gate {
 
 impl Gate {
     const UI_INTERVAL_US: u64 = 33_000;
+    /// About 60 a second. An Ally log showed 125 to 332 presents a second with the guide
+    /// open over a stream, all of them competing with the video for the GPU.
+    const OVERLAY_INTERVAL_US: u64 = 16_000;
 
     fn allow(&self, now_us: u64) -> bool {
         if !self.on.load(Ordering::Acquire) {
+            if self.overlay.load(Ordering::Acquire) {
+                let last = self.last_present_us.load(Ordering::Relaxed);
+                if now_us.saturating_sub(last) < Self::OVERLAY_INTERVAL_US {
+                    self.skipped.fetch_add(1, Ordering::Relaxed);
+                    return false;
+                }
+            }
             return true;
         }
         let video = self.video_serial.load(Ordering::Acquire);
@@ -166,6 +178,12 @@ impl Monitor {
     /// Turns video-paced presenting on (a stream shows video with no overlay open) or off.
     pub fn pace_to_video(&self, on: bool) {
         self.gate.on.store(on, Ordering::Release);
+    }
+
+    /// Caps presenting at about 60 a second while a menu or the guide is open over a
+    /// playing stream. Video keeps asking for redraws, so the menu stays current.
+    pub fn cap_overlay(&self, on: bool) {
+        self.gate.overlay.store(on, Ordering::Release);
     }
 
     /// Called when a decoded video frame is published for display.
@@ -294,6 +312,18 @@ mod tests {
             "menus still move at 30 fps"
         );
         assert_eq!(gate.skipped.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_menu_over_a_stream_presents_about_sixty_times_a_second() {
+        let gate = Gate::default();
+        gate.overlay.store(true, Ordering::Release);
+        gate.last_present_us.store(10_000, Ordering::Relaxed);
+        assert!(!gate.allow(15_000), "5 ms after the last present: skip");
+        assert!(gate.allow(10_000 + Gate::OVERLAY_INTERVAL_US));
+        gate.overlay.store(false, Ordering::Release);
+        assert!(gate.allow(15_000), "no stream: every repaint presents");
+        assert_eq!(gate.skipped.load(Ordering::Relaxed), 1);
     }
 
     #[test]

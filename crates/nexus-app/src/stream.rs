@@ -444,6 +444,8 @@ struct FrameMeta {
     timestamp_stats: Mutex<crate::timestamp_pacer::Stats>,
     /// Decoded frames omitted when the bounded pacer input was full (app lifetime).
     pacer_input_drops: AtomicU64,
+    /// Times the pacer had held every frame for a while and was started over (app lifetime).
+    pacer_rescues: AtomicU64,
     /// NexusOS: bumped when a stream ends, so paced frames of the old stream are dropped.
     epoch: AtomicU64,
 }
@@ -568,6 +570,9 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
                 let mut published_stats = Instant::now();
                 let mut wake: Option<Instant> = None;
                 let mut context = None;
+                // Self-heal: frames keep coming in but none has gone out for a while.
+                let mut last_release = Instant::now();
+                let mut held_since_release = 0u32;
                 loop {
                     let received = match wake {
                         Some(at) => match rx.recv_deadline(at) {
@@ -594,6 +599,25 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
                                 pacer.reset();
                                 timestamp.reset();
                                 context = Some(current);
+                                last_release = now;
+                                held_since_release = 0;
+                            }
+                            held_since_release += 1;
+                            if pacer_is_stuck(now, last_release, held_since_release) {
+                                // An Ally log showed decoded frames arriving at 60 fps for
+                                // seconds while almost none reached the screen. Start the
+                                // pacer over and show this frame now rather than freeze.
+                                tracing::warn!(target: LOG, held = held_since_release,
+                                    "frame pacing held every frame for {} ms; starting it over",
+                                    now.saturating_duration_since(last_release).as_millis());
+                                pacer.reset();
+                                timestamp.reset();
+                                frames.pacer_rescues.fetch_add(1, Ordering::Relaxed);
+                                last_release = now;
+                                held_since_release = 0;
+                                publish_for_mode(&sink, &frames, epoch, mode, frame, true);
+                                wake = None;
+                                continue;
                             }
                             if mode.preference() == crate::frame_pacer::Preference::Legacy {
                                 pacer.push(now, (epoch, mode, frame));
@@ -626,6 +650,8 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
                         published_stats = now;
                     }
                     if let Some((epoch, mode, frame)) = due {
+                        last_release = now;
+                        held_since_release = 0;
                         publish_for_mode(&sink, &frames, epoch, mode, frame, true);
                     }
                     wake = next;
@@ -653,6 +679,15 @@ fn paced_frames(sink: FrameSink, frames: Arc<FrameMeta>) -> FrameSink {
             publish_for_mode(&sink, &frames, epoch, mode, frame, false);
         }
     })
+}
+
+/// Frames have been coming in for [`PACER_STUCK_AFTER`] (at least
+/// [`PACER_STUCK_FRAMES`] of them) and the pacer has released none.
+const PACER_STUCK_AFTER: Duration = Duration::from_millis(400);
+const PACER_STUCK_FRAMES: u32 = 12;
+
+fn pacer_is_stuck(now: Instant, last_release: Instant, held: u32) -> bool {
+    held >= PACER_STUCK_FRAMES && now.saturating_duration_since(last_release) >= PACER_STUCK_AFTER
 }
 
 /// `DecodeThread::spawn` wants a concrete `VideoDecoder`; this is the boxed one.
@@ -2265,6 +2300,14 @@ mod tests {
     //! `framesSurviveEngineOwnershipAndTeardown` / `bufferCanBeClearedAfterTransfer` become
     //! `stop_streaming_clears_the_mailbox_and_deactivates` (the mailbox replaces the
     //! `VideoFrameBuffer`).
+
+    #[test]
+    fn the_pacer_counts_as_stuck_only_after_a_run_of_held_frames() {
+        let t = Instant::now();
+        assert!(!pacer_is_stuck(t + Duration::from_millis(500), t, 3));
+        assert!(!pacer_is_stuck(t + Duration::from_millis(200), t, 30));
+        assert!(pacer_is_stuck(t + Duration::from_millis(400), t, 12));
+    }
 
     use std::sync::atomic::AtomicUsize;
 

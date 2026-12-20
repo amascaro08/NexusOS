@@ -51,6 +51,10 @@ pub struct StutterLog {
     /// System-wide UDP receive-buffer drops at the last second, and this stream's total.
     udp_drops: Option<u64>,
     udp_drops_total: u64,
+    /// Packets discarded inside the WebRTC stack (track queue full) at the last second,
+    /// and this stream's total.
+    app_drops: u64,
+    app_drops_total: u64,
     /// Network packets reported lost and resends asked for, over the stream.
     lost_total: u64,
     resends_total: u64,
@@ -85,6 +89,8 @@ impl Default for StutterLog {
             started: None,
             udp_drops: None,
             udp_drops_total: 0,
+            app_drops: 0,
+            app_drops_total: 0,
             lost_total: 0,
             resends_total: 0,
             stutters_with_loss: 0,
@@ -113,6 +119,8 @@ pub struct Observed<'a> {
     pub wifi_signal_percent: Option<u8>,
     /// Packets the kernel dropped this second because a receive buffer was full.
     pub buffer_drops: Option<u64>,
+    /// Packets that arrived but were discarded inside the app this second (queue full).
+    pub app_drops: u64,
 }
 
 /// One line describing a second.
@@ -159,6 +167,12 @@ pub fn describe(o: &Observed<'_>) -> String {
     }
     if let Some(drops) = o.buffer_drops.filter(|d| *d > 0) {
         parts.push(format!("{drops} packets dropped by a full receive buffer"));
+    }
+    if o.app_drops > 0 {
+        parts.push(format!(
+            "{} packets dropped inside the app (queue full)",
+            o.app_drops
+        ));
     }
     let mut system = String::from("system");
     if let Some(cpu) = o.cpu_busy_percent {
@@ -211,6 +225,7 @@ impl StutterLog {
             };
             self.threads = Some((now, thread_cpu::Sample::now(&self.root)));
             self.udp_drops = nexus_platform::network::udp_receive_buffer_drops(&self.root);
+            self.app_drops = nexus_webrtc::packets_discarded_in_app();
             return;
         }
         let udp_drops = nexus_platform::network::udp_receive_buffer_drops(&self.root);
@@ -220,6 +235,10 @@ impl StutterLog {
         };
         self.udp_drops = udp_drops.or(self.udp_drops);
         self.udp_drops_total += buffer_drops.unwrap_or(0);
+        let app_now = nexus_webrtc::packets_discarded_in_app();
+        let app_drops = app_now.saturating_sub(self.app_drops);
+        self.app_drops = app_now;
+        self.app_drops_total += app_drops;
         self.ui_count = ui_count;
         let threads = thread_cpu::Sample::now(&self.root);
         let busiest = self
@@ -264,6 +283,7 @@ impl StutterLog {
                 .and_then(|p| p.network.as_ref())
                 .and_then(|n| n.signal_percent),
             buffer_drops,
+            app_drops,
         };
         let mut summary = describe(&observed);
         let skipped = presentation.skipped_presents();
@@ -303,10 +323,11 @@ impl StutterLog {
                 "first picture about {since:.1} s after the stream view opened; logging the next {OPENING_SECONDS} s");
         }
 
-        let stutter = new_events > 0 || screen_gap || buffer_drops.is_some_and(|d| d > 0);
+        let dropped_here = buffer_drops.is_some_and(|d| d > 0) || app_drops > 0;
+        let stutter = new_events > 0 || screen_gap || dropped_here;
         if stutter {
             self.stutters += 1;
-            if lost > 0 || buffer_drops.is_some_and(|d| d > 0) {
+            if lost > 0 || dropped_here {
                 self.stutters_with_loss += 1;
             }
             self.stutter_threads = busiest
@@ -379,6 +400,8 @@ impl StutterLog {
     pub fn likely_cause(&self) -> &'static str {
         if self.stutters == 0 {
             "no stutters seen"
+        } else if self.app_drops_total > 0 {
+            "this device received the video but the app dropped packets after a burst"
         } else if self.udp_drops_total > 0 {
             "this device dropped packets because the network receive buffer was full"
         } else if self.stutters_with_loss * 2 >= self.stutters {
@@ -412,8 +435,8 @@ impl StutterLog {
             ),
             format!("Likely cause: {}", self.likely_cause()),
             format!(
-                "Lost on the network: {} packets ({} resend asks); dropped here, buffer full: {}",
-                self.lost_total, self.resends_total, self.udp_drops_total
+                "Lost on the network: {} packets ({} resend asks); dropped here, buffer full: {}, app queue full: {}",
+                self.lost_total, self.resends_total, self.udp_drops_total, self.app_drops_total
             ),
             format!(
                 "Screen stopped updating: {} times (worst {:.0} ms)",
@@ -442,8 +465,8 @@ impl StutterLog {
             .map(|at| at.elapsed().as_secs_f64() / 60.0)
             .unwrap_or_default();
         tracing::info!(target: LOG,
-            "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms); {} packets dropped by a full receive buffer",
-            self.stutters, self.screen_gaps, self.worst_screen_gap_ms, self.udp_drops_total);
+            "stream ended after {minutes:.1} min: {} seconds with a stutter, {} of them the screen itself stopping (worst {:.0} ms); {} packets dropped by a full receive buffer, {} inside the app",
+            self.stutters, self.screen_gaps, self.worst_screen_gap_ms, self.udp_drops_total, self.app_drops_total);
         tracing::info!(target: LOG, "likely cause: {}", self.likely_cause());
         *self = Self {
             last: check,
@@ -523,7 +546,12 @@ mod tests {
             thermal_celsius: Some(61.0),
             wifi_signal_percent: Some(70),
             buffer_drops: Some(12),
+            app_drops: 140,
         });
+        assert!(
+            line.contains("140 packets dropped inside the app (queue full)"),
+            "{line}"
+        );
         assert!(
             line.contains("screen 41 frames (expected 60), longest gap 180 ms"),
             "{line}"
@@ -567,6 +595,8 @@ mod tests {
         assert!(log.likely_cause().contains("lost on the way"));
         log.udp_drops_total = 9;
         assert!(log.likely_cause().contains("receive buffer"));
+        log.app_drops_total = 60;
+        assert!(log.likely_cause().contains("app dropped packets"));
     }
 
     #[test]

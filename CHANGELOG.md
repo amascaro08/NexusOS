@@ -43,6 +43,27 @@ build. Gyro and 60 Hz are off unless you turn them on. Roll back in Settings ›
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
+- **Packets that arrived are no longer thrown away inside the app.** After a Wi-Fi
+  pause the router hands over the held-back packets at once. The WebRTC library passed
+  them to the video reader through a queue of 256 packets, and its reader runs on the
+  same thread, so a backlog of about a quarter second overflowed the queue and the app
+  dropped packets the network had delivered (Dec 20 log: 120 in one burst). The frames
+  they belonged to were lost and the picture froze until a keyframe. The queue now
+  holds 4096 packets (about four seconds of video, a few MB at most), and the Stream
+  check and stutter log count any packets still dropped there.
+- **A frozen picture asks for a fresh keyframe after one second, and keeps asking.**
+  It waited three seconds and asked once. On Dec 20 the first two keyframe requests went
+  unanswered on a bad link and the picture stayed frozen for seven seconds until that
+  single late request. Now it asks after one second without a new frame and again every
+  two seconds until the picture moves.
+- **Frame timing can't hold the picture back.** With Frame timing (timestamp pacing) on,
+  decoded frames go through a pacer that releases them on time. In the Dec 20 log the
+  decoder put out 60 frames a second for four seconds while almost none reached the
+  screen. If the pacer releases nothing for 0.4 s while frames keep coming, it now
+  starts over and shows the newest frame.
+- **Menus and the guide over a stream redraw about 60 times a second**, not 125 to 330,
+  so they compete less with the video for the GPU and battery. The menu stays current
+  because the playing video keeps asking for redraws.
 - **A stream presents once per video frame**, the way iOS shows each frame once. The
   window used to present every time anything asked for a redraw: 200 to 370 times a
   second on the Ally for a 60 fps game, and each extra present could wait on the
@@ -98,11 +119,14 @@ No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
 ### Test on the ROG Ally
 
-1. In Desktop Mode, run `nexusos --enable-network-buffers` once and enter your password.
-2. Open Settings → Diagnostics: the receive buffer limit should read 4096 KB.
-3. Play a stream for 10 minutes or more, then open Settings → Diagnostics again and look
+1. Play a Remote Play stream in Game Mode for 10 minutes or more. When it stutters, open
+   the guide, tap Mark stutter, and look at Settings → Diagnostics → Stream check:
+   *app queue full* should stay at 0, and a freeze should end within about a second.
+2. In Desktop Mode, run `nexusos --enable-network-buffers` once and enter your password.
+3. Open Settings → Diagnostics: the receive buffer limit should read 4096 KB.
+4. Play a stream for 10 minutes or more, then open Settings → Diagnostics again and look
    at the Stream check: *dropped here, buffer full* should stay at 0.
-4. For the full detail, choose Save logs and look for *stream socket receive buffer*
+5. For the full detail, choose Save logs and look for *stream socket receive buffer*
    near the start of the stream (it should say *enlarged*), and for *packets dropped by
    a full receive buffer* in the *stutter:* lines and the *stream ended* line.
 
@@ -111,8 +135,11 @@ No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 A larger buffer uses up to 4 MB more memory per stream socket and can't add delay: it
 only holds packets that would otherwise be thrown away. If the system's limit is low,
 the log warns and nothing else changes. The system setting only raises the most a
-program may ask for; `nexusos --disable-network-buffers` removes it. Roll back to 0.9.10 in Settings → Updates if
-anything breaks.
+program may ask for; `nexusos --disable-network-buffers` removes it. The WebRTC library
+is now a vendored copy (`vendor/webrtc`) with one queue size changed and a counter added;
+removing the `webrtc` line from `[patch.crates-io]` goes back to the crates.io copy.
+Asking for keyframes more often costs a short rise in bitrate only while the picture is
+frozen. Roll back to 0.9.10 in Settings → Updates if anything breaks.
 
 ## 0.9.10 — 2026-12-17
 

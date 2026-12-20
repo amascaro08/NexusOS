@@ -5,7 +5,8 @@
 //!
 //! Watches a running stream and decides when to step in:
 //!
-//! * connected, frames were arriving, none for [`KEYFRAME_AFTER`] → ask for a keyframe;
+//! * connected, frames were arriving, none for [`KEYFRAME_AFTER`] → ask for a keyframe,
+//!   and again every [`KEYFRAME_REPEAT`] while the picture stays frozen;
 //! * still none after [`RECONNECT_AFTER`] → reconnect;
 //! * connected for [`NO_VIDEO_AFTER`] without a single frame (grey screen) → reconnect;
 //! * the stream failed after it had been connected (connection lost) → reconnect.
@@ -18,7 +19,11 @@ use std::time::{Duration, Instant};
 
 use nexus_proto::streaming_types::StreamLifecycleState;
 
-pub const KEYFRAME_AFTER: Duration = Duration::from_secs(3);
+/// One second, not three: an Ally log showed a freeze where the first keyframe asks were
+/// lost and nothing asked again until this watchdog did, seven seconds in.
+pub const KEYFRAME_AFTER: Duration = Duration::from_secs(1);
+/// A keyframe ask can be lost on a bad link like the frames were, so keep asking.
+pub const KEYFRAME_REPEAT: Duration = Duration::from_secs(2);
 pub const RECONNECT_AFTER: Duration = Duration::from_secs(10);
 pub const NO_VIDEO_AFTER: Duration = Duration::from_secs(20);
 pub const MAX_RECONNECTS: usize = 3;
@@ -36,7 +41,7 @@ pub struct Watchdog {
     last_serial: u64,
     progress_at: Option<Instant>,
     connected_at: Option<Instant>,
-    keyframe_asked: bool,
+    keyframe_asked_at: Option<Instant>,
     startup_requests: usize,
     was_connected: bool,
     attempts: VecDeque<Instant>,
@@ -80,7 +85,7 @@ impl Watchdog {
                 if serial != self.last_serial {
                     self.last_serial = serial;
                     self.progress_at = Some(now);
-                    self.keyframe_asked = false;
+                    self.keyframe_asked_at = None;
                     return Action::None;
                 }
                 if serial == 0 {
@@ -104,8 +109,11 @@ impl Watchdog {
                 if stalled >= RECONNECT_AFTER {
                     return self.reconnect(now, "video stopped");
                 }
-                if stalled >= KEYFRAME_AFTER && !self.keyframe_asked {
-                    self.keyframe_asked = true;
+                let ask_again = self
+                    .keyframe_asked_at
+                    .is_none_or(|at| now.duration_since(at) >= KEYFRAME_REPEAT);
+                if stalled >= KEYFRAME_AFTER && ask_again {
+                    self.keyframe_asked_at = Some(now);
                     return Action::RequestKeyframe;
                 }
                 Action::None
@@ -131,7 +139,7 @@ impl Watchdog {
         self.progress_at = None;
         self.last_serial = 0;
         self.was_connected = false;
-        self.keyframe_asked = false;
+        self.keyframe_asked_at = None;
         self.startup_requests = 0;
         if self.attempts.len() >= MAX_RECONNECTS {
             if !self.gave_up_logged {
@@ -191,15 +199,24 @@ mod tests {
         let mut w = Watchdog::default();
         assert_eq!(w.observe(t0, Connected, 1), Action::None);
         assert_eq!(
+            w.observe(t0 + Duration::from_millis(900), Connected, 1),
+            Action::None
+        );
+        assert_eq!(
+            w.observe(t0 + Duration::from_secs(1), Connected, 1),
+            Action::RequestKeyframe
+        );
+        assert_eq!(
             w.observe(t0 + Duration::from_secs(2), Connected, 1),
             Action::None
         );
+        // Still frozen: ask again rather than wait for the reconnect.
         assert_eq!(
             w.observe(t0 + Duration::from_secs(3), Connected, 1),
             Action::RequestKeyframe
         );
         assert_eq!(
-            w.observe(t0 + Duration::from_secs(5), Connected, 1),
+            w.observe(t0 + Duration::from_secs(4), Connected, 1),
             Action::None
         );
         assert_eq!(

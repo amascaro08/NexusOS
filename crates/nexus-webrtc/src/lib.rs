@@ -20,3 +20,9 @@ pub mod transport;
 
 pub use error::{Error, Result};
 pub use transport::{MediaSink, RtcpSender, Transport, TransportEvent, now_ms};
+
+/// RTP packets that reached this device but were discarded inside the WebRTC stack
+/// because a track's queue was full (process lifetime). See `vendor/webrtc/NEXUSOS_PATCH.md`.
+pub fn packets_discarded_in_app() -> u64 {
+    webrtc::nexus::TRACK_PACKETS_DISCARDED.load(std::sync::atomic::Ordering::Relaxed)
+}

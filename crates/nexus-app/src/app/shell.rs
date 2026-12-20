@@ -487,13 +487,11 @@ impl App {
             .controllers
             .stream
             .with(|s| s.connected() && s.video_frame_serial > 0);
-        crate::presentation::monitor().pace_to_video(
-            streaming
-                && playing
-                && !self.nexus.guide_open
-                && !self.nexus.minimised
-                && !self.settings_open,
-        );
+        let overlay = self.nexus.guide_open || self.settings_open;
+        crate::presentation::monitor()
+            .pace_to_video(streaming && playing && !overlay && !self.nexus.minimised);
+        crate::presentation::monitor()
+            .cap_overlay(streaming && playing && overlay && !self.nexus.minimised);
         // Connected: the stream's threads all exist now (audio starts with the stream).
         self.power_tick(&settings);
         let connected = self.controllers.stream.with(|s| s.connected());
