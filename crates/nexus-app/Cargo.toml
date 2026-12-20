@@ -33,7 +33,7 @@ vsr = ["nexus-gpu/vsr"]
 [dependencies]
 nexus-proto = { workspace = true }
 nexus-xbox = { workspace = true }
-nexus-webrtc = { workspace = true }
+nexus-webrtc = { workspace = true, features = ["vendored-webrtc"] }
 nexus-stream = { workspace = true }
 nexus-media = { workspace = true }
 nexus-gpu = { workspace = true }

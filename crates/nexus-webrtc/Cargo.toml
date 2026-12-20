@@ -20,5 +20,10 @@ bytes = { workspace = true }
 crossbeam-channel = { workspace = true }
 parking_lot = { workspace = true }
 
+[features]
+# The root workspace patches `webrtc` with `vendor/webrtc`, which counts packets dropped
+# inside the library. The iOS workspace uses the crates.io copy, so this stays opt-in.
+vendored-webrtc = []
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
