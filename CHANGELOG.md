@@ -56,7 +56,7 @@ No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
   unanswered on a bad link and the picture stayed frozen for seven seconds until that
   single late request. Now it asks after one second without a new frame and again every
   two seconds until the picture moves.
-- **Frame timing can't hold the picture back.** With Frame timing (timestamp pacing) on,
+- **RTP timestamp pacing can't hold the picture back.** With RTP timestamp pacing on,
   decoded frames go through a pacer that releases them on time. In the Dec 20 log the
   decoder put out 60 frames a second for four seconds while almost none reached the
   screen. If the pacer releases nothing for 0.4 s while frames keep coming, it now
