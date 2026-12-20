@@ -43,6 +43,13 @@ build. Gyro and 60 Hz are off unless you turn them on. Roll back in Settings ›
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
+- **Frame pacing no longer drops to half speed after a burst.** RTP timestamp pacing
+  (and Ride out Wi-Fi pauses) times frames from the first one it sees. When that frame
+  came in late, such as the first keyframe or a burst after a Wi-Fi pause, every frame
+  after it looked early, their release times hit the hold limit and came out of order,
+  and every other frame was thrown away: 22 to 30 fps for several seconds with 60
+  arriving (Dec 20 logs, builds 4 and 5). After ten frames in a row arrive early, the
+  pacer now moves its timing back by the smallest lead it saw.
 - **Ride out Wi-Fi pauses** (Settings → Streaming, on by default). On a clean link it
   adds no delay. When Wi-Fi pauses, the frames that arrive late in one burst are played
   out evenly instead of dropped, so the picture runs up to a quarter second behind and

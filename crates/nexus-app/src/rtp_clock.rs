@@ -112,6 +112,16 @@ impl RtpClock {
             },
         })
     }
+    /// Moves the media-to-arrival mapping earlier by `by`, for when frames keep arriving
+    /// ahead of it: the anchor frame itself was late.
+    pub fn shift_earlier(&mut self, by: Duration) {
+        if let Some(anchor) = self.anchor.as_mut()
+            && let Some(at) = anchor.at.checked_sub(by)
+        {
+            anchor.at = at;
+        }
+    }
+
     pub fn stats(&self) -> ClockStats {
         self.stats
     }

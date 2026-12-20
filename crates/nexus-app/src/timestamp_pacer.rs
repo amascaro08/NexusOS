@@ -26,6 +26,10 @@ const CUSHION_HOLD_FRAMES: u16 = 120;
 const CUSHION_STEP_FRAMES: u16 = 15;
 /// A cushion survives an arrival gap this long (the plain pacer resets after 200 ms).
 const CUSHION_IDLE_RESET: Duration = Duration::from_secs(1);
+/// Frames in a row at least [`EARLY_MIN`] ahead of their media time before the media
+/// clock is moved back.
+const EARLY_STREAK: u8 = 10;
+const EARLY_MIN: Duration = Duration::from_millis(4);
 
 static GAP_CUSHION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -57,6 +61,9 @@ pub struct Stats {
     pub buffer_increases: u64,
     pub buffer_decreases: u64,
     pub target_frames: u8,
+    /// Times the media clock started over because frames kept arriving early.
+    #[serde(default)]
+    pub early_reanchors: u64,
 }
 
 struct Pending<T> {
@@ -78,6 +85,10 @@ pub struct TimestampPacer<T> {
     cooldown: u16,
     /// Clean frames since the cushion last grew.
     cushion_clean: u16,
+    /// Frames in a row that arrived further ahead of their media time than the pacer
+    /// would hold them.
+    early_streak: u8,
+    early_min: Duration,
     stats: Stats,
 }
 impl<T> Default for TimestampPacer<T> {
@@ -95,6 +106,8 @@ impl<T> Default for TimestampPacer<T> {
             pressure: 0,
             cooldown: 0,
             cushion_clean: 0,
+            early_streak: 0,
+            early_min: Duration::MAX,
             stats: Stats {
                 target_frames: 1,
                 ..Default::default()
@@ -125,6 +138,8 @@ impl<T> TimestampPacer<T> {
         self.pressure = 0;
         self.cooldown = 0;
         self.cushion_clean = 0;
+        self.early_streak = 0;
+        self.early_min = Duration::MAX;
         self.stats.resets += 1;
     }
     pub fn push(
@@ -275,6 +290,39 @@ impl<T> TimestampPacer<T> {
         // A decoded burst can already contain up to two future media frames;
         // preserve their spacing as well as the selected *additional* cushion.
         let horizon = self.interval * (2 + u32::from(self.stats.target_frames));
+        let early = nominal.saturating_duration_since(now);
+        if early >= EARLY_MIN {
+            self.early_streak = self.early_streak.saturating_add(1);
+            self.early_min = self.early_min.min(early);
+        } else {
+            self.early_streak = 0;
+            self.early_min = Duration::MAX;
+        }
+        let nominal = if self.early_streak >= EARLY_STREAK {
+            // Frames keep arriving ahead of their media time: the clock was anchored on
+            // a frame that came in late (the first keyframe, a burst after a Wi-Fi pause,
+            // or just jitter). Their hold times then hit the limit and came out of order,
+            // and every other frame was thrown away: about 25 fps for seconds on the Ally
+            // (Dec 20 logs). Move the clock back by the smallest lead seen.
+            let shift = self.early_min;
+            self.clock.shift_earlier(shift);
+            for pending in &mut self.queue {
+                pending.nominal = pending
+                    .nominal
+                    .checked_sub(shift)
+                    .unwrap_or(pending.nominal);
+                pending.due = pending.due.checked_sub(shift).unwrap_or(now).max(now);
+            }
+            self.last_released = self
+                .last_released
+                .map(|last| last.checked_sub(shift).unwrap_or(last));
+            self.early_streak = 0;
+            self.early_min = Duration::MAX;
+            self.stats.early_reanchors += 1;
+            nominal.checked_sub(shift).unwrap_or(nominal)
+        } else {
+            nominal
+        };
         let due = nominal
             .checked_add(budget)
             .unwrap_or(now)
@@ -591,5 +639,96 @@ mod tests {
         pacer.push(t + ms(217), source(1, 1500, 1), Preference::Adaptive, 1);
         assert!(pacer.stats().target_frames <= 2);
         set_gap_cushion(true);
+    }
+}
+
+#[cfg(test)]
+mod replay {
+    use super::*;
+
+    /// Releases per second when 900 frames at 60 fps with 0-24 ms of jitter arrive
+    /// after a start-up burst (the first 30 at once), with a 100 ms and a 150 ms pause.
+    fn releases_per_second(preference: Preference) -> Vec<usize> {
+        let t0 = Instant::now();
+        let mut pacer = TimestampPacer::<u64>::default();
+        let mut seed: u64 = 12345;
+        let mut jitter = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % 25
+        };
+        let mut arrivals: Vec<(Instant, u64)> = (0..900u64)
+            .map(|id| {
+                let mut at =
+                    t0 + Duration::from_micros(id * 16_667) + Duration::from_millis(jitter());
+                if id < 30 {
+                    at = t0 + Duration::from_millis(500) + Duration::from_micros(id * 300);
+                }
+                if (300..306).contains(&id) {
+                    at = t0 + Duration::from_micros(306 * 16_667);
+                }
+                if (600..609).contains(&id) {
+                    at = t0 + Duration::from_micros(609 * 16_667);
+                }
+                (at, id)
+            })
+            .collect();
+        arrivals.sort();
+        let mut released = Vec::new();
+        let mut wake: Option<Instant> = None;
+        let mut next = arrivals.into_iter().peekable();
+        loop {
+            let now = match (next.peek().map(|a| a.0), wake) {
+                (Some(a), Some(w)) if w < a => w,
+                (Some(_), _) => {
+                    let (at, id) = next.next().unwrap();
+                    let timing = SourceTiming {
+                        input_id: id,
+                        generation: 1,
+                        rtp_timestamp: id as u32 * 1500,
+                        first_packet_ms: 0,
+                        complete_ms: 0,
+                        emitted_ms: 0,
+                    };
+                    pacer.push(at, Some(timing), preference, id);
+                    at
+                }
+                (None, Some(w)) => w,
+                (None, None) => break,
+            };
+            let (due, again) = pacer.poll(now);
+            if due.is_some() {
+                released.push(now);
+            }
+            wake = again;
+        }
+        (0..15u64)
+            .map(|second| {
+                let from = t0 + Duration::from_secs(second);
+                let to = from + Duration::from_secs(1);
+                released
+                    .iter()
+                    .filter(|at| **at >= from && **at < to)
+                    .count()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_late_anchor_does_not_halve_the_frame_rate() {
+        for preference in [
+            Preference::Balanced,
+            Preference::Adaptive,
+            Preference::Smooth,
+            Preference::Cushion,
+        ] {
+            let per_second = releases_per_second(preference);
+            // Start-up second aside, nothing near the 25 fps the Ally showed.
+            assert!(
+                per_second[1..].iter().all(|&n| n >= 45),
+                "{preference:?}: {per_second:?}"
+            );
+        }
     }
 }

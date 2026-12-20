@@ -894,6 +894,7 @@ mod tests {
             buffer_increases: u64::MAX,
             buffer_decreases: u64::MAX,
             target_frames: 2,
+            early_reanchors: u64::MAX,
         });
         report.audio_health = Some(crate::state::AudioHealth {
             underrun_samples: u64::MAX,
