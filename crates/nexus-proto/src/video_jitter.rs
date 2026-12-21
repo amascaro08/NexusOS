@@ -59,6 +59,16 @@ const MAX_NACKS_PER_PACKET: u8 = 5;
 const MAX_MISSING: usize = 512;
 /// Upper bound on recycled payload buffers kept around between frames.
 const MAX_SPARE_PAYLOADS: usize = 64;
+/// No packet at all for longer than this is a pause in the link (Wi-Fi holding packets
+/// back), not loss: the waiting frames' hold clocks stop for its length, so the packets
+/// that arrive together after the pause can still complete them.
+const SILENCE_MS: u64 = 60;
+/// The most hold time a single pause gives back.
+const MAX_SILENCE_CREDIT_MS: u64 = 600;
+/// Only a stream in full flow pauses this way: at least this many packets in the
+/// 100 to 200 ms before the silence (a 60 fps game stream sends about 1,000 a second).
+const SILENCE_MIN_FLOW: u32 = 20;
+const FLOW_WINDOW_MS: u64 = 100;
 const START_CODE: [u8; 4] = [0x00, 0x00, 0x00, 0x01];
 
 /// Fixed-point RFC 3550 estimator using the registered 90 kHz H.264 clock. An
@@ -95,6 +105,8 @@ pub struct Stats {
     pub packets: u32,
     pub frames: u32,
     pub dropped: u32,
+    /// Link pauses after which the waiting frames were given their hold time back.
+    pub silences_credited: u32,
     pub nacks: u32,
     /// Sequence numbers seen to be missing (before any retransmit).
     pub lost_packets: u32,
@@ -268,6 +280,12 @@ pub struct VideoJitterBuffer {
     ordered: Vec<usize>,
     /// Recycled payload buffers from released frames.
     spare_payloads: Vec<Vec<u8>>,
+    /// When the last packet of any kind arrived.
+    last_packet_ms: Option<u64>,
+    /// Packets in the current and the previous [`FLOW_WINDOW_MS`] window.
+    flow_start_ms: u64,
+    flow_now: u32,
+    flow_before: u32,
 }
 
 impl Default for VideoJitterBuffer {
@@ -291,6 +309,10 @@ impl Default for VideoJitterBuffer {
             access_unit: Vec::new(),
             ordered: Vec::new(),
             spare_payloads: Vec::new(),
+            last_packet_ms: None,
+            flow_start_ms: 0,
+            flow_now: 0,
+            flow_before: 0,
         }
     }
 }
@@ -430,6 +452,10 @@ impl VideoJitterBuffer {
         self.received = 0;
         self.received_prior = 0;
         self.expected_prior = 0;
+        self.last_packet_ms = None;
+        self.flow_start_ms = 0;
+        self.flow_now = 0;
+        self.flow_before = 0;
     }
 
     pub fn stats(&self) -> Stats {
@@ -592,6 +618,34 @@ impl VideoJitterBuffer {
             return outcome;
         };
         self.stats.packets += 1;
+        let flowing = self.flow_now + self.flow_before >= SILENCE_MIN_FLOW;
+        if now_ms.saturating_sub(self.flow_start_ms) >= FLOW_WINDOW_MS {
+            let elapsed = now_ms.saturating_sub(self.flow_start_ms);
+            self.flow_before = if elapsed < 2 * FLOW_WINDOW_MS {
+                self.flow_now
+            } else {
+                0
+            };
+            self.flow_now = 0;
+            self.flow_start_ms = now_ms;
+        }
+        self.flow_now = self.flow_now.saturating_add(1);
+        if let Some(last) = self.last_packet_ms.replace(now_ms) {
+            let silence = now_ms.saturating_sub(last);
+            if silence > SILENCE_MS && flowing {
+                // An Ally log (Dec 21) dropped three frames 170 ms after a 456 ms Wi-Fi
+                // pause began, as the first packets after it arrived, then waited for a
+                // keyframe and threw away 26 more; nothing had been lost.
+                let credit = silence.min(MAX_SILENCE_CREDIT_MS);
+                for frame in &mut self.frames {
+                    frame.first_seen_ms = frame.first_seen_ms.saturating_add(credit).min(now_ms);
+                }
+                for missing in &mut self.missing {
+                    missing.since_ms = missing.since_ms.saturating_add(credit).min(now_ms);
+                }
+                self.stats.silences_credited = self.stats.silences_credited.saturating_add(1);
+            }
+        }
         if !view.payload.is_empty() {
             self.stats.network_jitter_us = self.arrival_jitter.observe(now_ms, view.timestamp);
         }
@@ -1086,6 +1140,7 @@ mod tests {
         assert_eq!(buffer.frames.len(), MAX_FRAMES);
         assert!(emitted.is_empty());
         // Once the hold expires, a fresh complete IDR must recover on the same peer.
+        // The silence runs past the most hold time a pause gives back.
         buffer.receive(
             &rtp_packet(
                 MAX_FRAMES as u16,
@@ -1093,7 +1148,7 @@ mod tests {
                 true,
                 &[0x65, 9],
             ),
-            HOLD_MS + MAX_FRAMES as u64 + 1,
+            MAX_SILENCE_CREDIT_MS + HOLD_MS + MAX_FRAMES as u64 + 1,
             |au| emitted.push(au.to_vec()),
             no_nack,
         );
@@ -1120,9 +1175,10 @@ mod tests {
                 no_nack,
             );
         }
+        // The silence runs past the most hold time a pause gives back.
         buffer.receive(
             &rtp_packet(1, 1000, true, &[0x7c, 0x45, 2]),
-            HOLD_MS + MAX_FRAMES as u64 + 1,
+            MAX_SILENCE_CREDIT_MS + HOLD_MS + MAX_FRAMES as u64 + 1,
             |au| emitted.push(au.to_vec()),
             no_nack,
         );
@@ -1271,16 +1327,59 @@ mod tests {
             |_| emitted += 1,
             no_nack,
         );
-        // After the hold window, the incomplete frame is dropped and a keyframe is
-        // requested again.
-        let second = buffer.receive(
-            &rtp_packet(5, 2000, true, &[0x65, 0x02]),
-            500,
-            |_| emitted += 1,
+        // Packets keep arriving (the link is alive) but the frame never completes:
+        // after the hold window it is dropped and a keyframe is requested again.
+        let mut want = first.want_keyframe;
+        for i in 1..=25u16 {
+            let outcome = buffer.receive(
+                &rtp_packet(4 + i, 1000 + u32::from(i) * 1500, false, &[0x41, 0x02]),
+                u64::from(i) * 20,
+                |_| emitted += 1,
+                no_nack,
+            );
+            want |= outcome.want_keyframe;
+        }
+        assert!(buffer.stats().dropped >= 1);
+        assert!(want);
+    }
+
+    #[test]
+    fn a_wifi_pause_does_not_use_up_the_hold_time() {
+        let mut buffer = VideoJitterBuffer::new();
+        let mut emitted: Vec<Vec<u8>> = Vec::new();
+        // A stream in full flow: a keyframe, then small frames, 30 packets in 100 ms.
+        buffer.receive(
+            &rtp_packet(1, 0, true, &[0x65, 0x01]),
+            0,
+            |au| emitted.push(au.to_vec()),
             no_nack,
         );
-        assert!(buffer.stats().dropped >= 1);
-        assert!(first.want_keyframe || second.want_keyframe);
+        for i in 1..30u16 {
+            buffer.receive(
+                &rtp_packet(1 + i, u32::from(i) * 300, true, &[0x41, 0x01]),
+                u64::from(i) * 3,
+                |au| emitted.push(au.to_vec()),
+                no_nack,
+            );
+        }
+        let before = emitted.len();
+        // The start of the next frame arrives, then the link goes silent for 450 ms.
+        buffer.receive(
+            &rtp_packet(31, 30_000, false, &[0x7c, 0x81, 0xaa]),
+            90,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        // The rest arrives in the burst after the pause: the frame still completes.
+        buffer.receive(
+            &rtp_packet(32, 30_000, true, &[0x7c, 0x41, 0xbb]),
+            540,
+            |au| emitted.push(au.to_vec()),
+            no_nack,
+        );
+        assert_eq!(emitted.len(), before + 1, "{:?}", buffer.stats());
+        assert_eq!(buffer.stats().dropped, 0);
+        assert_eq!(buffer.stats().silences_credited, 1);
     }
 
     // --- Additional coverage beyond tst_videojitter.cpp ---

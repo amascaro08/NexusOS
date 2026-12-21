@@ -43,6 +43,11 @@ build. Gyro and 60 Hz are off unless you turn them on. Roll back in Settings ›
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
+- **Half-arrived frames wait out Wi-Fi pauses.** When the link went quiet for longer
+  than the frame hold time, frames that were still arriving were thrown away the moment
+  the pause ended, and the picture froze until the next keyframe. Time with no packets
+  at all (up to 0.6 s per pause) no longer counts against the hold, so the rest of the
+  frame arriving after the pause completes it. The per-second log shows `pausesRidden=`.
 - **Wi-Fi pauses cost less lag.** In test 6 Ride out Wi-Fi pauses turned glitches into a
   feeling of lag: it held up to 16 frames (a quarter second) and took about six seconds
   to catch up. Now it holds just enough to cover the pause, at most 12 frames (0.2 s),
