@@ -533,6 +533,9 @@ pub struct AppSettings {
     /// "Ride out Wi-Fi pauses": no added delay on a clean link; a short video cushion
     /// grows during a run of Wi-Fi gaps and shrinks again once the link is clean.
     pub gap_cushion: bool,
+    /// Consoles whose answer to a High-profile offer was unusable: every start then
+    /// lost about 15 s to a failed first attempt. Kept so later starts skip it.
+    pub high_profile_refused: Vec<String>,
     /// Check ahead, when Play on a console is focused, so the start skips a step.
     pub prewarm_remote_play: bool,
     /// Reconnect automatically when the stream freezes or the connection drops.
@@ -642,6 +645,7 @@ impl Default for AppSettings {
             remote_play_high_profile: false,
             fast_local_recovery: false,
             gap_cushion: true,
+            high_profile_refused: Vec::new(),
             prewarm_remote_play: true,
             wifi_tuning: true,
             social_enabled: true,

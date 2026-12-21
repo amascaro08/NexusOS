@@ -1544,6 +1544,9 @@ impl HostCore {
         };
         self.controller.set_settings(stream);
         self.controller.apply_settings();
+        self.controller
+            .orchestrator()
+            .remember_high_profile_refused(&settings.high_profile_refused);
         crate::timestamp_pacer::set_gap_cushion(settings.gap_cushion);
         self.frames
             .smooth
@@ -1606,7 +1609,34 @@ impl HostCore {
             Self::forward_pipeline_event(&self.controller, event);
         }
         self.supervise();
+        self.keep_high_profile_refusals();
         self.sync_snapshot();
+    }
+
+    /// Saves consoles that refused a High-profile offer, so the next app start doesn't
+    /// spend a failed first attempt (about 15 s on the Ally) finding out again.
+    fn keep_high_profile_refusals(&mut self) {
+        let known = self.settings.read().high_profile_refused.clone();
+        let orchestrator = self.controller.orchestrator();
+        let mut refused = orchestrator.high_profile_refused_targets();
+        if known.iter().any(|id| !refused.contains(id)) {
+            // Saved by an earlier run: the first attempt skips the High-profile offer.
+            orchestrator.remember_high_profile_refused(&known);
+            refused = orchestrator.high_profile_refused_targets();
+        }
+        if refused.is_empty() {
+            return;
+        }
+        if refused.iter().all(|id| known.contains(id)) {
+            return;
+        }
+        let mut settings = self.settings.write();
+        for id in refused {
+            if !settings.high_profile_refused.contains(&id) {
+                tracing::info!(target: LOG, "remembering that this console refuses High-profile offers");
+                settings.high_profile_refused.push(id);
+            }
+        }
     }
 
     /// NexusOS: automatic recovery ([`crate::stream_watchdog`]).

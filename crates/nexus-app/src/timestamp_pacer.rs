@@ -19,11 +19,14 @@ const DEFAULT_INTERVAL: Duration = Duration::from_micros(16_667);
 /// "Ride out Wi-Fi pauses": a frame this late starts or grows the cushion. Ordinary
 /// jitter and keyframes stay below it; the Ally's Wi-Fi pauses were 150 to 280 ms.
 const CUSHION_TRIGGER: Duration = Duration::from_millis(80);
-/// At most this many frames of cushion (about a quarter second at 60 fps).
-const MAX_CUSHION_FRAMES: u8 = 16;
-/// Clean frames before the cushion starts to shrink, then one frame per this many.
-const CUSHION_HOLD_FRAMES: u16 = 120;
-const CUSHION_STEP_FRAMES: u16 = 15;
+/// At most this many frames of cushion (0.2 s at 60 fps). Test 6 allowed 16; on the
+/// Ally the pauses then felt like input lag, so it is smaller and drains sooner.
+const MAX_CUSHION_FRAMES: u8 = 12;
+/// Clean frames before the cushion starts to shrink (0.75 s), then one frame per this
+/// many (12 a second): 12 frames of cushion are gone about 1.75 s after the last pause,
+/// where test 6 took about 6 s.
+const CUSHION_HOLD_FRAMES: u16 = 45;
+const CUSHION_STEP_FRAMES: u16 = 5;
 /// A cushion survives an arrival gap this long (the plain pacer resets after 200 ms).
 const CUSHION_IDLE_RESET: Duration = Duration::from_secs(1);
 /// Frames in a row at least [`EARLY_MIN`] ahead of their media time before the media
@@ -39,15 +42,15 @@ pub fn set_gap_cushion(on: bool) {
     GAP_CUSHION.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn grows_in_gaps(preference: Preference) -> bool {
+fn grows_in_gaps(preference: Preference, setting: Option<bool>) -> bool {
     preference == Preference::Cushion
         || (preference == Preference::Adaptive
-            && GAP_CUSHION.load(std::sync::atomic::Ordering::Relaxed))
+            && setting.unwrap_or_else(|| GAP_CUSHION.load(std::sync::atomic::Ordering::Relaxed)))
 }
 
-/// Frames of cushion that cover `late`, plus one.
+/// Frames of cushion that cover `late`.
 fn cushion_for(late: Duration, interval: Duration) -> u8 {
-    let frames = late.as_micros() / interval.as_micros().max(1) + 2;
+    let frames = late.as_micros().div_ceil(interval.as_micros().max(1));
     frames.min(u128::from(MAX_CUSHION_FRAMES)) as u8
 }
 
@@ -89,6 +92,8 @@ pub struct TimestampPacer<T> {
     /// would hold them.
     early_streak: u8,
     early_min: Duration,
+    /// The Ride out Wi-Fi pauses setting for this pacer; `None` follows the app setting.
+    gap_cushion: Option<bool>,
     stats: Stats,
 }
 impl<T> Default for TimestampPacer<T> {
@@ -108,6 +113,7 @@ impl<T> Default for TimestampPacer<T> {
             cushion_clean: 0,
             early_streak: 0,
             early_min: Duration::MAX,
+            gap_cushion: None,
             stats: Stats {
                 target_frames: 1,
                 ..Default::default()
@@ -116,6 +122,12 @@ impl<T> Default for TimestampPacer<T> {
     }
 }
 impl<T> TimestampPacer<T> {
+    /// Fixes the Ride out Wi-Fi pauses setting for this pacer (tests).
+    #[cfg(test)]
+    fn with_gap_cushion(mut self, on: bool) -> Self {
+        self.gap_cushion = Some(on);
+        self
+    }
     pub fn stats(&self) -> Stats {
         self.stats
     }
@@ -150,7 +162,7 @@ impl<T> TimestampPacer<T> {
         item: T,
     ) {
         let changed = self.preference != preference;
-        let cushion = grows_in_gaps(preference);
+        let cushion = grows_in_gaps(preference, self.gap_cushion);
         let idle = if cushion {
             CUSHION_IDLE_RESET
         } else {
@@ -169,6 +181,9 @@ impl<T> TimestampPacer<T> {
         if changed || self.last_arrival.is_none() {
             self.stats.target_frames = match preference {
                 Preference::UltraLowLatency | Preference::Direct | Preference::Cushion => 0,
+                // With Ride out Wi-Fi pauses on, the cushion covers the pauses, so
+                // Adaptive starts with no standing delay instead of one frame.
+                Preference::Adaptive if cushion => 0,
                 Preference::Smooth => 2,
                 _ => 1,
             };
@@ -257,7 +272,11 @@ impl<T> TimestampPacer<T> {
             preference,
             Preference::Balanced | Preference::Smooth | Preference::Adaptive
         ) {
-            let ceiling = if preference == Preference::Balanced {
+            // Adaptive with the cushion: at most one frame for jitter; pauses are the
+            // cushion's job.
+            let ceiling = if preference == Preference::Balanced
+                || (preference == Preference::Adaptive && cushion)
+            {
                 1
             } else {
                 2
@@ -353,9 +372,9 @@ impl<T> TimestampPacer<T> {
     }
 
     fn shrink_cushion(&mut self, preference: Preference) {
-        // Adaptive keeps its own one-to-two-frame range; only the Wi-Fi part shrinks here.
+        // Adaptive keeps its own one-frame jitter allowance; the Wi-Fi part shrinks here.
         let floor = if preference == Preference::Adaptive {
-            2
+            1
         } else {
             0
         };
@@ -528,7 +547,7 @@ mod tests {
     #[test]
     fn adaptive_target_has_hysteresis_cooldown_and_never_exceeds_two_frames() {
         let t = Instant::now();
-        let mut p = TimestampPacer::default();
+        let mut p = TimestampPacer::default().with_gap_cushion(false);
         p.push(t, source(0, 0, 1), Preference::Adaptive, 0);
         for i in 1..10 {
             let now = t + Duration::from_micros(i * 16_667) + ms(25);
@@ -633,12 +652,81 @@ mod tests {
     #[test]
     fn adaptive_only_grows_past_two_frames_with_the_setting_on() {
         let t = Instant::now();
-        set_gap_cushion(false);
-        let mut pacer = TimestampPacer::<u64>::default();
+        let mut pacer = TimestampPacer::<u64>::default().with_gap_cushion(false);
         pacer.push(t, source(0, 0, 1), Preference::Adaptive, 0);
         pacer.push(t + ms(217), source(1, 1500, 1), Preference::Adaptive, 1);
         assert!(pacer.stats().target_frames <= 2);
-        set_gap_cushion(true);
+        let mut pacer = TimestampPacer::<u64>::default().with_gap_cushion(true);
+        pacer.push(t, source(0, 0, 1), Preference::Adaptive, 0);
+        assert_eq!(
+            pacer.stats().target_frames,
+            0,
+            "no standing delay with the cushion"
+        );
+        pacer.push(t + ms(217), source(1, 1500, 1), Preference::Adaptive, 1);
+        assert!(pacer.stats().target_frames > 2);
+    }
+
+    #[test]
+    fn the_cushion_drains_within_two_seconds_of_the_last_pause() {
+        let t = Instant::now();
+        let frame = |id: u64| t + Duration::from_micros(id * 16_667);
+        let mut pacer = TimestampPacer::<u64>::default();
+        for id in 0..30u64 {
+            pacer.push(
+                frame(id),
+                source(id, id as u32 * 1500, 1),
+                Preference::Cushion,
+                id,
+            );
+            pacer.poll(frame(id));
+        }
+        // A 200 ms pause, then the held-back frames at once: at most 12 frames of cushion.
+        let burst = frame(42);
+        for id in 30..42u64 {
+            pacer.push(
+                burst,
+                source(id, id as u32 * 1500, 1),
+                Preference::Cushion,
+                id,
+            );
+        }
+        let grown = pacer.stats().target_frames;
+        assert!((10..=MAX_CUSHION_FRAMES).contains(&grown), "{grown}");
+        // Back on schedule: the cushion is gone within two seconds.
+        for id in 42..42 + 120u64 {
+            pacer.push(
+                frame(id),
+                source(id, id as u32 * 1500, 1),
+                Preference::Cushion,
+                id,
+            );
+            pacer.poll(frame(id));
+        }
+        assert_eq!(pacer.stats().target_frames, 0, "{:?}", pacer.stats());
+    }
+
+    #[test]
+    fn a_link_that_stays_later_after_a_pause_adds_no_delay() {
+        // The pause shifts every later frame by 200 ms: the cushion absorbs the shift
+        // and frames go out as they arrive.
+        let t = Instant::now();
+        let mut pacer = TimestampPacer::<u64>::default();
+        pacer.push(t, source(0, 0, 1), Preference::Cushion, 0);
+        pacer.poll(t);
+        let mut held = Duration::ZERO;
+        for id in 1..200u64 {
+            let at = t + ms(200) + Duration::from_micros(id * 16_667);
+            pacer.push(at, source(id, id as u32 * 1500, 1), Preference::Cushion, id);
+            let mut now = at;
+            while pacer.poll(now).0.is_none() {
+                now += ms(1);
+            }
+            if id > 20 {
+                held = held.max(now - at);
+            }
+        }
+        assert!(held <= ms(17), "{held:?}");
     }
 }
 

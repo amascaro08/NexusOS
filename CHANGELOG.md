@@ -43,6 +43,18 @@ build. Gyro and 60 Hz are off unless you turn them on. Roll back in Settings ›
 
 No more freezes when Wi-Fi delivers frames in a burst, as on iOS.
 
+- **Wi-Fi pauses cost less lag.** In test 6 Ride out Wi-Fi pauses turned glitches into a
+  feeling of lag: it held up to 16 frames (a quarter second) and took about six seconds
+  to catch up. Now it holds just enough to cover the pause, at most 12 frames (0.2 s),
+  starts catching up 0.75 s after the last pause and is back to no delay about a second
+  later. With RTP timestamp pacing on Adaptive and Ride out on, there is also no
+  standing one-to-two-frame delay any more: Adaptive allows one frame for jitter and
+  leaves pauses to the cushion.
+- **Starts skip the failed first attempt on consoles that refuse High profile.** Every
+  Remote Play start in the Ally's logs failed once ("conflicting ice-ufrag values"),
+  waited, and connected on the second try with the standard H.264 profile, about 15 s
+  later. NexusOS remembered that only until it closed; it now keeps the console's
+  answer in its settings, so later starts go straight to the profile that works.
 - **Frame pacing no longer drops to half speed after a burst.** RTP timestamp pacing
   (and Ride out Wi-Fi pauses) times frames from the first one it sees. When that frame
   came in late, such as the first keyframe or a burst after a Wi-Fi pause, every frame

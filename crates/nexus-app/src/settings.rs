@@ -209,6 +209,8 @@ struct NexusGroup {
     remote_play_high_profile: Option<bool>,
     fast_local_recovery: Option<bool>,
     gap_cushion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    high_profile_refused: Option<Vec<String>>,
     prewarm_remote_play: Option<bool>,
     wifi_tuning: Option<bool>,
     social_enabled: Option<bool>,
@@ -320,6 +322,8 @@ impl SettingsFile {
                 remote_play_high_profile: Some(s.remote_play_high_profile),
                 fast_local_recovery: Some(s.fast_local_recovery),
                 gap_cushion: Some(s.gap_cushion),
+                high_profile_refused: (!s.high_profile_refused.is_empty())
+                    .then(|| s.high_profile_refused.clone()),
                 prewarm_remote_play: Some(s.prewarm_remote_play),
                 wifi_tuning: Some(s.wifi_tuning),
                 social_enabled: Some(s.social_enabled),
@@ -470,6 +474,7 @@ impl SettingsFile {
                 .fast_local_recovery
                 .unwrap_or(d.fast_local_recovery),
             gap_cushion: self.nexus.gap_cushion.unwrap_or(d.gap_cushion),
+            high_profile_refused: self.nexus.high_profile_refused.clone().unwrap_or_default(),
             prewarm_remote_play: self
                 .nexus
                 .prewarm_remote_play
@@ -907,6 +912,7 @@ mod tests {
             remote_play_high_profile: false,
             fast_local_recovery: false,
             gap_cushion: false,
+            high_profile_refused: Vec::new(),
             prewarm_remote_play: false,
             wifi_tuning: false,
             social_enabled: false,

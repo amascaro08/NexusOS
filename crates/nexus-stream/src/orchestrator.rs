@@ -1756,6 +1756,27 @@ impl SignalingOrchestrator {
         self.shared.state.lock().browser_ice_retry
     }
 
+    /// NexusOS: consoles known (from earlier runs) not to take a High-profile offer, so
+    /// the first attempt goes straight to the standard profile.
+    pub fn remember_high_profile_refused(&self, targets: &[String]) {
+        let mut state = self.shared.state.lock();
+        state.high_profile_refused.extend(targets.iter().cloned());
+    }
+
+    /// NexusOS: every console seen refusing a High-profile offer.
+    pub fn high_profile_refused_targets(&self) -> Vec<String> {
+        let mut targets: Vec<String> = self
+            .shared
+            .state
+            .lock()
+            .high_profile_refused
+            .iter()
+            .cloned()
+            .collect();
+        targets.sort();
+        targets
+    }
+
     /// NexusOS: whether this console could not use a High-profile offer.
     pub fn high_profile_refused(&self) -> bool {
         let state = self.shared.state.lock();
@@ -3101,6 +3122,17 @@ mod tests {
         o.disconnect(DisconnectIntent::UserInitiated);
         o.connect_stream(StreamKind::Home, "other", "");
         assert!(!o.shared.state.lock().high_profile_fallback);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_saved_by_an_earlier_run_skips_the_high_profile_offer() {
+        let fake = Arc::new(FakeTransport::new());
+        let o = orchestrator(&fake);
+        assert!(o.high_profile_refused_targets().is_empty());
+        o.remember_high_profile_refused(&["console".to_owned()]);
+        assert_eq!(o.high_profile_refused_targets(), vec!["console".to_owned()]);
+        o.connect_stream(StreamKind::Home, "console", "");
+        assert!(o.shared.state.lock().high_profile_fallback);
     }
 
     #[tokio::test(start_paused = true)]
